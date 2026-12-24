@@ -70,7 +70,7 @@ The interoperability run below predates this follow-up.
 
 ## Crash injection
 
-A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 93 injected crashes:
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 122 injected crashes:
 
 | Operation | Crashes | Expected result |
 |---|---|---|
@@ -84,11 +84,13 @@ A child test process calls `std::process::abort` at a named step; the parent run
 | Uninstall | 5 | same |
 | Uninstall of a damaged module | 3 | same |
 | Delete data | 3 | same |
-| Recovery of a damaged journal | 1 | new |
+| Recovery of a damaged journal | 2 | new |
+| Restore of a preserved snapshot | 9 | old only if the journal was not written, else new |
+| Reinstall over a damaged index and data record | 19 | old (bookkeeping rebuilt) before `active.json` is replaced, new from then on |
 
 A further six kill the recovery of a half-finished update, supersede or repair a second time (expected: old), and two surround the single write of a root rotation.
 
-Steps: every temporary-file rename, staging, copy, each extracted file, journal, directory move, half-way through the migration hook, activation, cleanup, and each recovery stage.
+Steps: every temporary-file rename, staging, copy, each extracted file, journal, directory move, half-way through the migration hook, activation, cleanup, each restore stage, the quarantine of a damaged record, and each recovery stage.
 
 Failpoints exist only in the test build (`cfg(test)`).
 
