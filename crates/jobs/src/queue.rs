@@ -1,0 +1,428 @@
+//! The queue. Each function is one step inside a caller's transaction, so it composes with
+//! domain writes: `database.write(move |tx| enqueue(tx, &clock, &job))`.
+
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+
+use crate::{Backoff, Clock, Error, ErrorClass, clock::millis};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct JobId(i64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobState {
+    Queued,
+    Running,
+    WaitingNetwork,
+    RetryScheduled,
+    Paused,
+    AuthRequired,
+    Failed,
+    Completed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewJob {
+    pub job_type: String,
+    pub owner_module: String,
+    pub workspace_id: String,
+    pub payload_ref: String,
+    /// Enqueueing the same key again for this module and workspace returns the existing job.
+    pub idempotency_key: String,
+    /// Higher runs first.
+    pub priority: i32,
+    pub max_attempts: u32,
+    pub dependencies: Vec<JobId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobRecord {
+    pub id: JobId,
+    pub job_type: String,
+    pub owner_module: String,
+    pub workspace_id: String,
+    pub payload_ref: String,
+    pub state: JobState,
+    pub attempt: u32,
+    pub next_attempt_at: i64,
+    pub checkpoint: Option<String>,
+    pub progress: u8,
+    pub error_class: Option<String>,
+    pub cancel_requested: bool,
+}
+
+/// Proof of a claim. A newer claim of the same job invalidates it.
+#[derive(Debug, Clone, Copy)]
+pub struct Lease {
+    job: JobId,
+    token: i64,
+}
+
+impl Lease {
+    pub fn job(&self) -> JobId {
+        self.job
+    }
+}
+
+/// Adds a job, or returns the one already holding the idempotency key.
+pub fn enqueue(tx: &Transaction<'_>, clock: &impl Clock, job: &NewJob) -> Result<JobId, Error> {
+    let existing = tx
+        .query_row(
+            "SELECT id FROM job
+             WHERE owner_module = ?1 AND workspace_id = ?2 AND idempotency_key = ?3",
+            [&job.owner_module, &job.workspace_id, &job.idempotency_key],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(JobId(id));
+    }
+    let now = clock.now_ms();
+    tx.execute(
+        "INSERT INTO job (job_type, owner_module, workspace_id, payload_ref, state, priority,
+             max_attempts, next_attempt_at, idempotency_key, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, 'queued', ?5, ?6, ?7, ?8, ?7, ?7)",
+        params![
+            job.job_type,
+            job.owner_module,
+            job.workspace_id,
+            job.payload_ref,
+            job.priority,
+            job.max_attempts,
+            now,
+            job.idempotency_key,
+        ],
+    )?;
+    let id = tx.last_insert_rowid();
+    for dependency in &job.dependencies {
+        tx.execute(
+            "INSERT INTO job_dependency (job_id, depends_on) VALUES (?1, ?2)",
+            [id, dependency.0],
+        )?;
+    }
+    Ok(JobId(id))
+}
+
+/// Leases the most urgent due job whose dependencies have completed. Expired leases are
+/// recovered first, and jobs that depend on a cancelled job are cancelled.
+pub fn claim(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    backoff: Backoff,
+    lease: Duration,
+) -> Result<Option<(Lease, JobRecord)>, Error> {
+    recover_expired(tx, clock, backoff)?;
+    let now = clock.now_ms();
+    tx.execute(
+        "UPDATE job SET state = 'cancelled', error_class = 'dependency_cancelled', updated_at = ?1
+         WHERE state IN ('queued', 'retry_scheduled') AND EXISTS (
+             SELECT 1 FROM job_dependency d JOIN job p ON p.id = d.depends_on
+             WHERE d.job_id = job.id AND p.state = 'cancelled')",
+        [now],
+    )?;
+    let due = tx
+        .query_row(
+            "SELECT id FROM job
+             WHERE state IN ('queued', 'retry_scheduled') AND next_attempt_at <= ?1
+               AND NOT EXISTS (
+                   SELECT 1 FROM job_dependency d JOIN job p ON p.id = d.depends_on
+                   WHERE d.job_id = job.id AND p.state <> 'completed')
+             ORDER BY priority DESC, next_attempt_at, id
+             LIMIT 1",
+            [now],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(id) = due else {
+        return Ok(None);
+    };
+    let token = tx.query_row(
+        "UPDATE job SET state = 'running', attempt = attempt + 1, lease_token = lease_token + 1,
+             lease_expires_at = ?2, heartbeat_at = ?3, error_class = NULL, updated_at = ?3
+         WHERE id = ?1
+         RETURNING lease_token",
+        [id, expiry(now, lease), now],
+        |row| row.get(0),
+    )?;
+    let lease = Lease {
+        job: JobId(id),
+        token,
+    };
+    Ok(Some((lease, get(tx, lease.job)?)))
+}
+
+/// Extends the lease and records progress. Returns `true` when cancellation was requested, so
+/// the worker should stop and call [`acknowledge_cancel`].
+pub fn heartbeat(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    lease: &Lease,
+    extend_by: Duration,
+    progress: u8,
+) -> Result<bool, Error> {
+    let now = clock.now_ms();
+    held(
+        tx,
+        clock,
+        lease,
+        "lease_expires_at = ?4, heartbeat_at = ?3, progress = ?5",
+        params![expiry(now, extend_by), progress.min(100)],
+    )?;
+    Ok(get(tx, lease.job)?.cancel_requested)
+}
+
+/// Stores where to resume: an opaque position, not content.
+pub fn checkpoint(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    lease: &Lease,
+    position: &str,
+) -> Result<(), Error> {
+    held(tx, clock, lease, "checkpoint = ?4", params![position])
+}
+
+pub fn complete(tx: &Transaction<'_>, clock: &impl Clock, lease: &Lease) -> Result<(), Error> {
+    held(
+        tx,
+        clock,
+        lease,
+        "state = 'completed', progress = 100, lease_expires_at = NULL",
+        params![],
+    )
+}
+
+/// Records a failed attempt. `retry_after`, such as from an HTTP `Retry-After` header, replaces
+/// the backoff delay. Waiting for the network or for authorization does not use up an attempt.
+pub fn fail(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    lease: &Lease,
+    class: ErrorClass,
+    backoff: Backoff,
+    retry_after: Option<Duration>,
+) -> Result<JobState, Error> {
+    let (attempt, max_attempts, cancel_requested): (u32, u32, bool) = tx.query_row(
+        "SELECT attempt, max_attempts, cancel_requested FROM job WHERE id = ?1",
+        [lease.job.0],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let (state, attempt) = match class {
+        _ if cancel_requested => (JobState::Cancelled, attempt),
+        ErrorClass::Network => (JobState::WaitingNetwork, attempt.saturating_sub(1)),
+        ErrorClass::Auth => (JobState::AuthRequired, attempt.saturating_sub(1)),
+        ErrorClass::Transient if attempt < max_attempts => (JobState::RetryScheduled, attempt),
+        ErrorClass::Transient | ErrorClass::Permanent => (JobState::Failed, attempt),
+    };
+    let delay = match state {
+        JobState::RetryScheduled => retry_after.unwrap_or_else(|| backoff.delay(attempt)),
+        _ => Duration::ZERO,
+    };
+    held(
+        tx,
+        clock,
+        lease,
+        "state = ?4, attempt = ?5, next_attempt_at = ?6, error_class = ?7,
+         lease_expires_at = NULL",
+        params![
+            state.as_str(),
+            attempt,
+            expiry(clock.now_ms(), delay),
+            class.as_str()
+        ],
+    )?;
+    Ok(state)
+}
+
+/// Cancels a job. A running one is only flagged: its worker learns this from [`heartbeat`].
+pub fn cancel(tx: &Transaction<'_>, clock: &impl Clock, id: JobId) -> Result<(), Error> {
+    let changed = tx.execute(
+        "UPDATE job SET cancel_requested = 1, updated_at = ?2,
+             state = CASE state WHEN 'running' THEN state ELSE 'cancelled' END
+         WHERE id = ?1 AND state NOT IN ('completed', 'cancelled')",
+        [id.0, clock.now_ms()],
+    )?;
+    transitioned(tx, id, changed)
+}
+
+pub fn acknowledge_cancel(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    lease: &Lease,
+) -> Result<(), Error> {
+    if !get(tx, lease.job)?.cancel_requested {
+        return Err(Error::InvalidState);
+    }
+    held(
+        tx,
+        clock,
+        lease,
+        "state = 'cancelled', lease_expires_at = NULL",
+        params![],
+    )
+}
+
+pub fn pause(tx: &Transaction<'_>, clock: &impl Clock, id: JobId) -> Result<(), Error> {
+    let changed = tx.execute(
+        "UPDATE job SET state = 'paused', updated_at = ?2
+         WHERE id = ?1 AND state IN ('queued', 'retry_scheduled', 'waiting_network')",
+        [id.0, clock.now_ms()],
+    )?;
+    transitioned(tx, id, changed)
+}
+
+/// Queues a paused, failed or authorization-blocked job again with a fresh attempt count.
+pub fn resume(tx: &Transaction<'_>, clock: &impl Clock, id: JobId) -> Result<(), Error> {
+    let changed = tx.execute(
+        "UPDATE job SET state = 'queued', attempt = 0, error_class = NULL,
+             next_attempt_at = ?2, updated_at = ?2
+         WHERE id = ?1 AND state IN ('paused', 'failed', 'auth_required')",
+        [id.0, clock.now_ms()],
+    )?;
+    transitioned(tx, id, changed)
+}
+
+/// Queues every job that was waiting for the network. Returns how many.
+pub fn network_restored(tx: &Transaction<'_>, clock: &impl Clock) -> Result<usize, Error> {
+    Ok(tx.execute(
+        "UPDATE job SET state = 'queued', next_attempt_at = ?1, updated_at = ?1
+         WHERE state = 'waiting_network'",
+        [clock.now_ms()],
+    )?)
+}
+
+/// Takes back jobs whose worker stopped sending heartbeats, typically because the process died.
+/// The attempt counts, so a job that keeps killing its worker ends up `failed`.
+pub fn recover_expired(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    backoff: Backoff,
+) -> Result<usize, Error> {
+    let now = clock.now_ms();
+    let expired: Vec<(i64, u32, u32, bool)> = tx
+        .prepare(
+            "SELECT id, attempt, max_attempts, cancel_requested FROM job
+             WHERE state = 'running' AND lease_expires_at <= ?1",
+        )?
+        .query_map([now], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for &(id, attempt, max_attempts, cancel_requested) in &expired {
+        let state = match () {
+            () if cancel_requested => JobState::Cancelled,
+            () if attempt < max_attempts => JobState::RetryScheduled,
+            () => JobState::Failed,
+        };
+        tx.execute(
+            "UPDATE job SET state = ?2, next_attempt_at = ?3, error_class = 'lease_expired',
+                 lease_expires_at = NULL, updated_at = ?4
+             WHERE id = ?1",
+            params![id, state.as_str(), expiry(now, backoff.delay(attempt)), now],
+        )?;
+    }
+    Ok(expired.len())
+}
+
+pub fn get(connection: &Connection, id: JobId) -> Result<JobRecord, Error> {
+    connection
+        .query_row(
+            "SELECT id, job_type, owner_module, workspace_id, payload_ref, state, attempt,
+                 next_attempt_at, checkpoint, progress, error_class, cancel_requested
+             FROM job WHERE id = ?1",
+            [id.0],
+            record,
+        )
+        .optional()?
+        .ok_or(Error::NotFound)
+}
+
+fn record(row: &Row<'_>) -> rusqlite::Result<JobRecord> {
+    Ok(JobRecord {
+        id: JobId(row.get(0)?),
+        job_type: row.get(1)?,
+        owner_module: row.get(2)?,
+        workspace_id: row.get(3)?,
+        payload_ref: row.get(4)?,
+        state: JobState::parse(&row.get::<_, String>(5)?).ok_or(
+            rusqlite::Error::InvalidColumnType(5, "state".into(), rusqlite::types::Type::Text),
+        )?,
+        attempt: row.get(6)?,
+        next_attempt_at: row.get(7)?,
+        checkpoint: row.get(8)?,
+        progress: row.get(9)?,
+        error_class: row.get(10)?,
+        cancel_requested: row.get(11)?,
+    })
+}
+
+/// Applies `assignments` if the lease is still held and unexpired. Parameters `?1`-`?3` are the
+/// job, the token and the time; `values` start at `?4`.
+fn held(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    lease: &Lease,
+    assignments: &str,
+    values: &[&dyn rusqlite::ToSql],
+) -> Result<(), Error> {
+    let now = clock.now_ms();
+    let mut all: Vec<&dyn rusqlite::ToSql> = vec![&lease.job.0, &lease.token, &now];
+    all.extend_from_slice(values);
+    let changed = tx.execute(
+        &format!(
+            "UPDATE job SET {assignments}, updated_at = ?3
+             WHERE id = ?1 AND lease_token = ?2 AND state = 'running' AND lease_expires_at > ?3"
+        ),
+        all.as_slice(),
+    )?;
+    if changed == 1 {
+        Ok(())
+    } else {
+        Err(Error::LeaseLost)
+    }
+}
+
+fn transitioned(tx: &Transaction<'_>, id: JobId, changed: usize) -> Result<(), Error> {
+    if changed == 1 {
+        return Ok(());
+    }
+    get(tx, id)?;
+    Err(Error::InvalidState)
+}
+
+fn expiry(now: i64, after: Duration) -> i64 {
+    now.saturating_add(millis(after.as_millis()))
+}
+
+impl JobState {
+    const ALL: [Self; 9] = [
+        Self::Queued,
+        Self::Running,
+        Self::WaitingNetwork,
+        Self::RetryScheduled,
+        Self::Paused,
+        Self::AuthRequired,
+        Self::Failed,
+        Self::Completed,
+        Self::Cancelled,
+    ];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::WaitingNetwork => "waiting_network",
+            Self::RetryScheduled => "retry_scheduled",
+            Self::Paused => "paused",
+            Self::AuthRequired => "auth_required",
+            Self::Failed => "failed",
+            Self::Completed => "completed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|state| state.as_str() == text)
+    }
+}

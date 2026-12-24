@@ -630,6 +630,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "qne-jobs"
+version = "0.0.0"
+dependencies = [
+ "getrandom",
+ "qne-storage",
+ "rusqlite",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "qne-storage"
 version = "0.0.0"
 dependencies = [
