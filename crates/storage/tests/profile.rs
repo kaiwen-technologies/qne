@@ -343,3 +343,29 @@ fn restore_refuses_a_backup_from_a_newer_build() {
         Err(Error::NewerSchema { .. })
     ));
 }
+
+#[test]
+fn an_activation_that_fails_does_not_take_effect_later() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    let backup = root.path().join("backup");
+    let profile = Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap();
+    profile.backup(&backup).unwrap();
+    book(&profile);
+    drop(profile);
+
+    let staged = Profile::stage_restore(&dir, &backup, PASSPHRASE, &[SCHEMA]).unwrap();
+    let staging = fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.starts_with("new-")
+        })
+        .unwrap();
+    // Windows does not rename a directory while a file in it is open.
+    let open = fs::File::open(staging.join("qne.db")).unwrap();
+    assert!(staged.activate().is_err());
+    drop(open);
+    assert_eq!(totals(&Profile::open(&dir, &[SCHEMA]).unwrap()), (1, 1));
+}
