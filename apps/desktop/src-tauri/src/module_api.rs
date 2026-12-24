@@ -29,20 +29,22 @@ struct WriteText {
 
 /// Answers one message of a module. An error means that the module breaks the rules of the
 /// interface, and the shell then closes it. Not async, so it runs on the window's thread, which
-/// the clipboard needs.
+/// the clipboard needs. `acted` is whether the user has just clicked or typed in the module, which
+/// the shell knows from the browser and not from the module.
 #[tauri::command]
 pub fn call_module_api(
     window: WebviewWindow,
     modules: State<'_, Modules>,
     instance: u64,
     message: &str,
+    acted: bool,
 ) -> Result<String, &'static str> {
     answer(
         message,
         |capability| modules.permits(instance, capability),
         |text| {
-            // Otherwise a module could replace what the user copies in another program.
-            if is_active(&window) {
+            // Otherwise a module could replace at any time what the user copied elsewhere.
+            if acted && is_active(&window) {
                 write_clipboard(text).map_err(|error| {
                     eprintln!("the clipboard was not written: {error}");
                     "failed"

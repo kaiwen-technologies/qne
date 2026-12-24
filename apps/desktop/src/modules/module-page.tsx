@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { actedInModule } from "./acted";
 import { callModuleApi, closeModule, type Module, moduleName, openModule, undoUpdate } from "./api";
 import { type Stop, supervise } from "./supervise";
 
@@ -152,7 +153,7 @@ function ModuleFrame({ id, title, onProblem, hidden }: FrameProps) {
   // A layout effect, so that it listens before the frame can finish loading.
   useLayoutEffect(() => {
     if (!opened || !frame.current) return;
-    const call = (message: string) => callModuleApi(opened.instance, message);
+    const call = (message: string) => callModuleApi(opened.instance, message, actedInModule());
     // At once: an ordinary update would wait in the same queue as the messages of a flood.
     return supervise(frame.current, call, (reason) => flushSync(() => onProblem(reason)));
   }, [opened, onProblem]);

@@ -32,7 +32,7 @@
       "storage-module": "storing its own data",
       "notifications-show": "showing notifications",
       "clipboard-read": "reading the clipboard",
-      "clipboard-write": "changing the clipboard",
+      "clipboard-write": "changing the clipboard after you click or type in it",
       "network-fetch": "connecting to the internet",
       "jobs-enqueue": "working in the background"
     },

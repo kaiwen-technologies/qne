@@ -43,6 +43,15 @@ reached = 0;
 const click = (shell, name) =>
   shell.evaluate(`[...document.querySelectorAll("button")]
     .find((button) => button.textContent === "${name}").click()`);
+/** Clicks like a mouse, which the browser counts as input of the user. */
+async function clickAt(shell, selector) {
+  const { x, y } = await shell.evaluate(
+    `(({ x, y }) => ({ x: x + 10, y: y + 10 }))(document.querySelector("${selector}").getBoundingClientRect())`,
+  );
+  const at = { x, y, button: "left", clickCount: 1 };
+  await shell.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
+  await shell.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+}
 const alert = (shell) => shell.evaluate("document.querySelector('[role=alert]')?.textContent");
 const frames = async (port) => (await targets(port)).filter((t) => t.type === "iframe");
 
@@ -84,7 +93,8 @@ async function contentAfterLeaving(port) {
   const [left] = await frames(port);
   if (!left) return "";
   const page = await connect(port, "iframe", left.url);
-  return page.evaluate("document.documentElement.outerHTML");
+  // A refused page may be entirely empty.
+  return page.evaluate("document.documentElement?.outerHTML ?? ''");
 }
 
 async function counterWorks(shell, port) {
@@ -182,12 +192,7 @@ const scenarios = {
         // A real click, because a frame may take the focus by itself only after one. Repeated,
         // because a frame that has just appeared may not receive input yet.
         await until("the click arrives", async () => {
-          const { x, y } = await shell.evaluate(
-            "(({ x, y }) => ({ x: x + 20, y: y + 20 }))(document.querySelector('iframe').getBoundingClientRect())",
-          );
-          const at = { x, y, button: "left", clickCount: 1 };
-          await shell.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
-          await shell.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+          await clickAt(shell, "iframe");
           return frame.evaluate("navigator.userActivation.hasBeenActive");
         });
         await frame.evaluate(`document.querySelector("#add").focus(); ${trap}; 0`);
@@ -257,18 +262,16 @@ const scenarios = {
       assert.equal(await alert(shell), undefined, "neither a burst nor a mistake closes it");
       await click(shell, "Back to home");
 
+      const recent = () => shell.evaluate("navigator.userActivation.isActive");
       const granted = await open(shell, port, "test.clipboard");
-      // Elsewhere this would replace what the user has copied.
-      if (process.env.CI) {
-        await until("the clipboard is written", async () => {
-          // Starting Qne again brings its window to the front, where other scenarios' may be.
-          execFileSync(exe, { env: { ...process.env, ...env }, timeout: 10_000 });
-          const result = await granted.evaluate(write);
-          assert.ok(["written", "inactive"].includes(result), result);
-          return result === "written";
-        });
-        assert.equal(powershell("Get-Clipboard"), "Qne test");
-      } else console.log("api: writing the clipboard is only tested on CI");
+      await sleep(1000);
+      assert.equal(await recent(), false, "opening it by script is no input");
+      await clickAt(shell, "iframe");
+      assert.equal(await recent(), true, "a click in the module is");
+      await until("the click is forgotten", async () => !(await recent()), 8000);
+      // Only on CI, because a mistake here replaces what the user has copied.
+      if (process.env.CI) await clipboard(shell, granted, write, env);
+      else console.log("api: the clipboard itself is only tested on CI");
 
       // A module that takes the port for itself, to send what module_host.js never would.
       await granted.evaluate(`{ const { postMessage } = MessagePort.prototype;
@@ -336,6 +339,25 @@ public static class Keys {
 [Keys]::Press(${pid})`;
   const sent = powershell(script);
   assert.ok(Number(sent) > 0, "the app has a WebView window");
+}
+
+/** Only a click in the module itself lets it write. */
+async function clipboard(shell, module, write, env) {
+  // Starting Qne again brings its window to the front, where other scenarios' may be.
+  const front = () => execFileSync(exe, { env: { ...process.env, ...env }, timeout: 10_000 });
+  front();
+  assert.equal(await module.evaluate(write), "inactive", "not without a click");
+  await clickAt(shell, "h1");
+  front();
+  assert.equal(await module.evaluate(write), "inactive", "a click in Qne does not count");
+  await until("the clipboard is written", async () => {
+    front();
+    await clickAt(shell, "iframe");
+    const result = await module.evaluate(write);
+    assert.ok(["written", "inactive"].includes(result), result);
+    return result === "written";
+  });
+  assert.equal(powershell("Get-Clipboard"), "Qne test");
 }
 
 /** Its own data, with settings that the attacks would change. */

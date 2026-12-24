@@ -13,6 +13,7 @@ let listed: Partial<Module>;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.stubGlobal("navigator", { userActivation: { isActive: false } });
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener() {},
@@ -36,7 +37,11 @@ beforeEach(async () => {
   });
   await act(() => i18n.changeLanguage("en"));
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const closed = () => calls.filter(([command]) => command === "close_module");
 // The library's own find* functions wait with the faked timers.
@@ -152,9 +157,30 @@ test("a call goes to the host with the number of the opening, unread", async () 
   port.onmessage = ({ data }) => answers.push(data);
   port.postMessage("anything");
   await settle();
-  expect(calls).toContainEqual(["call_module_api", { instance: 1, message: "anything" }]);
+  const args = { instance: 1, message: "anything", acted: false };
+  expect(calls).toContainEqual(["call_module_api", args]);
   expect(answers).toContain("answer");
   expect(screen.getByTitle("One")).toBeInTheDocument();
+});
+
+test("only input in the module counts as input in the module", async () => {
+  const { port } = await open();
+  const now = vi.spyOn(performance, "now");
+  const acted = async () => {
+    port.postMessage("anything");
+    await settle();
+    return calls.at(-1)?.[1];
+  };
+  now.mockReturnValue(1_000_000);
+  expect(await acted()).toMatchObject({ acted: false });
+  vi.stubGlobal("navigator", { ...navigator, userActivation: { isActive: true } });
+  expect(await acted()).toMatchObject({ acted: true });
+  fireEvent.keyDown(document.body);
+  expect(await acted()).toMatchObject({ acted: false });
+  now.mockReturnValue(1_005_000);
+  expect(await acted()).toMatchObject({ acted: false });
+  now.mockReturnValue(1_005_300);
+  expect(await acted()).toMatchObject({ acted: true });
 });
 
 test("a call that the host refuses to read closes the module", async () => {

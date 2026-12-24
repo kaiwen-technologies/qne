@@ -85,7 +85,18 @@ if (location.hostname.startsWith("qne-module.")) {
       return () => listeners.delete(listener);
     },
     clipboard: Object.freeze({
-      writeText: (text) => call("clipboard.writeText", { text: String(text).toWellFormed() }),
+      async writeText(text) {
+        // Right after a click in Qne itself, the shell cannot tell for up to five seconds whether
+        // the user has clicked here as well. So "inactive" may only mean "not yet".
+        for (let tries = 1; ; tries++) {
+          try {
+            return await call("clipboard.writeText", { text: String(text).toWellFormed() });
+          } catch (error) {
+            if (error.code !== "inactive" || tries === 6) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 900));
+          }
+        }
+      },
     }),
   });
 }
