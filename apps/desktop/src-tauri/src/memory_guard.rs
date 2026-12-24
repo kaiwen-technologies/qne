@@ -1,33 +1,29 @@
-//! Ends the process of a module that fills the memory. Its messages wait in WebView2's browser
-//! process, and so does the shell's request to remove its frame. A flood therefore delays its own
-//! end, and only the host, which is not part of that queue, can act in time.
+//! Ends the process of a module that fills the memory, or that outlives its module. Messages wait
+//! in WebView2's browser process, and so does the shell's request to remove the frame. A flood
+//! therefore delays its own end, and only the host, which is not part of that queue, can act.
 #![allow(unsafe_code)]
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     mem::size_of,
-    sync::{Mutex, MutexGuard, PoisonError},
+    os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use tauri::{AppHandle, Manager as _, Runtime, WebviewWindow};
 use webview2_com::{
-    GetProcessExtendedInfosCompletedHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_FRAME_KIND, COREWEBVIEW2_FRAME_KIND_MAIN_FRAME, COREWEBVIEW2_PROCESS_KIND,
-        COREWEBVIEW2_PROCESS_KIND_RENDERER, ICoreWebView2Environment13, ICoreWebView2FrameInfo2,
-        ICoreWebView2ProcessExtendedInfoCollection,
+        COREWEBVIEW2_PROCESS_KIND, COREWEBVIEW2_PROCESS_KIND_BROWSER,
+        COREWEBVIEW2_PROCESS_KIND_RENDERER, ICoreWebView2Environment, ICoreWebView2Environment8,
     },
+    ProcessInfosChangedEventHandler,
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE},
+        Foundation::HANDLE,
         System::{
-            Diagnostics::ToolHelp::{
-                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-                TH32CS_SNAPPROCESS,
-            },
             ProcessStatus::{
                 GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
             },
@@ -43,20 +39,26 @@ use windows::{
 use crate::modules::{self, Modules};
 
 const INTERVAL: Duration = Duration::from_millis(250);
-/// How much the browser process may grow while a module is open. Working off a backlog takes
-/// seconds, and Qne does not react meanwhile.
+/// How much the browser process may grow within `GROWTH_WINDOW` while a module is open. Working
+/// off a backlog takes seconds, and Qne does not react meanwhile.
 const MAX_BROWSER_GROWTH: usize = 256 << 20;
+const GROWTH_WINDOW: Duration = Duration::from_secs(30);
 const MAX_MODULE: usize = 1 << 30;
+/// WebView2 normally ends the process of a closed module within this time.
+const GRACE: Duration = Duration::from_secs(2);
 
-/// The WebView2 processes that are not a module's.
+/// The processes that WebView2 reports. Holding a handle keeps Windows from giving a process's
+/// number to another program.
 #[derive(Default)]
 pub struct Guard(Mutex<Processes>);
 
 #[derive(Default)]
 struct Processes {
-    browser: u32,
-    /// The shell's renderer and the helpers. Empty until WebView2 has told them.
-    own: BTreeSet<u32>,
+    browser: Option<(u32, Process)>,
+    /// Never ended.
+    shell: BTreeSet<u32>,
+    /// All other renderers, and the opening of a module that each one is for.
+    renderers: BTreeMap<u32, (Process, Option<u64>)>,
 }
 
 impl Guard {
@@ -65,170 +67,194 @@ impl Guard {
     }
 }
 
-/// Asks WebView2 which processes are Qne's own. The answer comes later, and has to be asked for
-/// before a module can delay it.
-pub fn refresh<R: Runtime>(window: &WebviewWindow<R>) {
-    let app = window.app_handle().clone();
-    let asked = window.with_webview(move |webview| {
-        // SAFETY: called on the window's thread with a live controller and environment.
-        let asked = unsafe {
-            (|| {
-                let mut browser = 0;
-                let core = webview.controller().CoreWebView2()?;
-                core.BrowserProcessId(&mut browser)?;
-                let environment: ICoreWebView2Environment13 = webview.environment().cast()?;
-                let answer = GetProcessExtendedInfosCompletedHandler::create(Box::new(
-                    move |result, list| {
-                        result?;
-                        if let Some(list) = list {
-                            let own = own_processes(&list)?;
-                            *app.state::<Guard>().lock() = Processes { browser, own };
-                        }
-                        Ok(())
-                    },
-                ));
-                environment.GetProcessExtendedInfos(&answer)
-            })()
-        };
-        if let Err(error) = asked {
-            eprintln!("module memory is not limited: {error}");
+impl Processes {
+    /// `newest` is the opening that a new renderer is for.
+    fn update(&mut self, browser: u32, renderers: &BTreeSet<u32>, newest: Option<u64>) {
+        if self.browser.as_ref().is_none_or(|(id, _)| *id != browser) {
+            self.browser = Process::open(browser).map(|process| (browser, process));
         }
-    });
-    if let Err(error) = asked {
-        eprintln!("module memory is not limited: {error}");
+        self.shell.retain(|id| renderers.contains(id));
+        self.renderers.retain(|id, _| renderers.contains(id));
+        for &id in renderers {
+            if !self.shell.contains(&id)
+                && !self.renderers.contains_key(&id)
+                && let Some(process) = Process::open(id)
+            {
+                self.renderers.insert(id, (process, None));
+            }
+        }
+        // Without an open module it is a spare one, which the next module may get.
+        for (_, owner) in self.renderers.values_mut() {
+            *owner = owner.or(newest);
+        }
+    }
+
+    /// Called when the shell's page starts to load and when it has loaded. It may get another
+    /// process then, which nothing tells from a module's. So none of them is ended any more.
+    fn spare_all(&mut self) {
+        self.shell.extend(self.renderers.keys());
+        self.renderers.clear();
+    }
+
+    fn of(&self, instance: u64) -> Vec<Process> {
+        (self.renderers.values())
+            .filter(|(_, owner)| *owner == Some(instance))
+            .map(|(process, _)| process.clone())
+            .collect()
     }
 }
 
-/// Everything except renderers without a main frame. Those are a module's, or spare.
-///
-/// # Safety
-/// Must be called on the thread that owns `list`.
-unsafe fn own_processes(
-    list: &ICoreWebView2ProcessExtendedInfoCollection,
-) -> windows::core::Result<BTreeSet<u32>> {
-    let mut own = BTreeSet::new();
+/// Starts to follow WebView2's processes.
+pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
+    let app = window.app_handle().clone();
+    window.with_webview(move |webview| {
+        let changed = ProcessInfosChangedEventHandler::create(Box::new(move |environment, _| {
+            if let Some(environment) = environment {
+                update(&app, &environment)?;
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        let environment = webview.environment().cast::<ICoreWebView2Environment8>();
+        // SAFETY: called on the window's thread with a live environment, which keeps the handler.
+        let added =
+            environment.and_then(|e| unsafe { e.add_ProcessInfosChanged(&changed, &mut token) });
+        if let Err(error) = added {
+            eprintln!("WebView2 does not report its processes: {error}");
+        }
+    })
+}
+
+/// Asks WebView2 for its processes now. False if it does not tell, and then no module may run.
+/// Must be called on the window's thread.
+fn refresh<R: Runtime>(window: &WebviewWindow<R>) -> bool {
+    let app = window.app_handle().clone();
+    let known = Arc::new(Mutex::new(false));
+    let result = Arc::clone(&known);
+    let asked = window.with_webview(move |webview| match update(&app, &webview.environment()) {
+        Ok(()) => *result.lock().unwrap_or_else(PoisonError::into_inner) = true,
+        Err(error) => eprintln!("WebView2 does not report its processes: {error}"),
+    });
+    asked.is_ok() && *known.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn update<R: Runtime>(
+    app: &AppHandle<R>,
+    environment: &ICoreWebView2Environment,
+) -> windows::core::Result<()> {
+    let mut browser = 0;
+    let mut renderers = BTreeSet::new();
     let mut count = 0;
-    // SAFETY: the caller is on the right thread, and all pointers are to live locals.
+    // SAFETY: all callers are on the window's thread, and all pointers are to live locals.
     unsafe {
+        let list = environment
+            .cast::<ICoreWebView2Environment8>()?
+            .GetProcessInfos()?;
         list.Count(&mut count)?;
         for index in 0..count {
-            let process = list.GetValueAtIndex(index)?;
-            let info = process.ProcessInfo()?;
+            let info = list.GetValueAtIndex(index)?;
             let (mut id, mut kind) = (0, COREWEBVIEW2_PROCESS_KIND::default());
             info.ProcessId(&mut id)?;
             info.Kind(&mut kind)?;
-            let mut is_own = kind != COREWEBVIEW2_PROCESS_KIND_RENDERER;
-            let frames = process.AssociatedFrameInfos()?.GetIterator()?;
-            let mut more = Default::default();
-            frames.HasCurrent(&mut more)?;
-            while more.as_bool() {
-                let mut kind = COREWEBVIEW2_FRAME_KIND::default();
-                let frame: ICoreWebView2FrameInfo2 = frames.GetCurrent()?.cast()?;
-                frame.FrameKind(&mut kind)?;
-                is_own |= kind == COREWEBVIEW2_FRAME_KIND_MAIN_FRAME;
-                frames.MoveNext(&mut more)?;
-            }
-            if is_own {
-                own.insert(u32::try_from(id).unwrap_or_default());
+            let id = u32::try_from(id).unwrap_or_default();
+            match kind {
+                COREWEBVIEW2_PROCESS_KIND_BROWSER => browser = id,
+                COREWEBVIEW2_PROCESS_KIND_RENDERER => {
+                    renderers.insert(id);
+                }
+                _ => {}
             }
         }
     }
-    Ok(own)
+    let newest = app.state::<Modules>().newest();
+    app.state::<Guard>()
+        .lock()
+        .update(browser, &renderers, newest);
+    Ok(())
 }
 
-/// Watches until `instance` is closed.
-pub fn watch<R: Runtime>(app: AppHandle<R>, instance: u64) {
+/// Must be called whenever the shell's page starts to load and when it has loaded.
+pub fn spare_all<R: Runtime>(window: &WebviewWindow<R>) {
+    refresh(window);
+    window.state::<Guard>().lock().spare_all();
+}
+
+/// Watches the opening `instance` until its process has ended. False if that is not possible.
+/// Must be called on the window's thread, before the module can start.
+pub fn watch<R: Runtime>(window: &WebviewWindow<R>, instance: u64) -> bool {
+    let app = window.app_handle().clone();
+    if !refresh(window) {
+        return false;
+    }
+    let browser = (app.state::<Guard>().lock().browser.as_ref()).map(|(_, b)| b.clone());
+    let Some(browser) = browser else {
+        return false;
+    };
+    let processes = move |app: &AppHandle<R>| app.state::<Guard>().lock().of(instance);
     thread::spawn(move || {
-        let mut start = None;
+        let (mut since, mut before) = (Instant::now(), browser.private_memory());
         while app.state::<Modules>().is_current(instance) {
-            let (browser, own) = {
-                let processes = app.state::<Guard>().inner().lock();
-                (processes.browser, processes.own.clone())
-            };
-            // Without the answer nobody knows which process may be ended.
-            if !own.is_empty() {
-                let mut modules = children(browser);
-                modules.retain(|id| !own.contains(id));
-                let used = private_memory(browser);
-                let flooded = used.saturating_sub(*start.get_or_insert(used)) > MAX_BROWSER_GROWTH;
-                // One that is still ending after its module was closed counts as well. It cannot be
-                // told from a spare process that WebView2 has given to this module.
-                if flooded || modules.iter().any(|&id| private_memory(id) > MAX_MODULE) {
-                    modules.into_iter().for_each(end);
-                    modules::overloaded(&app, instance);
-                    return;
-                }
+            let used = browser.private_memory();
+            let modules = processes(&app);
+            // Without a process to end, closing the module would change nothing.
+            if !modules.is_empty()
+                && (used.saturating_sub(before) > MAX_BROWSER_GROWTH
+                    || modules.iter().any(|m| m.private_memory() > MAX_MODULE))
+            {
+                modules.iter().for_each(Process::end);
+                modules::overloaded(&app, instance);
+                return;
+            }
+            if since.elapsed() > GROWTH_WINDOW {
+                (since, before) = (Instant::now(), used);
             }
             thread::sleep(INTERVAL);
         }
+        thread::sleep(GRACE);
+        // Whatever still runs hangs, or its end is stuck behind its own messages.
+        processes(&app).iter().for_each(Process::end);
     });
+    true
 }
 
-/// A process handle that is closed when dropped.
-struct Handle(HANDLE);
+#[derive(Clone)]
+struct Process(Arc<OwnedHandle>);
 
-impl Drop for Handle {
-    fn drop(&mut self) {
-        // SAFETY: the handle is open and owned by this value.
-        let _ = unsafe { CloseHandle(self.0) };
+impl Process {
+    fn open(id: u32) -> Option<Self> {
+        let rights = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
+        // SAFETY: the new handle is owned by nothing else.
+        let handle =
+            unsafe { OwnedHandle::from_raw_handle(OpenProcess(rights, false, id).ok()?.0) };
+        Some(Self(Arc::new(handle)))
     }
-}
 
-fn children(parent: u32) -> Vec<u32> {
-    let mut found = Vec::new();
-    let mut entry = PROCESSENTRY32W {
-        dwSize: size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: `entry` is live and knows its size; the snapshot is closed by `Handle`.
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return found;
+    fn handle(&self) -> HANDLE {
+        HANDLE(self.0.as_raw_handle())
+    }
+
+    /// Zero for a process that has ended.
+    fn private_memory(&self) -> usize {
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+        let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        // SAFETY: the handle is open, and Windows writes at most `size` bytes to `counters`, whose
+        // first part is the type that the function names.
+        let read = unsafe {
+            let counters = (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>();
+            GetProcessMemoryInfo(self.handle(), counters, size)
         };
-        let snapshot = Handle(snapshot);
-        let mut next = Process32FirstW(snapshot.0, &mut entry);
-        while next.is_ok() {
-            if entry.th32ParentProcessID == parent {
-                found.push(entry.th32ProcessID);
+        read.map_or(0, |()| counters.PrivateUsage)
+    }
+
+    fn end(&self) {
+        // SAFETY: the handle is open.
+        unsafe {
+            // Fails if it has already ended.
+            if TerminateProcess(self.handle(), 1).is_ok() {
+                // Giving back much memory takes a moment.
+                WaitForSingleObject(self.handle(), 2000);
             }
-            next = Process32NextW(snapshot.0, &mut entry);
         }
-    }
-    found
-}
-
-/// Zero for a process that is gone.
-fn private_memory(id: u32) -> usize {
-    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
-    let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-    // SAFETY: Windows writes at most `size` bytes to `counters`, whose first part is the type that
-    // the function names.
-    unsafe {
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else {
-            return 0;
-        };
-        let process = Handle(process);
-        let counters = (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>();
-        if GetProcessMemoryInfo(process.0, counters, size).is_err() {
-            return 0;
-        }
-    }
-    counters.PrivateUsage
-}
-
-fn end(id: u32) {
-    // SAFETY: the handle is valid until `Handle` closes it.
-    let ended = unsafe {
-        OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, id).and_then(|process| {
-            let process = Handle(process);
-            TerminateProcess(process.0, 1)?;
-            // Giving back much memory takes a moment.
-            WaitForSingleObject(process.0, 2000);
-            Ok(())
-        })
-    };
-    if let Err(error) = ended {
-        eprintln!("a module's process could not be ended: {error}");
     }
 }
 
@@ -236,23 +262,67 @@ fn end(id: u32) {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use std::process::{Command, Stdio, id};
+    use std::process::{Child, Command, Stdio};
 
     use super::*;
 
-    #[test]
-    fn a_child_process_is_found_measured_and_ended() {
-        let mut child = Command::new("cmd")
+    fn child() -> Child {
+        Command::new("cmd")
             .args(["/c", "pause"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .spawn()
-            .unwrap();
-        assert!(children(id()).contains(&child.id()));
-        assert!(private_memory(child.id()) > 0);
-        assert!(private_memory(id()) > 0);
-        end(child.id());
+            .unwrap()
+    }
+
+    #[test]
+    fn a_process_is_measured_and_ended() {
+        let mut child = child();
+        let process = Process::open(child.id()).unwrap();
+        assert!(process.private_memory() > 0);
+        process.end();
         assert_eq!(child.wait().unwrap().code(), Some(1));
-        assert!(!children(id()).contains(&child.id()));
+        process.end();
+    }
+
+    #[test]
+    fn only_a_modules_own_renderers_are_its_processes() {
+        let mut children: Vec<_> = (0..5).map(|_| child()).collect();
+        let [browser, shell, spare, one, two] = children
+            .iter()
+            .map(Child::id)
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let mut processes = Processes::default();
+        let owned = |processes: &Processes, instance| -> Vec<u32> {
+            (processes.renderers.iter())
+                .filter(|(_, (_, owner))| *owner == Some(instance))
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        processes.update(browser, &[shell].into(), None);
+        processes.spare_all();
+        processes.update(browser, &[shell, spare].into(), None);
+        assert!(processes.of(1).is_empty());
+
+        processes.update(browser, &[shell, spare].into(), Some(1));
+        assert_eq!(owned(&processes, 1), [spare], "it may get the spare one");
+        processes.update(browser, &[shell, spare, one].into(), Some(1));
+        assert_eq!(processes.of(1).len(), 2);
+
+        // The first module has been closed, but its process is still there.
+        processes.update(browser, &[shell, one, two].into(), Some(2));
+        assert_eq!(owned(&processes, 1), [one]);
+        assert_eq!(owned(&processes, 2), [two]);
+        // The shell may have moved to any of them by a reload.
+        processes.spare_all();
+        assert!(processes.of(1).is_empty() && processes.of(2).is_empty());
+        processes.update(browser, &[shell, one, two].into(), Some(3));
+        assert!(processes.of(3).is_empty());
+        for child in &mut children {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
     }
 }

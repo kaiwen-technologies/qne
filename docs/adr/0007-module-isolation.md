@@ -27,7 +27,7 @@ The `isolated` tier uses a **sandboxed iframe**, and every one of these layers i
 6. Every app command declared in the build manifest and granted per window label. Modules are granted none.
 7. Module traffic uses a `MessagePort` that the shell binds to an identity when it creates the frame. Window messages and claimed IDs are ignored.
 
-8. A memory limit enforced by the host, outside WebView2. While a module is open, the host ends its process if it uses more than 1 GB, or if WebView2's browser process has grown by more than 256 MB. (Added on 2026-12-24.) A module's messages queue up in the browser process, and so does the shell's request to remove the frame. On a slow machine a flood therefore kept its own frame alive and froze the window for more than a minute while the queue grew to 4.4 GB.
+8. A memory limit enforced by the host, outside WebView2. While a module is open, the host ends its process if it uses more than 1 GB, or if WebView2's browser process grows by more than 256 MB within 30 seconds. It also ends a process that outlives its module by two seconds. (Added on 2026-12-24.) A module's messages queue up in the browser process, and so does the shell's request to remove the frame. On a slow machine a flood therefore kept its own frame alive and froze the window for more than a minute while the queue grew to 4.4 GB.
 
 The shell unmounts a module that misses its heartbeat. The `trusted` tier stays reserved for packages marked official in signed metadata.
 
@@ -37,7 +37,9 @@ The shell unmounts a module that misses its heartbeat. The `trusted` tier stays 
 - The shell's own code is part of the boundary: an XSS in the shell defeats it.
 - Each live module costs memory, so lazy activation and unloading are requirements, not optimizations.
 
-- The memory limit finds a module's process by elimination: every renderer of this WebView without a main frame. It needs a WebView2 runtime that reports the frames of a process (`ICoreWebView2Environment13`); an older one only gets a warning on the standard error stream.
+- The host learns the renderer processes from WebView2 (`ICoreWebView2Environment8`) and holds a handle to each. One that appears while a module is open belongs to the newest opening. If WebView2 does not tell its processes, no module opens. The more detailed `GetProcessExtendedInfos` is not used, because Qne crashed with it on WebView2 131.
+- After a reload of the shell, no process that already exists is ended, because the shell may have moved to any of them.
+- WebView2 can share its processes between two Qne windows that use the same data folder. A flood in one of them could then end the other's page. Qne must allow only one instance per data folder before modules are released.
 
 ## Reversal
 

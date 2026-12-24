@@ -46,11 +46,11 @@ pub fn open(app: &App) -> tauri::Result<()> {
         .initialization_script_for_all_frames(REMOVE_WEBRTC)
         .initialization_script_for_all_frames(ANSWER_HEARTBEAT)
         .on_page_load(|window, payload| {
-            // A reloaded shell has forgotten what it had open.
-            match payload.event() {
-                PageLoadEvent::Started => window.state::<Modules>().close_all(),
-                PageLoadEvent::Finished => memory_guard::refresh(&window),
+            if payload.event() == PageLoadEvent::Started {
+                // A reloaded shell has forgotten what it had open.
+                window.state::<Modules>().close_all();
             }
+            memory_guard::spare_all(&window);
         })
         .additional_browser_args(&browser_args())
         .on_navigation(|url| {
@@ -59,5 +59,6 @@ pub fn open(app: &App) -> tauri::Result<()> {
         })
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
+    memory_guard::install(&window)?;
     leave_key::install(&window)
 }
