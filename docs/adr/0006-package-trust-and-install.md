@@ -14,9 +14,11 @@ For archives: a general ZIP library, or a strict reader of a subset. For install
 
 1. **Own reader for a ZIP subset** over `flate2`: stored or deflate, one disk, no ZIP64, no comments, entries that tile the file, local headers that agree with the central directory, ASCII names accepted by `qne_core::manifest::is_safe_relative_path`. General readers merge repeated names and tolerate hidden data, which lets two tools disagree about a package. The `zip` crate is a test dependency only, to check that another writer's output is accepted.
 2. **Files and a per-module journal.** `active.json`, replaced by rename, is the commit point. Recovery undoes an install that did not reach it and completes every other operation. One lock per store; `&mut self` serializes operations.
-3. **Numbered snapshots.** Each update takes its own snapshot (`MigrationStep::snapshot`), and the store lists the ones that exist. One whose operation was cut off by damaged records is neither restored nor discarded: `recover` reports it until the user decides (`discard_preserved`). Restoring it automatically could revert newer good data.
+3. **Numbered snapshots.** Each update takes its own snapshot (`MigrationStep::snapshot`), and the store indexes the ones that exist and what each holds. One whose operation was cut off by damaged records is neither restored nor discarded automatically, because that could revert newer good data: `recover` reports it until the user decides (`preserved`, `restore_preserved`, `discard_preserved`).
+   - **Restore** is journalled and needs the module uninstalled, so that no running version meets another version's data. It first preserves the current data under a new number, keeps the restored snapshot, and records what the data now is; the next install migrates from that.
+   - **Damaged bookkeeping never costs data.** A damaged `snapshots.json` or `retained.json` is copied to `<name>.damaged-<n>` and rebuilt. A missing or damaged index is rebuilt from `Migration::list`. What cannot be proven is `DataVersion::Unknown`: it blocks no reinstall, publisher or schema checks that cannot be made are skipped, and the migration is told so. A damaged journal makes the data version unknown too.
 4. **One damaged module never blocks the others.** Unreadable records make that module `Corrupted`: it does not run and `recover` lists it. Its dependencies are unknown, so they constrain nothing. Installing over it repairs it and `uninstall` removes it, both keeping data; the publisher and data schema that bind the data come from `retained.json`, written whenever the data changes version, never from extracted folders. A version that is not yet confirmed keeps its rollback target's dependencies alive.
-5. **Migration seam.** `Migration { migrate, restore, discard }`: snapshot before changing, idempotent restore, snapshot kept until the version is confirmed. The database implements this later.
+5. **Migration seam.** `Migration { list, preserve, migrate, restore, discard }`: snapshot before changing, idempotent preserve and restore, only complete snapshots listed, snapshot kept until the version is confirmed. A migration from `Unknown` data must establish the format itself or fail. The database implements this later.
 6. **Stay with the ADR-0003 envelope for now; do not switch to `tough` yet.** Decide again before the first public or community release (WP-09 at the latest).
 
 ### `tough` 0.24.1, as read from the published crate source
@@ -40,8 +42,8 @@ Gaps that remain compared with TUF:
 - **Freeze.** Only `expiresAt` limits how long an old catalog is served. There is no timestamp role, so the expiry must be short and the registry must re-sign on schedule.
 - **Clock.** Time is supplied by the caller; setting the clock back revives an expired catalog.
 
-- **Revocations** come from one catalog. A later catalog that omits one lifts it, including a catalog signed with a stolen key until the keys are replaced.
-- **Preserved snapshots** can only be discarded through the store; there is no restore operation yet. A damaged journal leaves the version the data belongs to uncertain: the last recorded one is assumed.
+- **Revocations** only accumulate (ADR-0003). A stolen catalog key can therefore revoke for good, and there is no way to lift that yet. Deleting the client's trust state forgets the set; a damaged state file makes the trust store fail to open instead.
+- **Unknown data** weakens the downgrade and publisher checks for that module: the migration hook is then the only guard.
 
 Package rules that publishers must follow: names are ASCII without spaces; no links, comments, ZIP64 or encryption.
 

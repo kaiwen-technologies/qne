@@ -48,11 +48,25 @@ Five items, each with a regression that failed with its fix line reverted.
 |---|---|---|
 | A repair could overwrite the interrupted update's snapshot | numbered snapshots; cut-off ones are preserved and reported | `a_repair_never_touches_the_interrupted_updates_snapshot` |
 | Folders of a failed repair decided the data's version | the recorded version does; the abort removes its folder | `a_failed_repair_leaves_no_trace_of_its_version` |
-| Revocations were lost with the cached catalog | stored on their own | `revocations_outlive_the_catalog_that_listed_them` |
+| Revocations were lost with the cached catalog | stored on their own, later made permanent | `revocations_outlive_the_catalog_that_listed_them` |
 | Any catalog role change reset the floor | only when no key survives | `a_surviving_key_cannot_replay_an_older_catalog` |
 | A revoked pending version could not be replaced | superseded, keeping the original snapshot | `a_revoked_pending_version_can_be_superseded` |
 
 `Migration` now keeps snapshots by number, and `recover` returns `Recovery { failed, preserved }`.
+
+## Third follow-up
+
+| Item | Fix | Regression |
+|---|---|---|
+| A damaged `snapshots.json` forced uninstall and data deletion | copied aside and rebuilt; unprovable data is `Unknown` | `a_damaged_snapshot_list_never_blocks_a_module`, `reinstall_over_damaged_bookkeeping` |
+| Preserved snapshots could not be restored | journalled `restore_preserved`, which preserves the current data first | `restoring_is_explicit_and_keeps_what_it_replaces`, `restore_of_a_preserved_snapshot` |
+| A damaged journal assumed the last recorded data version | recorded as `Unknown` | `a_damaged_journal_leaves_the_data_version_unknown` |
+| A later catalog lifted a revocation | accepted revocations accumulate | `revocations_outlive_the_catalog_that_listed_them`, `a_release_stays_revoked_when_a_later_catalog_lists_it_again` |
+| The manifest parser accepted duplicate keys | rejected at any depth | `duplicate_object_keys_are_rejected` (`qne-core`) |
+
+Envelope, root and catalog already rejected duplicates. The store's own records and `state.json` are written by this client; duplicate map keys inside them are not checked.
+
+The interoperability run below predates this follow-up.
 
 ## Crash injection
 
