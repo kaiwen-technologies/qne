@@ -16,6 +16,10 @@
     "update": "Update to {{version}}",
     "updateLabel": "Update {{name}} to {{version}}",
     "updated": "{{name}} was updated.",
+    "pending": "Updated. Try it, then keep or undo the update.",
+    "keep": "Keep update",
+    "keepLabel": "Keep the update of {{name}}",
+    "kept": "The update of {{name}} was kept.",
     "undo": "Undo update",
     "undoLabel": "Undo the update of {{name}}",
     "undone": "{{name}} is back on its previous version.",
@@ -23,6 +27,15 @@
     "uninstallLabel": "Uninstall {{name}}",
     "uninstalled": "{{name}} was uninstalled. Its data was kept.",
     "asksFor": "Asks for: {{list}}",
+    "alsoAsksFor": "Now also asks for: {{list}}",
+    "capabilities": {
+      "storage-module": "storing its own data",
+      "notifications-show": "showing notifications",
+      "clipboard-read": "reading the clipboard",
+      "clipboard-write": "changing the clipboard",
+      "network-fetch": "connecting to the internet",
+      "jobs-enqueue": "working in the background"
+    },
     "status": {
       "damaged": "Damaged",
       "revoked": "Withdrawn for safety reasons",

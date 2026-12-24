@@ -9,7 +9,7 @@
     "allow-close-module",
     "allow-check-updates",
     "allow-install-module",
-    "allow-confirm-module",
+    "allow-keep-update",
     "allow-undo-update",
     "allow-uninstall-module",
     "allow-load-preferences",

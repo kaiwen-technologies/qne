@@ -12,12 +12,12 @@ use std::{
 
 use qne_core::{
     ModuleId,
-    manifest::{PermissionRequest, Platform},
+    manifest::{Capability, PermissionRequest, Platform},
     module_state::Health,
 };
 use qne_package_manager::{
     Active, Authorized, Environment, Limits, Migration, MigrationStep, PackageStore, StoreError,
-    TrustError, TrustStore,
+    TrustError, TrustStore, UnknownData, permission_diff,
 };
 use tauri::State;
 
@@ -65,15 +65,22 @@ enum Status {
 }
 
 #[derive(serde::Serialize)]
+pub struct Overview {
+    /// Whether there is a store, so that modules can be changed at all.
+    store: bool,
+    modules: Vec<Listed>,
+}
+
+#[derive(serde::Serialize)]
 pub struct Listed {
     id: ModuleId,
     names: BTreeMap<String, String>,
+    /// From the catalog, unlike the names, which the module chose.
+    publisher: Option<String>,
     status: Status,
     version: Option<String>,
-    /// Whether an update can still be undone.
+    /// Whether the user still has to keep or undo an update.
     undoable: bool,
-    /// False for a module from a development folder.
-    managed: bool,
     offer: Option<Offer>,
 }
 
@@ -81,14 +88,15 @@ pub struct Listed {
 #[derive(serde::Serialize)]
 struct Offer {
     version: String,
-    permissions: Vec<PermissionRequest>,
+    /// What it asks for that the installed version did not.
+    permissions: BTreeSet<(Capability, Option<String>)>,
 }
 
 #[tauri::command(async)]
 pub fn list_modules(
     library: State<'_, Library>,
     modules: State<'_, Modules>,
-) -> Result<Vec<Listed>, Error> {
+) -> Result<Overview, Error> {
     library.list(&modules)
 }
 
@@ -111,15 +119,15 @@ pub fn install_module(
     library.change(&modules, Some(&id), |store| store.install(&id, &version))
 }
 
-/// Accepts a new version once it has run. Repeating it does nothing.
+/// Keeps an update for good. Only the user can say so: that a module answers the shell proves
+/// little, because the host answers for it.
 #[tauri::command(async)]
-pub fn confirm_module(
+pub fn keep_update(
     library: State<'_, Library>,
     modules: State<'_, Modules>,
     id: ModuleId,
 ) -> Result<(), Error> {
-    // While the module is open, which is the point.
-    library.change(&modules, None, |store| store.confirm(&id))
+    library.change(&modules, Some(&id), |store| store.confirm(&id))
 }
 
 #[tauri::command(async)]
@@ -143,6 +151,8 @@ pub fn uninstall_module(
     id: ModuleId,
 ) -> Result<(), Error> {
     library.change(&modules, Some(&id), |store| {
+        // First, because a refusal must not take the user's way back.
+        store.packages.ensure_unused(&id)?;
         store.confirm(&id)?;
         Ok(store.packages.uninstall(&id, &mut store.data)?)
     })
@@ -161,10 +171,11 @@ impl Library {
         }))
     }
 
-    fn list(&self, modules: &Modules) -> Result<Vec<Listed>, Error> {
-        match &*self.lock()? {
-            Some(store) => store.list(modules),
-            None => Ok(modules
+    fn list(&self, modules: &Modules) -> Result<Overview, Error> {
+        let store = self.lock()?;
+        let listed = match &*store {
+            Some(store) => store.list(modules)?,
+            None => modules
                 .packages()
                 .iter()
                 .map(|(id, package)| Listed {
@@ -173,11 +184,15 @@ impl Library {
                     status: Status::Ready,
                     version: Some(package.manifest.version.to_string()),
                     undoable: false,
-                    managed: false,
+                    publisher: None,
                     offer: None,
                 })
-                .collect()),
-        }
+                .collect(),
+        };
+        Ok(Overview {
+            store: store.is_some(),
+            modules: listed,
+        })
     }
 
     /// Runs `action`, refusing while `closed` is open, and then updates what may run.
@@ -244,9 +259,23 @@ impl Store {
         }
         let package = self.directory.join(format!("{id}-{offered}.wmod"));
         let package = File::open(package).map_err(failed)?;
-        self.packages
-            .install(&release, &self.trust, package, now, &mut self.data)?;
-        // An update is accepted once it has run. A first version has nothing to go back to.
+        // After damaged records nobody knows what the data was. An empty folder settles it, and
+        // `NoData` refuses any other.
+        let unknown = if NoData::is_empty(&self.packages.data_dir(id)).map_err(failed)? {
+            UnknownData::Adopt
+        } else {
+            UnknownData::Refuse
+        };
+        let (trust, data) = (&self.trust, &mut self.data);
+        let installed =
+            (self.packages).install_with(&release, trust, package, now, unknown, data)?;
+        if let Err(error) = Package::read(&self.packages.package_dir(id, &installed)) {
+            // Verified, but not something this app can run.
+            eprintln!("{id}: {error}");
+            self.packages.rollback(id, trust, data)?;
+            return Err(Error::Rejected);
+        }
+        // A first version has nothing to go back to.
         match self.packages.active(id)? {
             Some(active) if active.previous.is_none() => self.confirm(id),
             _ => Ok(()),
@@ -303,9 +332,15 @@ impl Store {
                 Some(Health::MissingDependency) => Status::MissingDependency,
                 Some(_) => Status::Damaged,
             };
+            let before = active.as_ref().map(|a| a.current.permissions.as_slice());
+            let before: &[PermissionRequest] = before.unwrap_or_default();
+            let publisher = self.trust.catalog().and_then(|catalog| {
+                let publisher = catalog.publisher(&catalog.module(id)?.publisher)?;
+                Some(publisher.display_name.clone())
+            });
             let offer = self.offer(id, now).map(|release| Offer {
                 version: release.release().version.to_string(),
-                permissions: release.release().permissions.clone(),
+                permissions: permission_diff(before, &release.release().permissions).added,
             });
             if matches!(status, Status::NotInstalled) && offer.is_none() {
                 return None;
@@ -318,8 +353,8 @@ impl Store {
                     .unwrap_or_default(),
                 status,
                 version: active.as_ref().map(|a| a.current.version.to_string()),
-                undoable: active.is_some_and(|a| !a.confirmed && a.previous.is_some()),
-                managed: true,
+                undoable: active.is_some_and(|a| !a.confirmed),
+                publisher,
                 offer,
             })
         });
@@ -397,14 +432,18 @@ impl NoData {
         folder.join(step.snapshot.to_string())
     }
 
+    fn is_empty(data_dir: &Path) -> io::Result<bool> {
+        match fs::read_dir(data_dir) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+            entries => Ok(entries?.next().is_none()),
+        }
+    }
+
     fn check(step: &MigrationStep) -> io::Result<()> {
-        match fs::read_dir(&step.data_dir) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-            Ok(mut entries) => match entries.next() {
-                None => Ok(()),
-                Some(_) => Err(io::Error::other("module data cannot be migrated yet")),
-            },
+        if Self::is_empty(&step.data_dir)? {
+            Ok(())
+        } else {
+            Err(io::Error::other("module data cannot be migrated yet"))
         }
     }
 }
@@ -492,7 +531,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let modules = Modules::default();
         let library = Library::open(None, root.path(), &modules);
-        assert!(library.list(&modules).unwrap().is_empty());
+        let overview = library.list(&modules).unwrap();
+        assert!(!overview.store && overview.modules.is_empty());
         let changed = library.change(&modules, None, |store| store.refresh());
         assert_eq!(changed, Err(Error::Failed));
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);

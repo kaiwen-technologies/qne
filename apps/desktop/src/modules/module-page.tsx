@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { closeModule, confirmModule, type Module, moduleName, openModule, undoUpdate } from "./api";
+import { closeModule, type Module, moduleName, openModule, undoUpdate } from "./api";
 import { type Stop, supervise } from "./supervise";
 
 /** Shows one module. The header belongs to Qne, so a module cannot hide whose content this is. */
@@ -153,12 +153,8 @@ function ModuleFrame({ id, title, onProblem, hidden }: FrameProps) {
   useLayoutEffect(() => {
     if (!url || !frame.current) return;
     // At once: an ordinary update would wait in the same queue as the messages of a flood.
-    // A new version that answers is accepted, and can no longer be undone.
-    const ready = () => {
-      confirmModule(id).catch(() => {});
-    };
-    return supervise(frame.current, ready, (reason) => flushSync(() => onProblem(reason)));
-  }, [id, url, onProblem]);
+    return supervise(frame.current, (reason) => flushSync(() => onProblem(reason)));
+  }, [url, onProblem]);
 
   // The host has closed this opening because it asked for too many files.
   useEffect(() => {

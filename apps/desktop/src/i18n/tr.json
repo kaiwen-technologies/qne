@@ -16,6 +16,10 @@
     "update": "{{version}} sürümüne güncelle",
     "updateLabel": "{{name}} modülünü {{version}} sürümüne güncelle",
     "updated": "{{name}} güncellendi.",
+    "pending": "Güncellendi. Deneyin, sonra güncellemeyi tutun veya geri alın.",
+    "keep": "Güncellemeyi tut",
+    "keepLabel": "{{name}} güncellemesini tut",
+    "kept": "{{name}} güncellemesi tutuldu.",
     "undo": "Güncellemeyi geri al",
     "undoLabel": "{{name}} güncellemesini geri al",
     "undone": "{{name}} önceki sürümüne döndü.",
@@ -23,6 +27,15 @@
     "uninstallLabel": "{{name}} modülünü kaldır",
     "uninstalled": "{{name}} kaldırıldı. Verileri duruyor.",
     "asksFor": "İstediği izinler: {{list}}",
+    "alsoAsksFor": "Yeni istediği izinler: {{list}}",
+    "capabilities": {
+      "storage-module": "kendi verilerini saklama",
+      "notifications-show": "bildirim gösterme",
+      "clipboard-read": "panoyu okuma",
+      "clipboard-write": "panoyu değiştirme",
+      "network-fetch": "internete bağlanma",
+      "jobs-enqueue": "arka planda çalışma"
+    },
     "status": {
       "damaged": "Hasarlı",
       "revoked": "Güvenlik nedeniyle geri çekildi",

@@ -3,9 +3,11 @@ import { useTranslation } from "react-i18next";
 import {
   checkUpdates,
   installModule,
+  keepUpdate,
   listModules,
   type Module,
   moduleName,
+  type Overview,
   type Refusal,
   refusal,
   undoUpdate,
@@ -18,12 +20,12 @@ const BUTTON =
 /** The installed modules, and what can be installed. */
 export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
   const { t, i18n } = useTranslation();
-  const [modules, setModules] = useState<Module[] | "failed">();
+  const [overview, setOverview] = useState<Overview | "failed">();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ problem?: Refusal; text: string }>();
   const heading = useRef<HTMLHeadingElement>(null);
 
-  const load = useCallback(() => listModules().then(setModules, () => setModules("failed")), []);
+  const load = useCallback(() => listModules().then(setOverview, () => setOverview("failed")), []);
   useEffect(() => {
     load();
   }, [load]);
@@ -40,18 +42,18 @@ export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
     heading.current?.focus();
   }
 
-  if (!modules) return <main />;
-  if (modules === "failed") {
+  if (!overview) return <main />;
+  if (overview === "failed") {
     return (
       <main className="grid flex-1 place-content-center p-6 text-center">
         <p role="alert">{t("home.listFailed")}</p>
       </main>
     );
   }
+  const { store, modules } = overview;
   const name = (module: Module) => moduleName(module, i18n.language);
   const installed = modules.filter((module) => module.status !== "not-installed");
   const available = modules.filter((module) => module.status === "not-installed");
-  const managed = modules.some((module) => module.managed);
   const installOffer = (module: Module, done: string) => {
     const version = module.offer?.version;
     if (version) change(() => installModule(module.id, version), done);
@@ -63,7 +65,7 @@ export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
         <h2 ref={heading} tabIndex={-1} className="font-medium outline-none">
           {t("library.installed")}
         </h2>
-        {managed && (
+        {store && (
           <button
             type="button"
             className={BUTTON}
@@ -74,9 +76,9 @@ export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
           </button>
         )}
       </div>
-      <p role={message?.problem ? "alert" : "status"} className={message ? "" : "hidden"}>
-        {message?.text}
-      </p>
+      {/* Always there, because a region that appears together with its text may not be read out. */}
+      <p role="status">{message && !message.problem && message.text}</p>
+      {message?.problem && <p role="alert">{message.text}</p>}
       {installed.length === 0 && (
         <div className="grid flex-1 place-content-center gap-1 text-center">
           <h3 className="font-medium">{t("home.emptyTitle")}</h3>
@@ -97,15 +99,17 @@ export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
             >
               {name(module)}
             </button>
+            <Origin module={module} />
             {module.version && <span className="text-muted text-sm">{module.version}</span>}
             {module.status !== "ready" && <span>{t(`library.status.${module.status}`)}</span>}
             {module.offer && (
               <>
-                <Permissions module={module} />
+                <Permissions module={module} id={`permissions-${module.id}`} />
                 <button
                   type="button"
                   className={BUTTON}
                   disabled={busy}
+                  aria-describedby={`permissions-${module.id}`}
                   aria-label={t("library.updateLabel", {
                     name: name(module),
                     version: module.offer.version,
@@ -117,19 +121,33 @@ export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
               </>
             )}
             {module.undoable && (
-              <button
-                type="button"
-                className={BUTTON}
-                disabled={busy}
-                aria-label={t("library.undoLabel", { name: name(module) })}
-                onClick={() =>
-                  change(() => undoUpdate(module.id), t("library.undone", { name: name(module) }))
-                }
-              >
-                {t("library.undo")}
-              </button>
+              <>
+                <span>{t("library.pending")}</span>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  aria-label={t("library.keepLabel", { name: name(module) })}
+                  onClick={() =>
+                    change(() => keepUpdate(module.id), t("library.kept", { name: name(module) }))
+                  }
+                >
+                  {t("library.keep")}
+                </button>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  aria-label={t("library.undoLabel", { name: name(module) })}
+                  onClick={() =>
+                    change(() => undoUpdate(module.id), t("library.undone", { name: name(module) }))
+                  }
+                >
+                  {t("library.undo")}
+                </button>
+              </>
             )}
-            {module.managed && (
+            {store && (
               <button
                 type="button"
                 className={BUTTON}
@@ -158,12 +176,14 @@ export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
                 className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3"
               >
                 <span className="min-w-40 flex-1 truncate px-3">{name(module)}</span>
+                <Origin module={module} />
                 <span className="text-muted text-sm">{module.offer?.version}</span>
-                <Permissions module={module} />
+                <Permissions module={module} id={`permissions-${module.id}`} />
                 <button
                   type="button"
                   className={BUTTON}
                   disabled={busy}
+                  aria-describedby={`permissions-${module.id}`}
                   aria-label={t("library.installLabel", { name: name(module) })}
                   onClick={() => installOffer(module, t("library.added", { name: name(module) }))}
                 >
@@ -178,13 +198,25 @@ export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
   );
 }
 
+/** Who the module is from. A module can call itself anything, but not this. */
+function Origin({ module }: { module: Module }) {
+  const origin = module.publisher ? `${module.id} · ${module.publisher}` : module.id;
+  return <span className="text-muted text-sm">{origin}</span>;
+}
+
 /** What the offered version asks for, shown before it is installed. */
-function Permissions({ module }: { module: Module }) {
+function Permissions({ module, id }: { module: Module; id: string }) {
   const { t } = useTranslation();
   const permissions = module.offer?.permissions ?? [];
   if (permissions.length === 0) return null;
-  const list = permissions.map(({ capability, hosts = [] }) =>
-    hosts.length > 0 ? `${capability} (${hosts.join(", ")})` : capability,
+  const list = permissions.map(([capability, host]) => {
+    const what = t(`library.capabilities.${capability.replace(".", "-")}`, capability);
+    return host ? `${what} (${host})` : what;
+  });
+  const label = module.version ? "library.alsoAsksFor" : "library.asksFor";
+  return (
+    <span id={id} className="text-sm">
+      {t(label, { list: list.join(", ") })}
+    </span>
   );
-  return <span className="text-sm">{t("library.asksFor", { list: list.join(", ") })}</span>;
 }

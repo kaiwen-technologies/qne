@@ -1,35 +1,39 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export interface Permission {
-  capability: string;
-  hosts?: string[];
-}
+/** A capability, and the host it is for if it is about one. */
+export type Permission = [capability: string, host: string | null];
 
 export interface Module {
   id: string;
   /** Language code to display name. Empty until the module is installed. */
   names: Record<string, string>;
+  /** From the catalog, unlike the names, which the module chose. */
+  publisher: string | null;
   status: "not-installed" | "ready" | "damaged" | "revoked" | "missing-dependency";
   version: string | null;
-  /** Whether the last update can still be undone. */
+  /** Whether the user still has to keep or undo an update. */
   undoable: boolean;
-  /** False for a module from a development folder. */
-  managed: boolean;
-  /** The version that can be installed now. */
+  /** The version that can be installed now, and what it asks for that the installed one did not. */
   offer: { version: string; permissions: Permission[] } | null;
+}
+
+export interface Overview {
+  /** Whether modules can be installed and removed at all. */
+  store: boolean;
+  modules: Module[];
 }
 
 /** Why a change was refused. */
 export type Refusal = "open" | "required" | "rejected" | "failed";
 
-export const listModules = () => invoke<Module[]>("list_modules");
+export const listModules = () => invoke<Overview>("list_modules");
 export const openModule = (id: string) =>
   invoke<{ instance: number; url: string }>("open_module", { id });
 export const closeModule = (instance: number) => invoke<void>("close_module", { instance });
 export const checkUpdates = () => invoke<void>("check_updates");
 export const installModule = (id: string, version: string) =>
   invoke<void>("install_module", { id, version });
-export const confirmModule = (id: string) => invoke<void>("confirm_module", { id });
+export const keepUpdate = (id: string) => invoke<void>("keep_update", { id });
 export const undoUpdate = (id: string) => invoke<void>("undo_update", { id });
 export const uninstallModule = (id: string) => invoke<void>("uninstall_module", { id });
 

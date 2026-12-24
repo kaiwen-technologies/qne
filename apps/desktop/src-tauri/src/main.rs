@@ -59,7 +59,7 @@ fn main() {
             library::list_modules,
             library::check_updates,
             library::install_module,
-            library::confirm_module,
+            library::keep_update,
             library::undo_update,
             library::uninstall_module,
             preferences::load_preferences,

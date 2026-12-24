@@ -1,8 +1,9 @@
 // Installs, updates and removes signed modules in the real window, without restarting Qne.
 // Usage: node scripts/packages.mjs <qne-desktop.exe built with the dev-modules feature>
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { connect, run, targets, temporaryDirectory, until } from "./app.mjs";
 import { Registry } from "./registry.mjs";
 
@@ -71,11 +72,12 @@ const scenarios = {
       const whileOpen = await shell.evaluate(`window.__TAURI_INTERNALS__
         .invoke("uninstall_module", { id: "${ONE}" }).then(() => "removed", (error) => error)`);
       assert.equal(whileOpen, "open", "an open module is not removed");
-      await until("the update is accepted", () => {
-        const active = join(env.QNE_DATA_DIR, "modules/store/modules", ONE, "active.json");
-        return existsSync(active) && JSON.parse(readFileSync(active, "utf8")).confirmed;
-      });
+      await sleep(5000);
       await leave();
+      // Running is no proof that it works, and a refused removal is no decision either.
+      await act("Uninstall Test one", "alert", "Another installed module");
+      assert.ok(await has("Undo the update of Test one"), "only the user keeps an update");
+      await act("Keep the update of Test one", "status", "was kept");
       assert.ok(!(await has("Undo the update of Test one")));
 
       await act("Uninstall Test two", "status", "was uninstalled");
@@ -113,6 +115,31 @@ const scenarios = {
     });
   },
 
+  /** Damaged records and an empty registry leave the user a way out. */
+  async damage(port) {
+    const { registry, env } = prepare();
+    await run(exe, port, env, async (shell) => {
+      await drive(shell, port).act("Install test.one", "status", "was installed");
+    });
+    const folder = join(env.QNE_DATA_DIR, "modules/store/modules", ONE);
+    writeFileSync(join(folder, "journal.json"), "damaged");
+    await run(exe, port + 20, env, async (shell) => {
+      const { act, openAndRead } = drive(shell, port + 20);
+      await act("Uninstall test.one", "status", "was uninstalled");
+      await act("Install test.one", "status", "was installed");
+      assert.equal(await openAndRead("Test one", ONE), "1.0.0");
+    });
+    // A package that is signed but cannot run in this app is not left behind.
+    const runtime = { tier: "declarative", entrypoint: "ui/index.html" };
+    registry.add("test.other", "1.0.0", { manifest: { runtime } });
+    registry.publish();
+    await run(exe, port + 40, env, async (shell) => {
+      const { has, act } = drive(shell, port + 40);
+      await act("Install test.other", "alert", "safety checks");
+      assert.ok(await has("Install test.other"));
+    });
+  },
+
   async refusals(port) {
     const { registry, env } = prepare();
     await run(exe, port, env, async (shell) => {
@@ -126,6 +153,9 @@ const scenarios = {
       await act("Install test.one", "alert", "safety checks");
       assert.ok(await has("Install test.one"), "nothing was installed");
       writeFileSync(file, good);
+      const unseen = await shell.evaluate(`window.__TAURI_INTERNALS__.invoke("install_module",
+        { id: "${ONE}", version: "1.0.1" }).then(() => "installed", (error) => error)`);
+      assert.equal(unseen, "failed", "only the version that was shown is installed");
       await act("Install test.one", "status", "was installed");
       assert.equal(await openAndRead("Test one", ONE), "1.0.0");
       await leave();

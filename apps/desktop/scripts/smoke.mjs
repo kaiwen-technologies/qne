@@ -37,7 +37,7 @@ async function check({ send, evaluate }) {
   const info = await evaluate("window.__TAURI_INTERNALS__.invoke('app_info')");
   assert.match(info.version, /^\d+\.\d+\.\d+$/);
   const listed = await evaluate("window.__TAURI_INTERNALS__.invoke('list_modules')");
-  assert.deepEqual(listed, [], "no unsigned module is loaded");
+  assert.deepEqual(listed, { store: false, modules: [] }, "no test module is loaded");
   assert.equal(await evaluate("typeof RTCPeerConnection"), "undefined", "WebRTC is removed");
 
   // Through the page, and the opposite of what this Windows account starts with.

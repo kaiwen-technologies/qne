@@ -26,8 +26,8 @@ beforeEach(async () => {
     calls.push([command, args]);
     if (command === "list_modules") {
       const names = { en: "One", tr: "Bir" };
-      const module = { id: "test.one", version: "1.0.0", names, status: "ready", managed: true };
-      return [{ ...module, undoable: false, offer: null, ...listed }];
+      const module = { id: "test.one", version: "1.0.0", names, status: "ready", publisher: "P" };
+      return { store: true, modules: [{ ...module, undoable: false, offer: null, ...listed }] };
     }
     if (refuse) throw "rejected";
     if (command !== "open_module") return;
@@ -196,12 +196,14 @@ const sent = (name: string) =>
   calls.filter(([command]) => command === name).map(([, args]) => args);
 
 test("a module is installed only in the version and with the permissions that were shown", async () => {
-  const permissions = [{ capability: "network.fetch", hosts: ["example.com"] }];
+  const permissions = [["network.fetch", "example.com"]] satisfies [string, string][];
   const offer = { version: "1.2.0", permissions };
   listed = { status: "not-installed", version: null, names: {}, offer };
   render(<App initial={DEFAULTS} />);
   await settle();
-  expect(screen.getByText("Asks for: network.fetch (example.com)")).toBeInTheDocument();
+  expect(
+    screen.getByText("Asks for: connecting to the internet (example.com)"),
+  ).toBeInTheDocument();
   listed = {};
   fireEvent.click(screen.getByRole("button", { name: "Install test.one" }));
   await settle();
@@ -230,19 +232,23 @@ test("a module that must not run cannot be opened", async () => {
   expect(screen.getByText("Withdrawn for safety reasons")).toBeInTheDocument();
 });
 
-test("an update is accepted once, when the module first answers", async () => {
+test("only the user keeps an update, however well the module answers", async () => {
+  listed = { undoable: true };
   const { port } = await open();
-  expect(sent("confirm_module")).toEqual([]);
   port.onmessage = () => port.postMessage("pong");
-  await tick(3);
-  expect(sent("confirm_module")).toEqual([{ id: "test.one" }]);
+  await tick(5);
+  fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+  await settle();
+  expect(sent("keep_update")).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Keep the update of One" }));
+  await settle();
+  expect(sent("keep_update")).toEqual([{ id: "test.one" }]);
 });
 
 test("an update that never answers can be undone", async () => {
   listed = { undoable: true };
   await open();
   await tick(4);
-  expect(sent("confirm_module")).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Go back to the previous version" }));
   await settle();
   expect(sent("undo_update")).toEqual([{ id: "test.one" }]);

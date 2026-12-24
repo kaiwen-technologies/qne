@@ -7,7 +7,7 @@ fn main() {
         "close_module",
         "check_updates",
         "install_module",
-        "confirm_module",
+        "keep_update",
         "undo_update",
         "uninstall_module",
         "load_preferences",

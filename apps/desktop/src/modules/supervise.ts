@@ -11,19 +11,14 @@ const MAX_LENGTH = 1000;
 
 /**
  * Watches the module in `frame`. Calls `onStop` once if it hangs or floods the shell; the caller
- * then removes the frame. Calls `onReady` once when it first answers. Everything that arrives is under the module's control, so it is only
+ * then removes the frame. Everything that arrives is under the module's control, so it is only
  * counted. Returns a function that ends the watch.
  */
-export function supervise(
-  frame: HTMLIFrameElement,
-  onReady: () => void,
-  onStop: (reason: Stop) => void,
-): () => void {
+export function supervise(frame: HTMLIFrameElement, onStop: (reason: Stop) => void): () => void {
   const { port1: port, port2 } = new MessageChannel();
   let missed = 0;
   let allowed = MAX_MISSED_WHILE_LOADING;
   let messages = 0;
-  let ready = false;
 
   function end() {
     clearInterval(timer);
@@ -45,8 +40,6 @@ export function supervise(
 
   port.onmessage = (event) => {
     missed = 0;
-    if (!ready) onReady();
-    ready = true;
     count(event.data);
   };
   window.addEventListener("message", onWindowMessage);
