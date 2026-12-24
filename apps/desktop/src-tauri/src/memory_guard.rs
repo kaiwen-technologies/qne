@@ -1,13 +1,17 @@
-//! Ends the process of a module that fills the memory, or that outlives its module. Messages wait
-//! in WebView2's browser process, and so does the shell's request to remove the frame. A flood
-//! therefore delays its own end, and only the host, which is not part of that queue, can act.
+//! Ends the process of a module that fills the memory, blocks the window, or outlives its module.
+//! Messages wait in WebView2's browser process, and so does the shell's request to remove the
+//! frame. A flood therefore delays its own end, and only the host, which is not part of that queue,
+//! can act.
 #![allow(unsafe_code)]
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     mem::size_of,
     os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -44,6 +48,9 @@ const INTERVAL: Duration = Duration::from_millis(250);
 const MAX_BROWSER_GROWTH: usize = 256 << 20;
 const GROWTH_WINDOW: Duration = Duration::from_secs(30);
 const MAX_MODULE: usize = 1 << 30;
+/// Checks in a row without an answer from the shell's page. Counted, so that sleep does no harm.
+/// On a slow machine a flood can block the window long before it fills the memory.
+const MAX_SILENT: u32 = 16;
 /// WebView2 normally ends the process of a closed module within this time.
 const GRACE: Duration = Duration::from_secs(2);
 
@@ -182,7 +189,7 @@ pub fn spare_all<R: Runtime>(window: &WebviewWindow<R>) {
 /// Watches the opening `instance` until its process has ended. False if that is not possible.
 /// Must be called on the window's thread, before the module can start.
 pub fn watch<R: Runtime>(window: &WebviewWindow<R>, instance: u64) -> bool {
-    let app = window.app_handle().clone();
+    let (app, shell) = (window.app_handle().clone(), window.clone());
     if !refresh(window) {
         return false;
     }
@@ -193,12 +200,23 @@ pub fn watch<R: Runtime>(window: &WebviewWindow<R>, instance: u64) -> bool {
     let processes = move |app: &AppHandle<R>| app.state::<Guard>().lock().of(instance);
     thread::spawn(move || {
         let (mut since, mut before) = (Instant::now(), browser.private_memory());
+        let answered = Arc::new(AtomicBool::new(true));
+        let mut silent = 0;
         while app.state::<Modules>().is_current(instance) {
+            silent += 1;
+            // The question takes the same way as the user's input, and waits behind the same queue.
+            if answered.swap(false, Ordering::Relaxed) {
+                silent = 0;
+                let answered = Arc::clone(&answered);
+                let _ =
+                    shell.eval_with_callback("0", move |_| answered.store(true, Ordering::Relaxed));
+            }
             let used = browser.private_memory();
             let modules = processes(&app);
             // Without a process to end, closing the module would change nothing.
             if !modules.is_empty()
-                && (used.saturating_sub(before) > MAX_BROWSER_GROWTH
+                && (silent >= MAX_SILENT
+                    || used.saturating_sub(before) > MAX_BROWSER_GROWTH
                     || modules.iter().any(|m| m.private_memory() > MAX_MODULE))
             {
                 modules.iter().for_each(Process::end);
