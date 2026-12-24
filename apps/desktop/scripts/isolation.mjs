@@ -41,7 +41,7 @@ async function open(shell, port, id) {
     shell.evaluate(`document.body.textContent.includes("${id}")`),
   );
   await click(shell, id);
-  const frame = await connect(port, "iframe", `qne-module.${id}.localhost`);
+  const frame = await connect(port, "iframe", `qne-module.${id}.i`);
   await until(`${id} loaded`, () => frame.evaluate("document.readyState === 'complete'"));
   return frame;
 }
@@ -183,7 +183,7 @@ const scenarios = {
       await shell.send("Page.reload");
       await until("the frame is gone", async () => (await frames(port)).length === 0);
       const frame = await open(shell, port, "test.hostile");
-      const other = "http://qne-module.test.counter.localhost/ui/index.html";
+      const other = "http://qne-module.test.counter.i1.localhost/ui/index.html";
       await frame.evaluate(`void (location.href = "${other}")`);
       await sleep(1500);
       assert.ok(!(await contentAfterLeaving(port)).includes('id="add"'), "it is not served");
@@ -266,6 +266,11 @@ async function closes(port, id, message) {
       `${id}: closed after ${Date.now() - started} ms, longest shell pause ${longest} ms`,
     );
     assert.ok(longest < 1000, "the shell stayed responsive");
+    if (id === "test.hung") {
+      // It gets a new process, so the one that still hangs does not stand in its way.
+      await click(shell, "Try again");
+      await connect(port, "iframe", `qne-module.${id}.i2.`);
+    }
     await click(shell, "Back to home");
     await open(shell, port, "test.counter");
   });

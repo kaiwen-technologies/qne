@@ -448,3 +448,65 @@ impl Migration for NoData {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use qne_package_manager::DataVersion;
+
+    use super::*;
+
+    #[test]
+    fn data_that_cannot_be_kept_safe_stops_every_change() {
+        let root = tempfile::tempdir().unwrap();
+        let id: ModuleId = "test.one".parse().unwrap();
+        let step = MigrationStep {
+            module: id.clone(),
+            data_dir: root.path().join("data"),
+            snapshot: 7,
+            from: DataVersion::Absent,
+            to: DataVersion::Absent,
+        };
+        let mut hook = NoData(root.path().join("snapshots"));
+        hook.migrate(&step).unwrap();
+        assert_eq!(hook.list(&id, &step.data_dir).unwrap(), [7]);
+        hook.restore(&step).unwrap();
+
+        fs::create_dir(&step.data_dir).unwrap();
+        fs::write(step.data_dir.join("notes"), "x").unwrap();
+        assert!(hook.migrate(&step).is_err());
+        assert!(hook.preserve(&step).is_err());
+        assert!(hook.restore(&step).is_err());
+
+        hook.discard(&step).unwrap();
+        hook.discard(&step).unwrap();
+        assert!(hook.list(&id, &step.data_dir).unwrap().is_empty());
+        // Nothing to put back, so nothing to refuse.
+        hook.restore(&step).unwrap();
+        assert!(step.data_dir.join("notes").exists());
+    }
+
+    #[test]
+    fn without_a_registry_nothing_can_be_installed() {
+        let root = tempfile::tempdir().unwrap();
+        let modules = Modules::default();
+        let library = Library::open(None, root.path(), &modules);
+        assert!(library.list(&modules).unwrap().is_empty());
+        let changed = library.change(&modules, None, |store| store.refresh());
+        assert_eq!(changed, Err(Error::Failed));
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_root_that_cannot_be_verified_opens_no_store() {
+        let root = tempfile::tempdir().unwrap();
+        let modules = Modules::default();
+        let registry = Registry {
+            root: b"{}".to_vec(),
+            directory: root.path().to_owned(),
+        };
+        let library = Library::open(Some(registry), &root.path().join("modules"), &modules);
+        assert_eq!(library.list(&modules).err(), Some(Error::Rejected));
+    }
+}

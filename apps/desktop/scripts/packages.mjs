@@ -36,7 +36,7 @@ function drive(shell, port) {
   };
   const openAndRead = async (name, id) => {
     await press(name);
-    const frame = await connect(port, "iframe", `qne-module.${id}.localhost`);
+    const frame = await connect(port, "iframe", `qne-module.${id}.i`);
     const version = () => frame.evaluate("document.querySelector('#version')?.textContent");
     return until(`${name} shows its version`, version);
   };
@@ -68,6 +68,9 @@ const scenarios = {
       await act("Update Test one to 1.1.0", "status", "was updated");
       assert.ok(await has("Undo the update of Test one"));
       assert.equal(await openAndRead("Test one", ONE), "1.1.0", "no restart was needed");
+      const whileOpen = await shell.evaluate(`window.__TAURI_INTERNALS__
+        .invoke("uninstall_module", { id: "${ONE}" }).then(() => "removed", (error) => error)`);
+      assert.equal(whileOpen, "open", "an open module is not removed");
       await until("the update is accepted", () => {
         const active = join(env.QNE_DATA_DIR, "modules/store/modules", ONE, "active.json");
         return existsSync(active) && JSON.parse(readFileSync(active, "utf8")).confirmed;

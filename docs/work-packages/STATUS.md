@@ -9,7 +9,7 @@ Last updated: 2026-12-24. All evidence comes from draft pull requests; nothing i
 | WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0007 accepted by the owner on 2026-12-24 |
 | WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; installer, signing, SBOM and dependency audit are not started |
 | WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved; encrypted profiles and jobs are not connected |
-| WP-03 | in progress | [WP-03](WP-03.md). The app runs isolated modules; installing from the signed catalog, a module API and storage are missing |
+| WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; real modules wait for the root key, and a module API, storage and downloads are missing |
 | WP-04 | not started | The resolver exists from G08; the SDK does not |
 | WP-05 | not started | |
 | WP-06 | blocked | Real models need the owner's download approval. Model-free interfaces are not started |

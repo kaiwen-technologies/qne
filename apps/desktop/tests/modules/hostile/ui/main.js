@@ -94,11 +94,11 @@ globalThis.attack = async (ports) => {
       return "ALLOWED";
     },
     otherModuleFetch: async () => {
-      await fetch("http://qne-module.test.counter.localhost/ui/main.js");
+      await fetch("http://qne-module.test.counter.i1.localhost/ui/main.js");
       return "ALLOWED";
     },
     otherModuleImport: async () => {
-      await import("http://qne-module.test.counter.localhost/ui/main.js");
+      await import("http://qne-module.test.counter.i1.localhost/ui/main.js");
       return "ALLOWED";
     },
     clipboardRead: async () => {

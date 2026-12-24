@@ -20,7 +20,7 @@ Third-party code must not run in the main React context, and Tauri capabilities 
 The `isolated` tier uses a **sandboxed iframe**, and every one of these layers is required:
 
 1. `sandbox="allow-scripts"` only, so the module has an opaque origin.
-2. One host name per module, `<scheme>.<module>.localhost`. Tauri treats exactly `<scheme>.localhost` as local, so modules must never be served from it.
+2. One host name per opening of a module, `<scheme>.<module>.i<number>.localhost`. Chromium shares a process between hosts whose last two labels are equal, so without the number a hung module blocked its own next opening, and modules such as `a.notes` and `b.notes` could have shared a process. (Changed on 2026-12-24; it was one host per module.) Tauri treats exactly `<scheme>.localhost` as local, so modules must never be served from it.
 3. A strict response CSP: no network, no inline script, no eval, no forms, no frames.
 4. WebRTC removed by an initialization script in all frames.
 5. No network for the whole WebView, through a dead proxy. Rust performs all network access. Remote images reach the UI only through a host-served, validated cache.
