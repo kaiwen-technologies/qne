@@ -1,0 +1,93 @@
+import { invoke } from "@tauri-apps/api/core";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { LANGUAGES } from "./i18n";
+import { THEMES, type Theme } from "./theme/theme";
+
+interface Props {
+  theme: Theme;
+  onThemeChange: (theme: Theme) => void;
+  onClose: () => void;
+}
+
+export function Settings({ theme, onThemeChange, onClose }: Props) {
+  const { t, i18n } = useTranslation();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [version, setVersion] = useState<string | null>();
+
+  // Moving focus tells keyboard and screen reader users that the page changed.
+  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => {
+    invoke<{ version: string }>("app_info").then(
+      (info) => setVersion(info.version),
+      () => setVersion(null),
+    );
+  }, []);
+
+  return (
+    <main className="mx-auto max-w-xl p-6">
+      <button
+        type="button"
+        className="mb-4 rounded-md px-3 py-1.5 hover:bg-surface"
+        onClick={onClose}
+      >
+        {t("settings.back")}
+      </button>
+      <h1 ref={heading} tabIndex={-1} className="mb-4 font-semibold text-xl outline-none">
+        {t("settings.title")}
+      </h1>
+      <Select
+        label={t("settings.theme")}
+        value={theme}
+        onChange={(value) => onThemeChange(value as Theme)}
+      >
+        {THEMES.map((name) => (
+          <option key={name} value={name}>
+            {t(`settings.themes.${name}`)}
+          </option>
+        ))}
+      </Select>
+      <Select
+        label={t("settings.language")}
+        value={i18n.resolvedLanguage ?? "en"}
+        onChange={(value) => i18n.changeLanguage(value)}
+      >
+        {Object.entries(LANGUAGES).map(([code, name]) => (
+          <option key={code} value={code} lang={code}>
+            {name}
+          </option>
+        ))}
+      </Select>
+      {version !== undefined && (
+        <p className="flex justify-between py-3">
+          <span>{t("settings.version")}</span>
+          <span className="text-muted">{version ?? t("settings.versionUnavailable")}</span>
+        </p>
+      )}
+    </main>
+  );
+}
+
+interface SelectProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}
+
+function Select({ label, value, onChange, children }: SelectProps) {
+  const id = useId();
+  return (
+    <div className="flex items-center justify-between border-border border-b py-3">
+      <label htmlFor={id}>{label}</label>
+      <select
+        id={id}
+        className="rounded-md border border-border bg-background px-3 py-1.5"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {children}
+      </select>
+    </div>
+  );
+}

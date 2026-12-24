@@ -1,0 +1,16 @@
+{
+  "home": {
+    "title": "Home",
+    "emptyTitle": "No modules installed",
+    "emptyBody": "Modules you install will appear here."
+  },
+  "settings": {
+    "title": "Settings",
+    "back": "Back to home",
+    "theme": "Theme",
+    "themes": { "system": "Use Windows setting", "light": "Light", "dark": "Dark" },
+    "language": "Language",
+    "version": "Version",
+    "versionUnavailable": "Unavailable"
+  }
+}
