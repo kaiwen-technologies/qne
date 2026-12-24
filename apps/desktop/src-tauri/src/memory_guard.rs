@@ -65,11 +65,58 @@ impl Guard {
     }
 }
 
+pub fn diag(text: &str) {
+    use std::io::Write as _;
+    if let Some(path) = std::env::var_os("QNE_DIAG_LOG")
+        && let Ok(mut file) = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let _ = writeln!(
+            file,
+            "{} {text}",
+            now.map_or(0, |n| n.as_millis() % 1_000_000)
+        );
+    }
+}
+
+pub fn mode(name: &str) -> bool {
+    std::env::var("QNE_DIAG").is_ok_and(|mode| mode == name)
+}
+
+/// Only the synchronous list.
+pub fn infos<R: Runtime>(window: &WebviewWindow<R>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment8;
+    let _ = window.with_webview(|webview| unsafe {
+        diag("infos: start");
+        let result = (|| {
+            let environment: ICoreWebView2Environment8 = webview.environment().cast()?;
+            let list = environment.GetProcessInfos()?;
+            let mut count = 0;
+            list.Count(&mut count)?;
+            let mut text = String::new();
+            for index in 0..count {
+                let info = list.GetValueAtIndex(index)?;
+                let (mut id, mut kind) = (0, COREWEBVIEW2_PROCESS_KIND::default());
+                info.ProcessId(&mut id)?;
+                info.Kind(&mut kind)?;
+                text += &format!(" {id}:{}", kind.0);
+            }
+            windows::core::Result::Ok(text)
+        })();
+        diag(&format!("infos: {result:?}"));
+    });
+}
+
 /// Asks WebView2 which processes are Qne's own. The answer comes later, and has to be asked for
 /// before a module can delay it.
 pub fn refresh<R: Runtime>(window: &WebviewWindow<R>) {
     let app = window.app_handle().clone();
+    diag("refresh: called");
     let asked = window.with_webview(move |webview| {
+        diag("refresh: on the window thread");
         // SAFETY: called on the window's thread with a live controller and environment.
         let asked = unsafe {
             (|| {
@@ -79,9 +126,12 @@ pub fn refresh<R: Runtime>(window: &WebviewWindow<R>) {
                 let environment: ICoreWebView2Environment13 = webview.environment().cast()?;
                 let answer = GetProcessExtendedInfosCompletedHandler::create(Box::new(
                     move |result, list| {
+                        diag(&format!("refresh: answered {result:?}"));
                         result?;
                         if let Some(list) = list {
-                            let own = own_processes(&list)?;
+                            let own = own_processes(&list);
+                            diag(&format!("refresh: own {own:?}"));
+                            let own = own?;
                             *app.state::<Guard>().lock() = Processes { browser, own };
                         }
                         Ok(())
@@ -90,6 +140,7 @@ pub fn refresh<R: Runtime>(window: &WebviewWindow<R>) {
                 environment.GetProcessExtendedInfos(&answer)
             })()
         };
+        diag(&format!("refresh: asked {asked:?}"));
         if let Err(error) = asked {
             eprintln!("module memory is not limited: {error}");
         }
@@ -154,7 +205,9 @@ pub fn watch<R: Runtime>(app: AppHandle<R>, instance: u64) {
                 // One that is still ending after its module was closed counts as well. It cannot be
                 // told from a spare process that WebView2 has given to this module.
                 if flooded || modules.iter().any(|&id| private_memory(id) > MAX_MODULE) {
+                    diag(&format!("guard: ends {modules:?}, browser {used}"));
                     modules.into_iter().for_each(end);
+                    diag("guard: ended");
                     modules::overloaded(&app, instance);
                     return;
                 }

@@ -49,7 +49,20 @@ pub fn open(app: &App) -> tauri::Result<()> {
             // A reloaded shell has forgotten what it had open.
             match payload.event() {
                 PageLoadEvent::Started => window.state::<Modules>().close_all(),
-                PageLoadEvent::Finished => memory_guard::refresh(&window),
+                PageLoadEvent::Finished => {
+                    memory_guard::diag("page finished");
+                    if memory_guard::mode("load") {
+                        memory_guard::refresh(&window);
+                    } else if memory_guard::mode("infos") {
+                        memory_guard::infos(&window);
+                    } else if memory_guard::mode("later") {
+                        let window = window.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                            memory_guard::refresh(&window);
+                        });
+                    }
+                }
             }
         })
         .additional_browser_args(&browser_args())

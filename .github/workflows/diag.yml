@@ -27,8 +27,10 @@ jobs:
         shell: bash
         run: |
           E=target/release/qne-desktop.exe
-          for v in normal small x10 tight hung; do echo "== $v alone"; timeout 90 node diag/flood.mjs $E $v 9400 || true; done
-          echo "== normal beside hung"
-          timeout 90 node diag/flood.mjs $E normal 9410 > a.txt 2>&1 & timeout 90 node diag/flood.mjs $E hung 9420 > b.txt 2>&1 & wait
-          cat a.txt b.txt
-          for i in 1 2 3; do node apps/desktop/scripts/isolation.mjs $E | grep -E "closed after|: passed" || true; done
+          powershell -NoProfile -Command "Get-ChildItem 'C:/Program Files (x86)/Microsoft/EdgeWebView/Application' | Select-Object -ExpandProperty Name"
+          for m in infos open later load; do for v in small hung tight; do
+            echo "== $m $v"
+            export QNE_DIAG=$m QNE_DIAG_LOG="$(cygpath -w "$PWD/$m-$v.log")"
+            timeout 75 node diag/flood.mjs $E $v 9400 2>&1 | grep -E "^$v |timed out" | grep -vE 'targets .* in [0-9]{1,2}$' | cut -c1-420 || true
+            cat $m-$v.log || true
+          done; done
