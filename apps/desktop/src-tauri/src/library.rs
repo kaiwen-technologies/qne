@@ -50,6 +50,8 @@ pub enum Error {
     Required,
     /// The package or the catalog did not pass verification.
     Rejected,
+    /// An update that cannot run is installed and cannot be undone.
+    Stuck,
     Failed,
 }
 
@@ -272,8 +274,15 @@ impl Store {
         if let Err(error) = Package::read(&self.packages.package_dir(id, &installed)) {
             // Verified, but not something this app can run.
             eprintln!("{id}: {error}");
-            self.packages.rollback(id, trust, data)?;
-            return Err(Error::Rejected);
+            let undone = self.packages.rollback(id, trust, data);
+            // Refused if the version before has been withdrawn, for example.
+            return Err(match undone {
+                Ok(()) => Error::Rejected,
+                Err(error) => {
+                    failed(error);
+                    Error::Stuck
+                }
+            });
         }
         // A first version has nothing to go back to.
         match self.packages.active(id)? {

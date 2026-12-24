@@ -45,6 +45,7 @@
       "open": "Close the module first.",
       "required": "Another installed module needs this one.",
       "rejected": "Nothing was changed: the module or the module list did not pass Qne's safety checks.",
+      "stuck": "The new version cannot run, and Qne could not go back to the previous one. Uninstall the module. Its data stays.",
       "failed": "This did not work. Try again."
     }
   },
