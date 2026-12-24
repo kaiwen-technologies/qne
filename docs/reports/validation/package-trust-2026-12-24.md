@@ -46,6 +46,24 @@ Steps: every temporary-file rename, staging, copy, each extracted file, journal,
 
 Failpoints exist only in the test build (`cfg(test)`).
 
+## Registry pipeline to client
+
+qne at `ccc9e75` (branch `feat/wp-00-package-trust`), qne-registry at `5f2a00c` (branch `feat/wp-00-pipeline`, clean tree), Node 22.16.0.
+
+```
+node <qne-registry>/tests/make-interop.js <empty-dir>
+cargo run -q --locked -p qne-package-manager --example verify_registry -- <empty-dir>
+```
+
+Both a freshly generated set and the set already in `%TEMP%\qne-interop` (registry commit not recorded for that one) exited 0 and printed:
+
+```
+official.counter 1.0.0 active
+official.notes-lite 1.0.0 active
+```
+
+The same fresh set with one byte appended to a package exited 1 (`package size or digest does not match the catalog`). No deviation from ADR-0003 appeared on either side. The example uses the public API only and passes the whole `root.dsse.json` envelope as the embedded root: the client's anchor is a self-signed envelope, not the bare payload. One sample module requests `storage.module`; neither has dependencies, several releases, revocations or a root rotation.
+
 ## Not proven
 
 - **Power loss.** An aborted process leaves the OS cache intact. Files are flushed (`FlushFileBuffers`), but directories are not, so the order of renames after a power cut rests on NTFS metadata journaling.
@@ -54,7 +72,7 @@ Failpoints exist only in the test build (`cfg(test)`).
 - **Second process.** Locking was tested with two handles in one process.
 - **Symlinks on disk.** The store does not check for links or junctions planted in its own directory; that attacker runs as the same user (outside the threat model).
 - **Archive parser.** Single-byte corruption and truncation of one small archive produced no panic. No fuzzing was done.
-- **Registry interoperability.** The vectors were run by this crate only. No archive produced by a Node tool was tested.
+- **Registry interoperability beyond the two sample modules.** The vectors were run by this crate only, and the run below covers a first install of two small packages.
 - **No independent security review.**
 
 ## Contract questions for the registry
