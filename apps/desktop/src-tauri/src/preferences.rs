@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use tauri::State;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -29,8 +29,28 @@ enum Language {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    #[serde(deserialize_with = "known_or_default")]
     theme: Theme,
     /// `None` follows Windows.
+    #[serde(deserialize_with = "known_or_default")]
+    language: Option<Language>,
+}
+
+/// One value that this version does not know must not reset the others.
+fn known_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// The settings to change. Unlike the file, a request must be entirely valid.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Change {
+    theme: Option<Theme>,
     language: Option<Language>,
 }
 
@@ -45,11 +65,21 @@ pub fn load_preferences(directory: State<'_, Directory>) -> Result<Preferences, 
 }
 
 #[tauri::command]
-pub fn save_preferences(
-    directory: State<'_, Directory>,
-    preferences: Preferences,
-) -> Result<(), String> {
-    save(&directory.0, preferences).map_err(|error| error.to_string())
+pub fn change_preferences(directory: State<'_, Directory>, change: Change) -> Result<(), String> {
+    apply(&directory.0, change).map_err(|error| error.to_string())
+}
+
+/// Changes only what was asked. If the file cannot be read, nothing is written, because that
+/// would lose the other settings.
+fn apply(directory: &Path, change: Change) -> io::Result<()> {
+    let current = load(directory)?;
+    save(
+        directory,
+        Preferences {
+            theme: change.theme.unwrap_or(current.theme),
+            language: change.language.or(current.language),
+        },
+    )
 }
 
 /// A missing file gives the defaults. So does a damaged one, which is set aside.
@@ -104,7 +134,7 @@ mod tests {
 
     #[test]
     fn a_damaged_file_gives_defaults_and_is_kept() {
-        for damaged in ["", "{", r#"{"theme":"purple"}"#] {
+        for damaged in ["", "\0\0\0", r#"{"theme":"dark","lang"#] {
             let root = tempfile::tempdir().unwrap();
             fs::write(root.path().join("preferences.json"), damaged).unwrap();
             assert_eq!(load(root.path()).unwrap(), Preferences::default());
@@ -119,9 +149,9 @@ mod tests {
     fn a_file_from_another_version_keeps_what_is_known() {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("preferences.json");
-        fs::write(file, r#"{"theme":"dark","later":1}"#).unwrap();
+        fs::write(file, r#"{"theme":"purple","language":"tr","later":1}"#).unwrap();
         let expected = Preferences {
-            language: None,
+            theme: Theme::System,
             ..CHOSEN
         };
         assert_eq!(load(root.path()).unwrap(), expected);
@@ -132,5 +162,40 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir(root.path().join("preferences.json")).unwrap();
         assert!(load(root.path()).is_err());
+    }
+
+    #[test]
+    fn a_change_keeps_the_other_settings_or_fails() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let light = Change {
+            theme: Some(Theme::Light),
+            language: None,
+        };
+        let root = tempfile::tempdir().unwrap();
+        save(root.path(), CHOSEN).unwrap();
+        // FILE_SHARE_DELETE only: nobody else can read the file, but it can still be replaced.
+        let lock = File::options()
+            .read(true)
+            .share_mode(4)
+            .open(root.path().join("preferences.json"))
+            .unwrap();
+        assert!(apply(root.path(), light).is_err());
+        drop(lock);
+        assert_eq!(load(root.path()).unwrap(), CHOSEN);
+
+        apply(root.path(), light).unwrap();
+        let expected = Preferences {
+            theme: Theme::Light,
+            ..CHOSEN
+        };
+        assert_eq!(load(root.path()).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_request_with_an_unknown_value_is_refused() {
+        for request in [r#"{"theme":"purple"}"#, r#"{"other":1}"#] {
+            assert!(serde_json::from_str::<Change>(request).is_err());
+        }
     }
 }

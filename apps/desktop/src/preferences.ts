@@ -18,6 +18,7 @@ export function loadPreferences(): Promise<Preferences> {
   });
 }
 
-export function savePreferences(preferences: Preferences): Promise<void> {
-  return invoke("save_preferences", { preferences });
+/** Sends only what changed, so a setting that could not be loaded is not overwritten. */
+export function changePreferences(change: Partial<Preferences>): Promise<void> {
+  return invoke("change_preferences", { change });
 }

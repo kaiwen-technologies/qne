@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Preferences, savePreferences } from "./preferences";
+import { changePreferences, type Preferences } from "./preferences";
 import { Settings } from "./settings";
 import { useTheme } from "./theme/theme";
 
@@ -12,13 +12,10 @@ export function App({ initial }: { initial: Preferences }) {
   useTheme(preferences.theme);
 
   function change(changed: Partial<Preferences>) {
-    const next = { ...preferences, ...changed };
-    setPreferences(next);
+    setPreferences({ ...preferences, ...changed });
+    setSaveFailed(false); // So that a repeated failure is announced again.
     if (changed.language) i18n.changeLanguage(changed.language);
-    savePreferences(next).then(
-      () => setSaveFailed(false),
-      () => setSaveFailed(true),
-    );
+    changePreferences(changed).catch(() => setSaveFailed(true));
   }
 
   if (page === "settings") {

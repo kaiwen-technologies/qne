@@ -3,7 +3,7 @@
 mod preferences;
 mod shell_window;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::Manager as _;
 
@@ -24,12 +24,13 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             preferences::load_preferences,
-            preferences::save_preferences
+            preferences::change_preferences
         ])
         .setup(|app| {
             // The variable lets tests run without touching the user's data.
             let directory = match std::env::var_os("QNE_DATA_DIR") {
-                Some(directory) => PathBuf::from(directory),
+                Some(directory) if Path::new(&directory).is_absolute() => PathBuf::from(directory),
+                Some(_) => return Err("QNE_DATA_DIR must be an absolute path".into()),
                 None => app.path().app_local_data_dir()?,
             };
             app.manage(preferences::Directory(directory));

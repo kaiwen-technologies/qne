@@ -2,7 +2,7 @@
 // Usage: node scripts/smoke.mjs <qne-desktop.exe> [screenshot.png]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 const [exe, screenshot] = process.argv.slice(2);
 const heading = "document.querySelector('h1')?.textContent";
+const shown = "[document.documentElement.dataset.theme, document.documentElement.lang].join()";
+let chosen;
 const dataDirectory = mkdtempSync(join(tmpdir(), "qne-smoke-data-"));
 
 // Counts connections, not requests: a bare connection is already a leak.
@@ -92,11 +94,25 @@ async function check({ send, evaluate }) {
   assert.match(info.version, /^\d+\.\d+\.\d+$/);
   assert.equal(await evaluate("typeof RTCPeerConnection"), "undefined", "WebRTC is removed");
 
-  const save = (theme) =>
-    evaluate(`window.__TAURI_INTERNALS__.invoke("save_preferences",
-      { preferences: { theme: "${theme}", language: "tr" } }).then(() => "ok", () => "refused")`);
-  assert.equal(await save("dark"), "ok");
-  assert.equal(await save("purple"), "refused", "only known values are saved");
+  // Through the page, and the opposite of what this Windows account starts with.
+  const [theme, language] = (await evaluate(shown)).split(",");
+  chosen = {
+    theme: theme === "dark" ? "light" : "dark",
+    language: language === "tr" ? "en" : "tr",
+  };
+  await evaluate("document.querySelector('header button').click()");
+  await sleep(200);
+  for (const [index, value] of [chosen.theme, chosen.language].entries()) {
+    await evaluate(`{ const select = document.querySelectorAll("select")[${index}];
+      select.value = "${value}";
+      select.dispatchEvent(new Event("change", { bubbles: true })); }`);
+    await sleep(200);
+  }
+  const refused = await evaluate(`window.__TAURI_INTERNALS__.invoke("change_preferences",
+    { change: { theme: "purple" } }).then(() => false, () => true)`);
+  assert.ok(refused, "an unknown value is refused");
+  const file = readFileSync(join(dataDirectory, "preferences.json"), "utf8");
+  assert.deepEqual(JSON.parse(file), chosen);
 
   const url = `http://127.0.0.1:${canary.address().port}/`;
   await evaluate(`fetch("${url}").then(() => "ok", () => "blocked")`);
@@ -118,8 +134,11 @@ async function check({ send, evaluate }) {
 }
 
 async function checkRestart({ evaluate }) {
-  const shown = "[document.documentElement.dataset.theme, document.documentElement.lang].join()";
-  assert.equal(await evaluate(shown), "dark,tr", "preferences survive a restart");
+  assert.equal(
+    await evaluate(shown),
+    `${chosen.theme},${chosen.language}`,
+    "preferences survive a restart",
+  );
   console.log("restart test passed");
 }
 

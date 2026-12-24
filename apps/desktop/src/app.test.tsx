@@ -6,7 +6,7 @@ import { App } from "./app";
 import i18n from "./i18n";
 import en from "./i18n/en.json";
 import tr from "./i18n/tr.json";
-import { DEFAULTS } from "./preferences";
+import { DEFAULTS, loadPreferences } from "./preferences";
 
 let systemDark = false;
 let notifySystem = () => {};
@@ -73,21 +73,18 @@ test("a failed version lookup is shown, not hidden", async () => {
   expect(await screen.findByText("Unavailable")).toBeVisible();
 });
 
-test("a saved theme applies at start, and each change saves every setting", async () => {
+test("a saved theme applies at start, and a change saves only what changed", async () => {
   const saved: unknown[] = [];
   mockIPC((command, args) => {
     if (command === "app_info") return { version: "1.2.3" };
-    if (command === "save_preferences") saved.push(args);
+    if (command === "change_preferences") saved.push(args);
   });
   render(<App initial={{ theme: "dark", language: null }} />);
   expect(document.documentElement.dataset.theme).toBe("dark");
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   await userEvent.selectOptions(screen.getByLabelText("Language"), "Türkçe");
   await userEvent.selectOptions(await screen.findByLabelText("Tema"), "Açık");
-  expect(saved).toEqual([
-    { preferences: { theme: "dark", language: "tr" } },
-    { preferences: { theme: "light", language: "tr" } },
-  ]);
+  expect(saved).toEqual([{ change: { language: "tr" } }, { change: { theme: "light" } }]);
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -97,4 +94,10 @@ test("a failed save is announced", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   await userEvent.selectOptions(screen.getByLabelText("Theme"), "Dark");
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be saved");
+});
+
+test("unreadable preferences do not stop the app", async () => {
+  mockIPC(() => Promise.reject(new Error("locked")));
+  vi.spyOn(console, "error").mockImplementationOnce(() => {});
+  expect(await loadPreferences()).toEqual(DEFAULTS);
 });
