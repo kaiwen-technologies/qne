@@ -1,15 +1,24 @@
 // Attacks the module boundary of ADR-0007 from inside real modules, in the real window.
 // Usage: node scripts/isolation.mjs <qne-desktop.exe built with the dev-modules feature> [scenario...]
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { readFileSync, writeFileSync } from "node:fs";
 import { connect as connectTcp, createServer } from "node:net";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { attach, connect, HEADING, run, targets, temporaryDirectory, until } from "./app.mjs";
+import {
+  attach,
+  connect,
+  HEADING,
+  powershell,
+  run,
+  targets,
+  temporaryDirectory,
+  until,
+} from "./app.mjs";
 
+const [F5, F6] = [0x74, 0x75];
 const [exe, ...chosen] = process.argv.slice(2);
 const modules = join(import.meta.dirname, "../tests/modules");
 
@@ -183,7 +192,7 @@ const scenarios = {
         await frame.evaluate(`document.querySelector("#add").focus(); ${trap}; 0`);
         await sleep(300);
         assert.ok(await inModule(), `${name}: the focus starts in the module`);
-        pressF6(app.pid);
+        press(app.pid, F6);
         await until(`F6 leaves the module: ${name}`, back, 3000);
         await sleep(500);
         assert.ok(await back(), `${name}: the focus stays with Qne`);
@@ -194,10 +203,21 @@ const scenarios = {
   },
 
   async reload(port) {
-    await run(exe, port, isolated(), async (shell) => {
-      await open(shell, port, "test.counter");
-      await shell.send("Page.reload");
-      await until("the frame is gone", async () => (await frames(port)).length === 0);
+    await run(exe, port, isolated(), async (shell, app) => {
+      const counter = await open(shell, port, "test.counter");
+      await counter.evaluate("document.querySelector('#add').click()");
+      const reload = async () => {
+        await shell.evaluate("void (window.before = true)");
+        press(app.pid, F5);
+        await shell.send("Page.reload");
+        await sleep(1000);
+        return !(await shell.evaluate("window.before"));
+      };
+      assert.ok(!(await reload()), "no reload while a module is open");
+      assert.equal(await counter.evaluate("add.textContent"), "1", "the module is untouched");
+      await click(shell, "Back to home");
+      await until("a reload without a module", reload);
+      await until("the page rendered", () => shell.evaluate(HEADING));
       const frame = await open(shell, port, "test.hostile");
       const other = "http://qne-module.test.counter.i1.localhost/ui/index.html";
       await frame.evaluate(`void (location.href = "${other}")`);
@@ -222,7 +242,7 @@ const scenarios = {
  * Sends a real key message to the app's window. A key sent through DevTools would skip the host.
  * It goes to that window only, so nothing is typed into whatever the user has open.
  */
-function pressF6(pid) {
+function press(pid, key) {
   const script = `
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Text;
@@ -238,8 +258,8 @@ public static class Keys {
     Each child = (window, _) => {
       var name = new StringBuilder(100); GetClassName(window, name, 100);
       if (name.ToString() == "Chrome_WidgetWin_1") {
-        PostMessage(window, 0x100, (IntPtr)0x75, (IntPtr)0x00400001);
-        PostMessage(window, 0x101, (IntPtr)0x75, unchecked((IntPtr)(int)0xC0400001));
+        PostMessage(window, 0x100, (IntPtr)${key}, (IntPtr)0x00400001);
+        PostMessage(window, 0x101, (IntPtr)${key}, unchecked((IntPtr)(int)0xC0400001));
         sent++;
       }
       return true;
@@ -254,11 +274,7 @@ public static class Keys {
 }
 '@
 [Keys]::Press(${pid})`;
-  // Encoded, because PowerShell reads a multi-line string from standard input incorrectly.
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
-  const sent = execFileSync("powershell", ["-NoProfile", "-EncodedCommand", encoded], {
-    stdio: ["ignore", "pipe", "ignore"],
-  });
+  const sent = powershell(script);
   assert.ok(Number(sent) > 0, "the app has a WebView window");
 }
 

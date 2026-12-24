@@ -6,6 +6,7 @@ mod memory_guard;
 mod modules;
 mod preferences;
 mod shell_window;
+mod single_instance;
 
 use std::path::{Path, PathBuf};
 
@@ -74,6 +75,11 @@ fn main() {
                 Some(_) => return Err("QNE_DATA_DIR must be an absolute path".into()),
                 None => app.path().app_local_data_dir()?,
             };
+            let Some(claim) = single_instance::Claim::new(&directory)? else {
+                // The Qne that is already open shows itself.
+                std::process::exit(0);
+            };
+            claim.hold(app.handle().clone());
             let modules = modules()?;
             let library = library::Library::open(registry()?, &directory.join("modules"), &modules);
             app.manage(preferences::Directory(directory));
