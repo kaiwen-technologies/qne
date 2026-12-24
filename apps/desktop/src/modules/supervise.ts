@@ -11,15 +11,10 @@ const MAX_LENGTH = 1000;
 
 /**
  * Watches the module in `frame`. Calls `onStop` once if it hangs or floods the shell; the caller
- * then removes the frame. Calls `onLeave` when the user presses F6 in it. Everything that arrives
- * is under the module's control, so neither may do more than that. Returns a function that ends
- * the watch.
+ * then removes the frame. Everything that arrives is under the module's control, so it is only
+ * counted. Returns a function that ends the watch.
  */
-export function supervise(
-  frame: HTMLIFrameElement,
-  onStop: (reason: Stop) => void,
-  onLeave: () => void,
-): () => void {
+export function supervise(frame: HTMLIFrameElement, onStop: (reason: Stop) => void): () => void {
   const { port1: port, port2 } = new MessageChannel();
   let missed = 0;
   let allowed = MAX_MISSED_WHILE_LOADING;
@@ -40,9 +35,7 @@ export function supervise(
   }
   function onWindowMessage(event: MessageEvent) {
     // Not only frame.contentWindow: a frame inside the module can reach the shell as well.
-    if (event.source === window) return;
-    count(event.data);
-    if (event.data === "qne:leave") onLeave();
+    if (event.source !== window) count(event.data);
   }
 
   port.onmessage = (event) => {
@@ -63,7 +56,8 @@ export function supervise(
   const timer = setInterval(() => {
     messages = 0;
     if (++missed > allowed) return stop("unresponsive");
-    port.postMessage("ping");
+    // Pings to a page that is still loading would all be answered at once.
+    if (allowed === MAX_MISSED) port.postMessage("ping");
   }, PING_MS);
   return end;
 }

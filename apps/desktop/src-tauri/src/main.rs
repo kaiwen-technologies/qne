@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod leave_key;
 mod modules;
 mod preferences;
 mod shell_window;

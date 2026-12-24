@@ -6,14 +6,16 @@
     "listFailed": "The module list could not be loaded."
   },
   "module": {
-    "backHint": "Press F6 in the module to get here",
+    "hidden": "The module is hidden but still running.",
+    "show": "Show module",
+    "backHint": "Press F6 to leave the module and get here",
     "label": "Module: {{id}}",
     "back": "Back to home",
     "retry": "Try again",
     "problems": {
       "unavailable": "This module could not be opened.",
       "unresponsive": "This module stopped responding, so Qne closed it.",
-      "misbehaved": "This module sent too many messages, so Qne closed it."
+      "misbehaved": "This module overloaded Qne or sent it something it does not accept, so Qne closed it."
     }
   },
   "settings": {

@@ -29,8 +29,8 @@ const MODULE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self
      img-src 'self' data:; font-src 'self'; media-src 'self'; base-uri 'none'; \
      form-action 'none'; webrtc 'block'; sandbox allow-scripts; frame-ancestors ";
 
-/// More than a module needs to start, and few enough to keep the shell responsive.
-const MAX_REQUESTS: u32 = 500;
+/// Files per window for one opening. A module that asks for more is closed.
+const MAX_REQUESTS: u32 = 2000;
 const REQUEST_WINDOW: Duration = Duration::from_secs(10);
 
 struct Package {
@@ -40,12 +40,25 @@ struct Package {
     names: BTreeMap<String, String>,
 }
 
+struct Instance {
+    id: ModuleId,
+    /// Start of the current window, and the requests in it.
+    window: Instant,
+    requests: u32,
+}
+
+#[derive(Debug, PartialEq)]
+enum Access {
+    Closed,
+    Granted(PathBuf),
+    /// This opening has just asked for too much and is now closed.
+    Overload(u64),
+}
+
 #[derive(Default)]
 struct Open {
     last: u64,
-    modules: BTreeMap<u64, ModuleId>,
-    /// Start of the current window, and the requests in it.
-    requests: Option<(Instant, u32)>,
+    modules: BTreeMap<u64, Instance>,
 }
 
 #[derive(Default)]
@@ -100,7 +113,12 @@ impl Modules {
         let mut open = self.lock();
         open.last += 1;
         let instance = open.last;
-        open.modules.insert(instance, id.clone());
+        let opened = Instance {
+            id: id.clone(),
+            window: Instant::now(),
+            requests: 0,
+        };
+        open.modules.insert(instance, opened);
         let entrypoint = package.manifest.runtime.entrypoint();
         Some(Opened {
             instance,
@@ -116,24 +134,33 @@ impl Modules {
         self.lock().modules.clear();
     }
 
-    /// Whether another file may be served now.
-    fn admit(&self, now: Instant) -> bool {
-        let mut open = self.lock();
-        let (start, count) = open.requests.unwrap_or((now, 0));
-        let (start, count) = if now.duration_since(start) < REQUEST_WINDOW {
-            (start, count)
-        } else {
-            (now, 0)
+    /// Decides one file request to a module's host name.
+    fn access(&self, host: &str, now: Instant) -> Access {
+        let id = host
+            .strip_suffix(".localhost")
+            .and_then(|id| id.parse().ok());
+        let Some(id): Option<ModuleId> = id else {
+            return Access::Closed;
         };
-        open.requests = Some((start, count.saturating_add(1)));
-        count < MAX_REQUESTS
-    }
-
-    /// The directory of a module that is open now.
-    fn directory(&self, host: &str) -> Option<PathBuf> {
-        let id: ModuleId = host.strip_suffix(".localhost")?.parse().ok()?;
-        let is_open = self.lock().modules.values().any(|open| *open == id);
-        is_open.then(|| self.packages.get(&id).map(|p| p.directory.clone()))?
+        let Some(package) = self.packages.get(&id) else {
+            return Access::Closed;
+        };
+        let mut open = self.lock();
+        // The newest opening: an older one is only still here because its close is on the way.
+        let newest = open.modules.iter_mut().rev().find(|(_, i)| i.id == id);
+        let Some((&number, instance)) = newest else {
+            return Access::Closed;
+        };
+        if now.duration_since(instance.window) >= REQUEST_WINDOW {
+            instance.window = now;
+            instance.requests = 0;
+        }
+        instance.requests += 1;
+        if instance.requests > MAX_REQUESTS {
+            open.modules.retain(|_, i| i.id != id);
+            return Access::Overload(number);
+        }
+        Access::Granted(package.directory.clone())
     }
 
     fn lock(&self) -> MutexGuard<'_, Open> {
@@ -150,15 +177,25 @@ pub fn serve<R: Runtime>(
     let app = context.app_handle().clone();
     // Reading files must not block the window's thread.
     tauri::async_runtime::spawn_blocking(move || {
-        responder.respond(respond(&app.state::<Modules>(), &request));
+        let host = request.uri().host().unwrap_or_default();
+        let access = app.state::<Modules>().access(host, Instant::now());
+        if let Access::Overload(instance) = access
+            && let Some(shell) = app.get_webview_window("main")
+        {
+            let event = format!("new CustomEvent('qne:overload', {{ detail: {instance} }})");
+            let _ = shell.eval(format!("window.dispatchEvent({event})"));
+        }
+        responder.respond(respond(access, &request));
     });
 }
 
-fn respond(modules: &Modules, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let file = (request.method() == Method::GET && modules.admit(Instant::now()))
-        .then(|| modules.directory(request.uri().host()?))
-        .flatten()
-        .and_then(|directory| read(&directory, request.uri().path()));
+fn respond(access: Access, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let file = match access {
+        Access::Granted(directory) if request.method() == Method::GET => {
+            read(&directory, request.uri().path())
+        }
+        _ => None,
+    };
     let (status, mime, body) = match file {
         Some((mime, body)) => (StatusCode::OK, mime, body),
         None => (StatusCode::NOT_FOUND, "text/plain", Vec::new()),
@@ -288,7 +325,9 @@ mod tests {
     }
 
     fn get(modules: &Modules, uri: &str) -> (u16, String) {
-        let response = respond(modules, &Request::get(uri).body(Vec::new()).unwrap());
+        let request = Request::get(uri).body(Vec::new()).unwrap();
+        let access = modules.access(request.uri().host().unwrap(), Instant::now());
+        let response = respond(access, &request);
         // Every answer is restricted, including a refusal.
         let policy = &response.headers()[header::CONTENT_SECURITY_POLICY];
         assert!(policy.to_str().unwrap().contains("sandbox allow-scripts"));
@@ -329,14 +368,28 @@ mod tests {
     }
 
     #[test]
-    fn a_request_flood_is_refused_until_the_next_window() {
-        let modules = Modules::default();
+    fn a_request_flood_closes_that_module_only() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "test.one", "isolated");
+        write(root.path(), "test.two", "isolated");
+        let modules = Modules::from_directory(root.path()).unwrap();
+        let (one, two) = ("test.one.localhost", "test.two.localhost");
+        let flooding = modules.open(&"test.one".parse().unwrap()).unwrap().instance;
+        modules.open(&"test.two".parse().unwrap()).unwrap();
         let now = Instant::now();
-        for _ in 0..MAX_REQUESTS {
-            assert!(modules.admit(now));
+        // Many files are fine when they are spread over time.
+        for start in [now, now + REQUEST_WINDOW] {
+            for _ in 0..MAX_REQUESTS {
+                assert!(matches!(modules.access(one, start), Access::Granted(_)));
+            }
         }
-        assert!(!modules.admit(now));
-        assert!(modules.admit(now + REQUEST_WINDOW));
+        let late = now + REQUEST_WINDOW;
+        assert_eq!(modules.access(one, late), Access::Overload(flooding));
+        assert_eq!(modules.access(one, late), Access::Closed);
+        assert!(matches!(modules.access(two, late), Access::Granted(_)));
+        // Opening it again starts from zero.
+        modules.open(&"test.one".parse().unwrap()).unwrap();
+        assert!(matches!(modules.access(one, late), Access::Granted(_)));
     }
 
     #[test]

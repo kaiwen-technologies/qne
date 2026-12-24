@@ -116,7 +116,7 @@ test.each(["port", "window"])("a flood through the %s closes the module", async 
       window.dispatchEvent(new MessageEvent("message", { data: "x", source: frame.contentWindow }));
   }
   await settle();
-  expect(screen.getByRole("alert")).toHaveTextContent("too many messages");
+  expect(screen.getByRole("alert")).toHaveTextContent("overloaded");
 });
 
 test.each([["x".repeat(1001)], [{}]])(
@@ -125,16 +125,39 @@ test.each([["x".repeat(1001)], [{}]])(
     const { port } = await open();
     port.postMessage(data);
     await settle();
-    expect(screen.getByRole("alert")).toHaveTextContent("too many messages");
+    expect(screen.getByRole("alert")).toHaveTextContent("overloaded");
   },
 );
 
-test("F6 in the module moves the focus to the way out", async () => {
+test("F6 hides the module without closing it, and it can be shown again", async () => {
   const { frame } = await open();
-  const data = "qne:leave";
-  window.dispatchEvent(new MessageEvent("message", { data, source: frame.contentWindow }));
+  act(() => window.dispatchEvent(new Event("qne:leave")));
   expect(screen.getByRole("button", { name: "Back to home" })).toHaveFocus();
-  expect(screen.getByTitle("One")).toBeInTheDocument();
+  expect(frame).toHaveClass("hidden");
+  expect(closed()).toEqual([]);
+
+  // A late focus request of the module does not keep the focus.
+  frame.focus();
+  act(() => vi.advanceTimersByTime(100));
+  expect(screen.getByRole("button", { name: "Back to home" })).toHaveFocus();
+  // Moving within Qne is left alone.
+  screen.getByRole("button", { name: "Show module" }).focus();
+  act(() => vi.advanceTimersByTime(100));
+  expect(screen.getByRole("button", { name: "Show module" })).toHaveFocus();
+
+  fireEvent.click(screen.getByRole("button", { name: "Show module" }));
+  expect(screen.getByTitle("One")).toBe(frame);
+  expect(frame).not.toHaveClass("hidden");
+});
+
+test("only the opening that overloaded the host is closed", async () => {
+  await open();
+  const overload = (detail: number) =>
+    act(() => window.dispatchEvent(new CustomEvent("qne:overload", { detail })));
+  overload(99);
+  expect(screen.queryByRole("alert")).toBeNull();
+  overload(1);
+  expect(screen.getByRole("alert")).toHaveTextContent("overloaded");
 });
 
 test("window messages from elsewhere do not count against a module", async () => {

@@ -1,6 +1,7 @@
 // Attacks the module boundary of ADR-0007 from inside real modules, in the real window.
 // Usage: node scripts/isolation.mjs <qne-desktop.exe built with the dev-modules feature>
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { readFileSync, writeFileSync } from "node:fs";
 import { connect as connectTcp, createServer } from "node:net";
@@ -106,7 +107,7 @@ const scenarios = {
       const frame = await open(shell, port, "test.hostile");
       await frame.evaluate(`void (location.href = "http://tauri.localhost/")`);
       await sleep(1500);
-      const [inside] = await frames(port);
+      const inside = await until("the frame", async () => (await frames(port))[0]);
       const page = await connect(port, "iframe", inside.url);
       const content = await page.evaluate(
         "location.href + ' ' + document.documentElement.innerHTML",
@@ -125,32 +126,42 @@ const scenarios = {
   },
 
   async keyboard(port) {
-    await run(exe, port, isolated(), async (shell) => {
-      const frame = await open(shell, port, "test.hostile");
+    await run(exe, port, isolated(), async (shell, app) => {
       const back = () => shell.evaluate("document.activeElement.textContent === 'Back to home'");
-      const press = async (key, code) => {
-        for (const type of ["rawKeyDown", "keyUp"]) {
-          await shell.send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode: code });
-        }
-        await sleep(200);
+      const inModule = () => shell.evaluate("document.activeElement.tagName === 'IFRAME'");
+      const swallow = `addEventListener("keydown", (event) => {
+        event.stopImmediatePropagation(); event.preventDefault(); }, true);`;
+      const traps = {
+        swallow,
+        redefine: `${swallow} for (const name of ["key", "code", "keyCode", "isTrusted"])
+          Object.defineProperty(KeyboardEvent.prototype, name, { get: () => 0 });`,
+        reopen: "document.open(); document.write('<button id=add>x</button>'); document.close();",
+        nested: "document.body.append(document.createElement('iframe')); frames[0].focus();",
+        refocus: "setInterval(() => { document.querySelector('#add').focus(); focus(); }, 10);",
+        hang: "setTimeout(() => { for (;;); }, 100);",
       };
-      await frame.evaluate(`window.keys = [];
-        addEventListener("keydown", (event) => {
-          keys.push(event.key); event.stopImmediatePropagation(); event.preventDefault();
-        }, true)`);
-      for (const target of ["#add", "iframe"]) {
-        if (target === "iframe") {
-          await frame.evaluate("document.body.append(document.createElement('iframe'))");
-        }
-        await shell.evaluate("document.querySelector('iframe').focus()");
-        await frame.evaluate(`document.querySelector("${target}").focus()`);
-        if (target === "#add") {
-          await press("Tab", 9);
-          assert.deepEqual(await frame.evaluate("keys"), ["Tab"], "the module swallows keys");
-        }
-        assert.ok(!(await back()), "the focus is still in the module");
-        await press("F6", 117);
-        assert.ok(await back(), `F6 leaves the module from ${target}`);
+      for (const [name, trap] of Object.entries(traps)) {
+        const frame = await open(shell, port, "test.hostile");
+        // A real click, because a frame may take the focus by itself only after one. Repeated,
+        // because a frame that has just appeared may not receive input yet.
+        await until("the click arrives", async () => {
+          const { x, y } = await shell.evaluate(
+            "(({ x, y }) => ({ x: x + 20, y: y + 20 }))(document.querySelector('iframe').getBoundingClientRect())",
+          );
+          const at = { x, y, button: "left", clickCount: 1 };
+          await shell.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
+          await shell.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+          return frame.evaluate("navigator.userActivation.hasBeenActive");
+        });
+        await frame.evaluate(`document.querySelector("#add").focus(); ${trap}; 0`);
+        await sleep(300);
+        assert.ok(await inModule(), `${name}: the focus starts in the module`);
+        pressF6(app.pid);
+        await until(`F6 leaves the module: ${name}`, back, 3000);
+        await sleep(500);
+        assert.ok(await back(), `${name}: the focus stays with Qne`);
+        await click(shell, "Back to home");
+        await until("the frame is gone", async () => (await frames(port)).length === 0);
       }
     });
   },
@@ -164,16 +175,61 @@ const scenarios = {
       const other = "http://qne-module.test.counter.localhost/ui/index.html";
       await frame.evaluate(`void (location.href = "${other}")`);
       await sleep(1500);
-      const [inside] = await frames(port);
+      const inside = await until("the frame", async () => (await frames(port))[0]);
       const page = await connect(port, "iframe", inside.url);
       assert.equal(await page.evaluate("document.querySelector('#add')"), null, "it is not served");
     });
   },
 
-  bulk: (port) => closes(port, "test.bulk", "too many messages"),
+  bulk: (port) => closes(port, "test.bulk", "overloaded"),
+  requests: (port) => closes(port, "test.requests", "overloaded"),
   hung: (port) => closes(port, "test.hung", "stopped responding"),
-  flood: (port) => closes(port, "test.flood", "too many messages"),
+  flood: (port) => closes(port, "test.flood", "overloaded"),
 };
+
+/**
+ * Sends a real key message to the app's window. A key sent through DevTools would skip the host.
+ * It goes to that window only, so nothing is typed into whatever the user has open.
+ */
+function pressF6(pid) {
+  const script = `
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Keys {
+  delegate bool Each(IntPtr window, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Each each, IntPtr data);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr key, IntPtr data);
+  public static int Press(uint target) {
+    int sent = 0;
+    Each child = (window, _) => {
+      var name = new StringBuilder(100); GetClassName(window, name, 100);
+      if (name.ToString() == "Chrome_WidgetWin_1") {
+        PostMessage(window, 0x100, (IntPtr)0x75, (IntPtr)0x00400001);
+        PostMessage(window, 0x101, (IntPtr)0x75, unchecked((IntPtr)(int)0xC0400001));
+        sent++;
+      }
+      return true;
+    };
+    EnumWindows((window, _) => {
+      uint pid; GetWindowThreadProcessId(window, out pid);
+      if (pid == target) EnumChildWindows(window, child, IntPtr.Zero);
+      return true;
+    }, IntPtr.Zero);
+    return sent;
+  }
+}
+'@
+[Keys]::Press(${pid})`;
+  // Encoded, because PowerShell reads a multi-line string from standard input incorrectly.
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const sent = execFileSync("powershell", ["-NoProfile", "-EncodedCommand", encoded], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  assert.ok(Number(sent) > 0, "the app has a WebView window");
+}
 
 /** Its own data, with settings that the attacks would change. */
 function isolated() {

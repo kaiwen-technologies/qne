@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { closeModule, type Module, moduleName, openModule } from "./api";
 import { type Stop, supervise } from "./supervise";
@@ -11,10 +12,31 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
   const heading = useRef<HTMLHeadingElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
-  const leave = useCallback(() => back.current?.focus(), []);
+  const [hidden, setHidden] = useState(false);
   const name = moduleName(module, i18n.language);
 
   useEffect(() => heading.current?.focus(), []);
+  // The host sends this when F6 is pressed. A module could take the focus back as long as its frame
+  // is shown, so the frame is hidden.
+  useEffect(() => {
+    const leave = () => {
+      // First hidden, then focused: in between, the module could take the focus again.
+      flushSync(() => setHidden(true));
+      back.current?.focus();
+    };
+    window.addEventListener("qne:leave", leave);
+    return () => window.removeEventListener("qne:leave", leave);
+  }, []);
+  // A focus request that was already on its way still arrives after the frame is hidden, and then
+  // the focus is on the frame or on nothing.
+  useEffect(() => {
+    if (!hidden) return;
+    const timer = setInterval(() => {
+      const holder = document.activeElement;
+      if (holder === document.body || holder?.tagName === "IFRAME") back.current?.focus();
+    }, 100);
+    return () => clearInterval(timer);
+  }, [hidden]);
   // The frame that had the focus is gone.
   useEffect(() => {
     if (problem) retry.current?.focus();
@@ -50,6 +72,7 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
             className="rounded-md border border-border px-3 py-1.5 hover:bg-surface"
             onClick={() => {
               setProblem(undefined);
+              setHidden(false);
               setAttempt(attempt + 1);
             }}
           >
@@ -58,12 +81,24 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
         </main>
       ) : (
         <main className="flex flex-1">
+          {hidden && (
+            <div className="grid flex-1 place-content-center justify-items-center gap-3 p-6">
+              <p>{t("module.hidden")}</p>
+              <button
+                type="button"
+                className="rounded-md border border-border px-3 py-1.5 hover:bg-surface"
+                onClick={() => setHidden(false)}
+              >
+                {t("module.show")}
+              </button>
+            </div>
+          )}
           <ModuleFrame
             key={attempt}
             id={module.id}
             title={name}
             onProblem={setProblem}
-            onLeave={leave}
+            hidden={hidden}
           />
         </main>
       )}
@@ -75,19 +110,20 @@ interface FrameProps {
   id: string;
   title: string;
   onProblem: (problem: Stop | "unavailable") => void;
-  onLeave: () => void;
+  hidden: boolean;
 }
 
-function ModuleFrame({ id, title, onProblem, onLeave }: FrameProps) {
+function ModuleFrame({ id, title, onProblem, hidden }: FrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [url, setUrl] = useState<string>();
+  const [opened, setOpened] = useState<{ instance: number; url: string }>();
+  const url = opened?.url;
 
   // The host serves the module's files only between these two calls.
   useEffect(() => {
     let left = false;
     const opening = openModule(id);
     opening.then(
-      (opened) => !left && setUrl(opened.url),
+      (opened) => !left && setOpened(opened),
       () => !left && onProblem("unavailable"),
     );
     return () => {
@@ -98,8 +134,17 @@ function ModuleFrame({ id, title, onProblem, onLeave }: FrameProps) {
 
   // A layout effect, so that it listens before the frame can finish loading.
   useLayoutEffect(() => {
-    if (url && frame.current) return supervise(frame.current, onProblem, onLeave);
-  }, [url, onProblem, onLeave]);
+    if (url && frame.current) return supervise(frame.current, onProblem);
+  }, [url, onProblem]);
+
+  // The host has closed this opening because it asked for too many files.
+  useEffect(() => {
+    const overload = (event: Event) => {
+      if ((event as CustomEvent<number>).detail === opened?.instance) onProblem("misbehaved");
+    };
+    window.addEventListener("qne:overload", overload);
+    return () => window.removeEventListener("qne:overload", overload);
+  }, [opened, onProblem]);
 
   if (!url) return null;
   return (
@@ -109,7 +154,8 @@ function ModuleFrame({ id, title, onProblem, onLeave }: FrameProps) {
       src={url}
       // Never add anything here: this gives the module an origin of its own (ADR-0007).
       sandbox="allow-scripts"
-      className="w-full flex-1 bg-white"
+      // Not merely invisible: only a frame that is not rendered cannot take the focus.
+      className={hidden ? "hidden" : "w-full flex-1 bg-white"}
     />
   );
 }

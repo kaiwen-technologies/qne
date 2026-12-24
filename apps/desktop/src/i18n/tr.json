@@ -6,6 +6,8 @@
     "listFailed": "Modül listesi yüklenemedi."
   },
   "module": {
+    "hidden": "Modül gizlendi ama hâlâ çalışıyor.",
+    "show": "Modülü göster",
     "backHint": "Modüldeyken buraya gelmek için F6'ya basın",
     "label": "Modül: {{id}}",
     "back": "Ana ekrana dön",
@@ -13,7 +15,7 @@
     "problems": {
       "unavailable": "Bu modül açılamadı.",
       "unresponsive": "Bu modül yanıt vermediği için Qne tarafından kapatıldı.",
-      "misbehaved": "Bu modül çok fazla ileti gönderdiği için Qne tarafından kapatıldı."
+      "misbehaved": "Bu modül Qne'yi aşırı yüklediği veya kabul edilmeyen bir ileti gönderdiği için kapatıldı."
     }
   },
   "settings": {
