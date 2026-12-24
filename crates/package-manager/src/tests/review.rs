@@ -1518,3 +1518,81 @@ fn a_retried_deletion_with_a_lost_index_keeps_newer_snapshots_listed() {
         );
     }
 }
+
+/// Nothing from before is left, so a damaged record must not come to cover
+/// what a new install writes.
+#[test]
+fn a_new_install_over_nothing_settles_a_damaged_deletion_record() {
+    let mut w = uninstalled();
+    w.store.delete_data(&id(A), &mut Data).unwrap();
+    fs::write(w.record(A, "deletion.json"), "{").unwrap();
+    w.install(&a("1.0.0")).unwrap();
+    w.store.confirm(&id(A), &mut Data).unwrap();
+    w.store.uninstall(&id(A), &mut Data).unwrap();
+    let data = w.data(A);
+    assert!(data.is_some());
+    w.install(&a("1.0.0")).unwrap();
+    assert_eq!(w.data(A), data);
+    assert!(w.store.recover(&mut Data).unwrap().failed.is_empty());
+}
+
+/// A snapshot the hook still holds may be one that was to be deleted.
+#[test]
+fn a_damaged_deletion_record_stays_while_snapshots_are_held() {
+    let (mut w, mut hook) = kept_private();
+    incomplete(w.store.delete_data(&id(A), &mut hook));
+    fs::write(w.record(A, "deletion.json"), "{").unwrap();
+    w.adopt(&a("1.0.0"), &mut hook).unwrap();
+    unverifiable(&mut w, &mut hook);
+}
+
+#[test]
+fn data_left_by_a_partial_removal_is_unknown() {
+    let mut w = uninstalled();
+    let held = w.store.data_dir(&id(A)).join("secret.txt");
+    let open =
+        std::os::windows::fs::OpenOptionsExt::share_mode(fs::OpenOptions::new().read(true), 1)
+            .open(&held)
+            .unwrap();
+    assert!(data_remains(w.store.delete_data(&id(A), &mut Data)));
+    fs::write(w.record(A, "deletion.json"), "{").unwrap();
+    w.store.keep_after_damaged_deletion(&id(A)).unwrap();
+    drop(open);
+    let package = a("1.0.0").package();
+    let offer = w.registry.offer(&package);
+    let result = w.store.install(
+        &offer.release,
+        &offer.trust,
+        &package.bytes[..],
+        now(),
+        &mut Data,
+    );
+    assert!(matches!(result, Err(StoreError::UnknownData)), "{result:?}");
+}
+
+#[test]
+fn a_deletion_record_from_a_newer_app_is_left_alone() {
+    let mut w = uninstalled();
+    let newer = r#"{"format":2,"something":"new"}"#;
+    fs::write(w.record(A, "deletion.json"), newer).unwrap();
+    let refused = |result: Result<(), StoreError>| {
+        assert!(
+            matches!(result, Err(StoreError::UnsupportedJournal(_))),
+            "{result:?}"
+        );
+    };
+    let failed = w.store.recover(&mut Data).unwrap().failed;
+    assert!(
+        matches!(&failed[..], [(_, StoreError::UnsupportedJournal(_))]),
+        "{failed:?}"
+    );
+    refused(try_adopt(&mut w).map(drop));
+    refused(w.store.delete_data(&id(A), &mut Data));
+    refused(w.store.keep_after_damaged_deletion(&id(A)));
+    refused(w.store.preserved(&id(A), &mut Data).map(drop));
+    assert!(secret(&w));
+    assert_eq!(
+        fs::read_to_string(w.record(A, "deletion.json")).unwrap(),
+        newer
+    );
+}

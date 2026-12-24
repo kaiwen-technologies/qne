@@ -47,6 +47,8 @@ const MAX_RECORD_BYTES: usize = 1 << 20;
 /// Raise this with any change to [`Journal`], so that an older app refuses the
 /// journal instead of taking it for damage.
 const JOURNAL_FORMAT: u64 = 1;
+/// Of `deletion.json`.
+const DELETION_FORMAT: u64 = 1;
 
 /// The caller's choice about data whose origin nobody knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,8 +329,9 @@ pub enum StoreError {
     DeletionRequested,
     #[error("there is no unfinished data change to abandon")]
     NothingToAbandon,
-    /// Written by a newer version of the app. Nothing was changed.
-    #[error("{0} was left mid-operation by a newer version of the app")]
+    /// A journal or deletion record written by a newer version of the app. It
+    /// is left as it is.
+    #[error("{0} has records from a newer version of the app")]
     UnsupportedJournal(ModuleId),
     #[error("there is no snapshot with that number")]
     NoSuchSnapshot,
@@ -489,26 +492,49 @@ impl PackageStore {
     }
 
     fn read_journal(&self, id: &ModuleId) -> Result<Option<Journal>, StoreError> {
-        let Some(mut value) = self.read_record::<serde_json::Value>(id, "journal.json")? else {
+        self.read_formatted(id, "journal.json", JOURNAL_FORMAT)
+    }
+
+    /// A record that says which format it is in. A newer one is refused, not
+    /// taken for damaged and replaced.
+    fn read_formatted<T: DeserializeOwned>(
+        &self,
+        id: &ModuleId,
+        name: &str,
+        current: u64,
+    ) -> Result<Option<T>, StoreError> {
+        let Some(mut value) = self.read_record::<serde_json::Value>(id, name)? else {
             return Ok(None);
         };
         let corrupted = || StoreError::Corrupted(id.clone());
         let format = value.as_object_mut().and_then(|o| o.remove("format"));
         match format.and_then(|f| f.as_u64()) {
-            Some(JOURNAL_FORMAT) => serde_json::from_value(value)
+            Some(format) if format == current => serde_json::from_value(value)
                 .map(Some)
                 .map_err(|_| corrupted()),
-            Some(newer) if newer > JOURNAL_FORMAT => {
-                Err(StoreError::UnsupportedJournal(id.clone()))
-            }
+            Some(newer) if newer > current => Err(StoreError::UnsupportedJournal(id.clone())),
             _ => Err(corrupted()),
         }
     }
 
     fn write_journal(&self, id: &ModuleId, journal: &Journal) -> io::Result<()> {
-        let mut value = serde_json::to_value(journal)?;
-        value["format"] = JOURNAL_FORMAT.into();
-        self.write_record(id, "journal.json", &value)
+        self.write_formatted(id, "journal.json", JOURNAL_FORMAT, journal)
+    }
+
+    fn write_formatted(
+        &self,
+        id: &ModuleId,
+        name: &str,
+        format: u64,
+        record: &impl Serialize,
+    ) -> io::Result<()> {
+        let mut value = serde_json::to_value(record)?;
+        value["format"] = format.into();
+        self.write_record(id, name, &value)
+    }
+
+    fn write_deletion(&self, id: &ModuleId, mark: Deletion) -> io::Result<()> {
+        self.write_formatted(id, "deletion.json", DELETION_FORMAT, &mark)
     }
 
     /// Writes the record, or removes it.
@@ -657,14 +683,14 @@ impl PackageStore {
     /// Everything that exists is then refused restoring and reported, and
     /// nothing is discarded on that guess.
     fn deletion(&self, id: &ModuleId) -> Result<Option<Deletion>, StoreError> {
-        match self.read_record(id, "deletion.json") {
+        match self.read_formatted(id, "deletion.json", DELETION_FORMAT) {
             Err(StoreError::Corrupted(_)) => {
                 let mark = Deletion {
                     through: clock_floor()?,
                     state: DeletionState::Unverifiable,
                 };
                 self.quarantine(id, "deletion.json")?;
-                self.write_record(id, "deletion.json", &mark)?;
+                self.write_deletion(id, mark)?;
                 Ok(Some(mark))
             }
             mark => mark,
@@ -753,15 +779,12 @@ impl PackageStore {
         // Only while `Requested`: afterwards the folder may be a reinstall's.
         if mark.state == DeletionState::Requested {
             failpoint("delete.discarded")?;
+            // A removal cut short leaves data that is no longer what the
+            // record says. This also keeps a damaged record aside.
+            self.forget_data_version(id)?;
             data_remains = fsutil::remove_dir(&self.data_dir(id)).is_err();
             if !data_remains {
                 failpoint("delete.data")?;
-                // Bookkeeping only, so a damaged copy may outlive the data.
-                if let Err(StoreError::Corrupted(_)) =
-                    self.read_record::<DataState>(id, "retained.json")
-                {
-                    self.quarantine(id, "retained.json")?;
-                }
                 fsutil::remove_file(&self.module_dir(id).join("retained.json"))?;
             }
         }
@@ -774,7 +797,7 @@ impl PackageStore {
             DeletionState::DataRemoved
         };
         if state != mark.state {
-            self.write_record(id, "deletion.json", &Deletion { state, ..mark })?;
+            self.write_deletion(id, Deletion { state, ..mark })?;
         }
         if clean {
             Ok(())
@@ -790,17 +813,34 @@ impl PackageStore {
 
     /// Nothing may move into a data folder that is still to be deleted, or
     /// that may be.
-    fn refuse_during_deletion(&self, id: &ModuleId, installed: bool) -> Result<(), StoreError> {
-        match self.deletion(id)?.map(|d| d.state) {
-            Some(DeletionState::Requested) => Err(StoreError::DeletionIncomplete {
+    fn refuse_during_deletion(
+        &self,
+        id: &ModuleId,
+        installed: bool,
+        migration: &mut dyn Migration,
+    ) -> Result<(), StoreError> {
+        let Some(mark) = self.deletion(id)? else {
+            return Ok(());
+        };
+        match mark.state {
+            DeletionState::Requested => Err(StoreError::DeletionIncomplete {
                 module: id.clone(),
                 leftovers: Vec::new(),
                 unlisted: false,
                 data_remains: true,
             }),
             // An installed module's data was created after any deletion.
-            Some(DeletionState::Unverifiable) if !installed && !is_empty(&self.data_dir(id))? => {
-                Err(StoreError::DeletionUnverifiable(id.clone()))
+            DeletionState::Unverifiable if !installed => {
+                if !is_empty(&self.data_dir(id))? {
+                    return Err(StoreError::DeletionUnverifiable(id.clone()));
+                }
+                // With no data and no snapshot there is nothing the damaged
+                // record can have been about, so what follows is not doubted.
+                if (migration.list(id, &self.data_dir(id))).is_ok_and(|held| held.is_empty()) {
+                    let state = DeletionState::Complete;
+                    self.write_deletion(id, Deletion { state, ..mark })?;
+                }
+                Ok(())
             }
             _ => Ok(()),
         }
@@ -809,6 +849,10 @@ impl PackageStore {
     /// The user's answer to [`StoreError::DeletionUnverifiable`] when nothing
     /// is to be deleted: what is there stays and can be restored again. To
     /// delete it instead, call [`Self::delete_data`].
+    ///
+    /// **This may bring back data the user asked to delete**, since the damaged
+    /// record may have been an unfinished deletion. Call it only with the
+    /// user's explicit confirmation, after telling them so.
     pub fn keep_after_damaged_deletion(&mut self, id: &ModuleId) -> Result<(), StoreError> {
         check_usable(id)?;
         match self.deletion(id)? {
@@ -817,7 +861,7 @@ impl PackageStore {
                     through: 0,
                     state: DeletionState::Complete,
                 };
-                Ok(self.write_record(id, "deletion.json", &kept)?)
+                Ok(self.write_deletion(id, kept)?)
             }
             _ => Err(StoreError::NothingToResolve),
         }
@@ -1031,7 +1075,7 @@ impl PackageStore {
             }
         }
         let installed = self.module_dir(id).join("active.json").try_exists()?;
-        self.refuse_during_deletion(id, installed)?;
+        self.refuse_during_deletion(id, installed, migration)?;
         fs::create_dir_all(self.module_dir(id))?;
         if !damaged {
             self.sweep(id, active.as_ref());
@@ -1361,7 +1405,7 @@ impl PackageStore {
             through,
             state: DeletionState::Requested,
         };
-        self.write_record(id, "deletion.json", &mark)?;
+        self.write_deletion(id, mark)?;
         failpoint("delete.marked")?;
         self.finish_deletion(id, migration)
     }
