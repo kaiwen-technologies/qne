@@ -23,7 +23,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 |---|---|---|---|
 | G01 | evidence recorded | [Isolation report](../reports/validation/module-isolation-2026-12-24.md), [ADR-0007](../adr/0007-module-isolation.md) | Memory exhaustion, clipboard, DNS and UI spoofing untested; independent review; owner accepts ADR-0007 |
 | G02 | in progress | [Storage report](../reports/validation/storage-2026-12-24.md), [ADR-0004](../adr/0004-encrypted-storage-and-key-recovery.md) | Two review rounds fixed; the final crash-safe publication change was read by the lead agent only. Power loss, full disk, kills during migration or mid-copy; passphrase policy and change |
-| G03 | in progress | [Package trust report](../reports/validation/package-trust-2026-12-24.md), [ADR-0006](../adr/0006-package-trust-and-install.md) | Review of the latest recovery and revocation fixes; a signed way to lift a revocation; behaviour with an unknown data version; fuzzing, power loss, concurrent processes |
+| G03 | in progress | [Package trust report](../reports/validation/package-trust-2026-12-24.md), [ADR-0006](../adr/0006-package-trust-and-install.md) | Final recheck of the third-round fixes; a module whose data hook keeps failing in `discard` or `list` has no way out; a signed way to lift a revocation; fuzzing, power loss, concurrent processes |
 | G04 | in progress | Registry pull request 2: validators and a separate signing step | Upload, SBOM and provenance; the plan may not enforce branch and environment protection |
 | G05 | in progress | Both sample modules packed by the registry install in the package manager; a tampered one is refused | Module SDK; Store display fields missing from the catalog contract |
 | G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Worker loop; job purge; fencing of external effects is left to handlers |
@@ -35,14 +35,15 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
-All five Qne branches merged locally (`feat/wp-00-integration`, `d70c0aa`), Windows 11, 2026-12-24:
+All five Qne branches merged locally (`feat/wp-00-integration`, `29c279f`), Windows 11, 2026-12-24:
 
 | Command | Result |
 |---|---|
-| `cargo test --workspace --locked` | 141 passed, 3 ignored (two crash-test child processes and a fixture generator) |
+| `cargo test --workspace --locked` | 155 passed, 3 ignored (two crash-test child processes and a fixture generator) |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
 | `cargo fmt --all --check` | clean |
-| `pnpm check`, `pnpm test` | clean, 5 passed |
+| `pnpm check`, `pnpm test` (at `d70c0aa`; frontend unchanged since) | clean, 5 passed |
+| Release build and `smoke.mjs` | passed |
 
 ## Owner decisions
 
