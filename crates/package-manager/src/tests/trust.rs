@@ -375,11 +375,71 @@ fn revocations_outlive_the_catalog_that_listed_them() {
     drop(trust);
     let mut trust = TrustStore::open(dir.path(), &one).unwrap();
     assert!(trust.catalog().is_none() && revoked(&trust));
-    // The next catalog decides again.
+    // A later catalog that leaves it out lifts nothing, for any reader.
     trust
         .update_catalog(&sign(CATALOG, &empty(1), &[&fresh]), now())
         .unwrap();
-    assert!(!revoked(&trust));
+    for _restart in 0..2 {
+        assert!(revoked(&trust));
+        assert!(
+            trust
+                .catalog()
+                .unwrap()
+                .revocation(&module, &version)
+                .is_some()
+        );
+        drop(trust);
+        trust = TrustStore::open(dir.path(), &one).unwrap();
+    }
+}
+
+#[test]
+fn a_release_stays_revoked_when_a_later_catalog_lists_it_again() {
+    let registry = Registry::new();
+    let package = Spec::new("official.alpha", "1.0.0").package();
+    let dir = tempfile::tempdir().unwrap();
+    let mut trust = registry.trust(dir.path(), 1, &[&package]);
+    let listing = |version, revocations| {
+        let entry = module("official.alpha", "qne-official", vec![package.release()]);
+        registry.catalog(&catalog_payload(version, vec![entry], revocations))
+    };
+    let revoke = vec![revocation("official.alpha", "=1.0.0")];
+    trust
+        .update_catalog(&listing(2, revoke.clone()), now())
+        .unwrap();
+    trust.update_catalog(&listing(3, revoke), now()).unwrap();
+    trust.update_catalog(&listing(4, vec![]), now()).unwrap();
+    let refused = trust.authorize(
+        &id("official.alpha"),
+        &"1.0.0".parse().unwrap(),
+        &environment(),
+        now(),
+    );
+    assert!(matches!(refused, Err(TrustError::Revoked(_))));
+    // Listing the same one again did not add to the set.
+    assert_eq!(trust.catalog().unwrap().revocations.len(), 1);
+}
+
+/// The set only grows, so it has a bound; past it the catalog is refused
+/// rather than a revocation forgotten.
+#[test]
+fn the_revocations_kept_are_bounded() {
+    let registry = Registry::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
+    let results: Vec<&str> = (1..=3)
+        .map(|n| {
+            let mut entry = revocation(&format!("official.m{n}"), "*");
+            entry["reason"] = json!("x".repeat(MAX_CATALOG_BYTES * 2 / 5));
+            let catalog = catalog_payload(n, vec![], vec![entry]);
+            code(trust.update_catalog(&registry.catalog(&catalog), now()))
+        })
+        .collect();
+    assert_eq!(results, ["accepted", "accepted", "too-large"]);
+    drop(trust);
+    let trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
+    let version = "1.0.0".parse().unwrap();
+    assert!(trust.revocation(&id("official.m1"), &version).is_some());
 }
 
 const ROTATE: &str = "QNE_ROTATE";

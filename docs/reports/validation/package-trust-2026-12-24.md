@@ -48,15 +48,29 @@ Five items, each with a regression that failed with its fix line reverted.
 |---|---|---|
 | A repair could overwrite the interrupted update's snapshot | numbered snapshots; cut-off ones are preserved and reported | `a_repair_never_touches_the_interrupted_updates_snapshot` |
 | Folders of a failed repair decided the data's version | the recorded version does; the abort removes its folder | `a_failed_repair_leaves_no_trace_of_its_version` |
-| Revocations were lost with the cached catalog | stored on their own | `revocations_outlive_the_catalog_that_listed_them` |
+| Revocations were lost with the cached catalog | stored on their own, later made permanent | `revocations_outlive_the_catalog_that_listed_them` |
 | Any catalog role change reset the floor | only when no key survives | `a_surviving_key_cannot_replay_an_older_catalog` |
 | A revoked pending version could not be replaced | superseded, keeping the original snapshot | `a_revoked_pending_version_can_be_superseded` |
 
 `Migration` now keeps snapshots by number, and `recover` returns `Recovery { failed, preserved }`.
 
+## Third follow-up
+
+| Item | Fix | Regression |
+|---|---|---|
+| A damaged `snapshots.json` forced uninstall and data deletion | copied aside and rebuilt; unprovable data is `Unknown` | `a_damaged_snapshot_list_never_blocks_a_module`, `reinstall_over_damaged_bookkeeping` |
+| Preserved snapshots could not be restored | journalled `restore_preserved`, which preserves the current data first | `restoring_is_explicit_and_keeps_what_it_replaces`, `restore_of_a_preserved_snapshot` |
+| A damaged journal assumed the last recorded data version | recorded as `Unknown` | `a_damaged_journal_leaves_the_data_version_unknown` |
+| A later catalog lifted a revocation | accepted revocations accumulate | `revocations_outlive_the_catalog_that_listed_them`, `a_release_stays_revoked_when_a_later_catalog_lists_it_again` |
+| The manifest parser accepted duplicate keys | rejected at any depth | `duplicate_object_keys_are_rejected` (`qne-core`) |
+
+Envelope, root and catalog already rejected duplicates. The store's own records and `state.json` are written by this client; duplicate map keys inside them are not checked.
+
+The interoperability run below was repeated at `8bf2ea4` with registry `5f2a00c` and exited 0 again.
+
 ## Crash injection
 
-A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 93 injected crashes:
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 122 injected crashes:
 
 | Operation | Crashes | Expected result |
 |---|---|---|
@@ -70,11 +84,13 @@ A child test process calls `std::process::abort` at a named step; the parent run
 | Uninstall | 5 | same |
 | Uninstall of a damaged module | 3 | same |
 | Delete data | 3 | same |
-| Recovery of a damaged journal | 1 | new |
+| Recovery of a damaged journal | 2 | new |
+| Restore of a preserved snapshot | 9 | old only if the journal was not written, else new |
+| Reinstall over a damaged index and data record | 19 | old (bookkeeping rebuilt) before `active.json` is replaced, new from then on |
 
 A further six kill the recovery of a half-finished update, supersede or repair a second time (expected: old), and two surround the single write of a root rotation.
 
-Steps: every temporary-file rename, staging, copy, each extracted file, journal, directory move, half-way through the migration hook, activation, cleanup, and each recovery stage.
+Steps: every temporary-file rename, staging, copy, each extracted file, journal, directory move, half-way through the migration hook, activation, cleanup, each restore stage, the quarantine of a damaged record, and each recovery stage.
 
 Failpoints exist only in the test build (`cfg(test)`).
 

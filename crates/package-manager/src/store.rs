@@ -70,6 +70,50 @@ impl Installed {
     }
 }
 
+/// Which version wrote a set of module data.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DataVersion {
+    /// There is no data.
+    #[default]
+    Absent,
+    /// The records that said so were damaged. Nothing is assumed about it.
+    Unknown,
+    Known {
+        version: Version,
+        schema: u32,
+    },
+}
+
+/// What is known about a set of module data.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DataState {
+    /// `None` if there is no data or nobody knows.
+    pub publisher: Option<String>,
+    pub version: DataVersion,
+}
+
+impl DataState {
+    fn of(installed: &Installed) -> Self {
+        Self {
+            publisher: Some(installed.publisher.clone()),
+            version: DataVersion::Known {
+                version: installed.version.clone(),
+                schema: installed.data_schema_version,
+            },
+        }
+    }
+}
+
+/// A snapshot of a module's data and what it holds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Snapshot {
+    pub number: u64,
+    pub data: DataState,
+}
+
 /// The active record of a module.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -81,7 +125,7 @@ pub struct Active {
     /// The data snapshot taken before this update.
     snapshot: u64,
     /// What `retained.json` held before this update.
-    data_before: Option<Installed>,
+    data_before: DataState,
 }
 
 /// The data change that comes with a version change.
@@ -94,10 +138,10 @@ pub struct MigrationStep {
     /// Which snapshot to take, restore or discard. Never reused while the
     /// snapshot may still exist.
     pub snapshot: u64,
-    /// The version that wrote the existing data, installed or since removed.
-    /// `None` when there has been none.
-    pub from: Option<(Version, u32)>,
-    pub to: (Version, u32),
+    /// What wrote the existing data, installed or since removed.
+    pub from: DataVersion,
+    /// What the data is meant for afterwards.
+    pub to: DataVersion,
 }
 
 /// Changes module data. The process can stop at any instant inside any method,
@@ -105,14 +149,21 @@ pub struct MigrationStep {
 ///
 /// - Snapshots are kept apart by `step.snapshot`; no method touches another
 ///   number's snapshot.
+/// - `list` names the complete snapshots of a module, and only those.
+/// - `preserve` takes a complete, durable snapshot of the data without
+///   changing the data. It can be repeated.
 /// - `migrate` changes nothing before its snapshot of the data is complete and
 ///   durable.
 /// - `restore` puts that snapshot back. It does nothing if there is no such
 ///   snapshot, and can be repeated after stopping half way.
 /// - `discard` removes that snapshot and can be repeated.
+/// - When `step.from` is `Unknown`, `migrate` establishes the format from the
+///   data itself or fails; it must not treat the data as new.
 ///
 /// A snapshot stays until its version is confirmed or rolled back.
 pub trait Migration {
+    fn list(&mut self, module: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>>;
+    fn preserve(&mut self, step: &MigrationStep) -> io::Result<()>;
     fn migrate(&mut self, step: &MigrationStep) -> io::Result<()>;
     fn restore(&mut self, step: &MigrationStep) -> io::Result<()>;
     fn discard(&mut self, step: &MigrationStep) -> io::Result<()>;
@@ -123,7 +174,8 @@ pub trait Migration {
 pub struct Recovery {
     /// Modules that are damaged or could not be recovered.
     pub failed: Vec<(ModuleId, StoreError)>,
-    /// Snapshots set aside because damaged records cut off their operation.
+    /// Snapshots set aside by a restore, or because damaged records cut off
+    /// their operation.
     /// Only the user may decide that one is no longer needed.
     pub preserved: Vec<(ModuleId, u64)>,
 }
@@ -139,7 +191,7 @@ enum Journal {
         /// What `active.json` will hold.
         next: Box<Active>,
         /// What `retained.json` holds if this is undone.
-        data_before: Option<Installed>,
+        data_before: DataState,
     },
     Confirm {
         step: MigrationStep,
@@ -149,6 +201,15 @@ enum Journal {
     },
     Uninstall,
     DeleteData,
+    /// Puts a preserved snapshot back, after preserving what it replaces.
+    Restore {
+        /// Names the snapshot being restored.
+        step: MigrationStep,
+        source: DataState,
+        /// Takes the data being replaced.
+        keep: Snapshot,
+        kept: bool,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -367,8 +428,112 @@ impl PackageStore {
         }
     }
 
-    fn snapshots(&self, id: &ModuleId) -> Result<Vec<u64>, StoreError> {
-        Ok(self.read_record(id, "snapshots.json")?.unwrap_or_default())
+    /// Copies a damaged record aside before it is replaced. Never overwrites
+    /// an earlier copy.
+    fn quarantine(&self, id: &ModuleId, name: &str) -> io::Result<()> {
+        let dir = self.module_dir(id);
+        let mut number = 1;
+        let aside = loop {
+            let aside = dir.join(format!("{name}.damaged-{number}"));
+            if !aside.try_exists()? {
+                break aside;
+            }
+            number += 1;
+        };
+        fs::copy(dir.join(name), &aside)?;
+        File::options().write(true).open(aside)?.sync_all()?;
+        failpoint("record.quarantined")
+    }
+
+    /// What is known about the data of a module.
+    fn data_state(&self, id: &ModuleId) -> Result<DataState, StoreError> {
+        match self.read_record(id, "retained.json") {
+            Ok(state) => Ok(state.unwrap_or_default()),
+            Err(StoreError::Corrupted(_)) => {
+                let unknown = DataState {
+                    publisher: None,
+                    version: DataVersion::Unknown,
+                };
+                self.quarantine(id, "retained.json")?;
+                self.write_record(id, "retained.json", &unknown)?;
+                Ok(unknown)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn set_data_state(&self, id: &ModuleId, state: &DataState) -> io::Result<()> {
+        let value = (state.version != DataVersion::Absent).then_some(state);
+        self.set_record(id, "retained.json", value)
+    }
+
+    /// The snapshots the hook still holds. A missing or damaged index is
+    /// rebuilt from the snapshots that exist; what they hold is then unknown,
+    /// except where the active record proves it.
+    fn index(
+        &self,
+        id: &ModuleId,
+        migration: &mut dyn Migration,
+    ) -> Result<Vec<Snapshot>, StoreError> {
+        let damaged = match self.read_record(id, "snapshots.json") {
+            Ok(Some(index)) => return Ok(index),
+            Ok(None) => false,
+            Err(StoreError::Corrupted(_)) => true,
+            Err(error) => return Err(error),
+        };
+        let mut numbers = migration.list(id, &self.data_dir(id))?;
+        numbers.sort_unstable();
+        let pending = match self.read_record::<Active>(id, "active.json") {
+            Ok(active) => active.filter(|a| !a.confirmed),
+            Err(StoreError::Corrupted(_)) => None,
+            Err(error) => return Err(error),
+        };
+        // One publisher owns the data of a module until it is deleted.
+        let publisher = if numbers.is_empty() {
+            None
+        } else {
+            self.data_state(id)?.publisher
+        };
+        let index: Vec<Snapshot> = numbers
+            .into_iter()
+            .map(|number| {
+                let data = match &pending {
+                    Some(active) if active.snapshot == number => active.data_before.clone(),
+                    _ => DataState {
+                        publisher: publisher.clone(),
+                        version: DataVersion::Unknown,
+                    },
+                };
+                Snapshot { number, data }
+            })
+            .collect();
+        if damaged {
+            self.quarantine(id, "snapshots.json")?;
+        }
+        if damaged || !index.is_empty() {
+            self.write_record(id, "snapshots.json", &index)?;
+        }
+        Ok(index)
+    }
+
+    /// A number that no listed or existing snapshot has.
+    fn free_number(&self, id: &ModuleId, migration: &mut dyn Migration) -> Result<u64, StoreError> {
+        let listed = self.index(id, migration)?.into_iter().map(|s| s.number);
+        let existing = migration.list(id, &self.data_dir(id))?;
+        Ok(listed.chain(existing).max().unwrap_or(0) + 1)
+    }
+
+    fn remember(
+        &self,
+        id: &ModuleId,
+        snapshot: Snapshot,
+        migration: &mut dyn Migration,
+    ) -> Result<(), StoreError> {
+        let mut index = self.index(id, migration)?;
+        index.retain(|s| s.number != snapshot.number);
+        index.push(snapshot);
+        self.write_record(id, "snapshots.json", &index)?;
+        Ok(())
     }
 
     /// Discards a snapshot and forgets its number.
@@ -379,31 +544,33 @@ impl PackageStore {
         migration: &mut dyn Migration,
     ) -> Result<(), StoreError> {
         migration.discard(step)?;
-        // A damaged list is reported by `recover`; it must not wedge the
-        // operation that is finishing.
-        let mut held = match self.snapshots(id) {
-            Err(StoreError::Corrupted(_)) => return Ok(()),
-            held => held?,
-        };
-        if held.contains(&step.snapshot) {
-            held.retain(|n| *n != step.snapshot);
-            self.write_record(id, "snapshots.json", &held)?;
+        let mut index = self.index(id, migration)?;
+        if index.iter().any(|s| s.number == step.snapshot) {
+            index.retain(|s| s.number != step.snapshot);
+            self.write_record(id, "snapshots.json", &index)?;
         }
         Ok(())
     }
 
-    /// Held snapshots that no pending update stands on.
-    fn preserved(&self, id: &ModuleId) -> Result<Vec<u64>, StoreError> {
+    /// The snapshots that no pending update stands on. Empty while recovery
+    /// has not finished, because nothing is settled then.
+    pub fn preserved(
+        &mut self,
+        id: &ModuleId,
+        migration: &mut dyn Migration,
+    ) -> Result<Vec<Snapshot>, StoreError> {
         let pending = match self.active(id) {
             Ok(active) => active.filter(|a| !a.confirmed).map(|a| a.snapshot),
             Err(StoreError::Corrupted(_)) => None,
-            // Recovery has not finished, so nothing is settled yet.
             Err(StoreError::RecoveryRequired(_)) => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
-        let mut held = self.snapshots(id)?;
-        held.retain(|n| Some(*n) != pending);
-        Ok(held)
+        if !self.module_dir(id).try_exists()? {
+            return Ok(Vec::new());
+        }
+        let mut index = self.index(id, migration)?;
+        index.retain(|s| Some(s.number) != pending);
+        Ok(index)
     }
 
     /// Discards a preserved snapshot. The caller must have the user's explicit
@@ -414,19 +581,56 @@ impl PackageStore {
         snapshot: u64,
         migration: &mut dyn Migration,
     ) -> Result<(), StoreError> {
-        if !self.preserved(id)?.contains(&snapshot) {
-            return Err(StoreError::NoSuchSnapshot);
-        }
-        let data = self.read_record::<Installed>(id, "retained.json")?;
-        let version = data.map_or(Version::new(0, 0, 0), |d| d.version);
-        let step = MigrationStep {
-            module: id.clone(),
-            data_dir: self.data_dir(id),
-            snapshot,
-            from: None,
-            to: (version, 0),
-        };
+        let preserved = self.preserved(id, migration)?;
+        let found = preserved.into_iter().find(|s| s.number == snapshot);
+        let found = found.ok_or(StoreError::NoSuchSnapshot)?;
+        let step = self.step(id, found.data.version.clone(), found.data.version, snapshot);
         self.discard_snapshot(id, &step, migration)
+    }
+
+    /// Replaces the data of a module that is not installed with a preserved
+    /// snapshot, and returns the number of the snapshot that now holds the
+    /// replaced data. The caller must have the user's explicit choice of
+    /// `snapshot`, which stays preserved.
+    pub fn restore_preserved(
+        &mut self,
+        id: &ModuleId,
+        snapshot: u64,
+        migration: &mut dyn Migration,
+    ) -> Result<u64, StoreError> {
+        // A running version must never find another version's data.
+        if self.active(id)?.is_some() {
+            return Err(StoreError::StillInstalled);
+        }
+        let preserved = self.preserved(id, migration)?;
+        let found = preserved.into_iter().find(|s| s.number == snapshot);
+        // `restore` does nothing for a snapshot that is not there.
+        let exists = migration.list(id, &self.data_dir(id))?.contains(&snapshot);
+        let Some(found) = found.filter(|_| exists) else {
+            return Err(StoreError::NoSuchSnapshot);
+        };
+        let current = self.data_state(id)?;
+        let mut source = found.data;
+        source.publisher = source.publisher.or_else(|| current.publisher.clone());
+        let keep = Snapshot {
+            number: self.free_number(id, migration)?,
+            data: current,
+        };
+        let number = keep.number;
+        let step = self.step(
+            id,
+            keep.data.version.clone(),
+            source.version.clone(),
+            snapshot,
+        );
+        let journal = Journal::Restore {
+            step,
+            source,
+            keep,
+            kept: false,
+        };
+        self.run(id, &journal, migration)?;
+        Ok(number)
     }
 
     fn write_record(&self, id: &ModuleId, name: &str, value: &impl Serialize) -> io::Result<()> {
@@ -516,17 +720,17 @@ impl PackageStore {
         // Which version the data belongs to, as recorded when it changed.
         // Extracted folders are no evidence of that.
         let owner = match &active {
-            Some(active) => Some(active.current.clone()),
-            None => self.read_record(id, "retained.json")?,
+            Some(active) => DataState::of(&active.current),
+            None => self.data_state(id)?,
         };
-        let to = self.check_manifest(release, trust, &manifest, owner.as_ref())?;
+        let to = self.check_manifest(release, trust, &manifest, &owner)?;
 
-        let number = self.snapshots(id)?.into_iter().max().unwrap_or(0) + 1;
+        let number = self.free_number(id, migration)?;
         let (previous, snapshot, before_update) = match active {
             Some(pending) if !pending.confirmed => {
                 (pending.previous, pending.snapshot, pending.data_before)
             }
-            Some(active) => (Some(active.current.clone()), number, Some(active.current)),
+            Some(active) => (Some(active.current), number, owner.clone()),
             None => (None, number, owner.clone()),
         };
         let next = Active {
@@ -536,17 +740,20 @@ impl PackageStore {
             snapshot,
             data_before: before_update,
         };
-        let step = self.step(id, owner.as_ref(), &to, number);
+        let data = DataState::of(&to);
+        let step = self.step(id, owner.version.clone(), data.version.clone(), number);
         let journal = Journal::Verified {
             step: step.clone(),
             next: Box::new(next.clone()),
-            data_before: owner,
+            data_before: owner.clone(),
         };
         self.write_record(id, "journal.json", &journal)?;
         failpoint("install.verified")?;
-        let mut held = self.snapshots(id)?;
-        held.push(number);
-        self.write_record(id, "snapshots.json", &held)?;
+        let held = Snapshot {
+            number,
+            data: owner,
+        };
+        self.remember(id, held, migration)?;
 
         let destination = self.package_dir(id, &to);
         if let Some(parent) = destination.parent() {
@@ -560,7 +767,7 @@ impl PackageStore {
         migration.migrate(&step)?;
         failpoint("install.migrated")?;
 
-        self.write_record(id, "retained.json", &to)?;
+        self.set_data_state(id, &data)?;
         self.write_record(id, "active.json", &next)?;
         failpoint("install.activated")?;
         Ok(to)
@@ -603,7 +810,7 @@ impl PackageStore {
         release: &Authorized,
         trust: &TrustStore,
         bytes: &[u8],
-        owner: Option<&Installed>,
+        owner: &DataState,
     ) -> Result<Installed, StoreError> {
         let id = &release.module;
         let expected = &release.release;
@@ -630,16 +837,19 @@ impl PackageStore {
         }
 
         // Data outlives versions, so it constrains what may take it over.
-        if let Some(owner) = owner {
-            if owner.publisher != manifest.publisher {
-                return Err(StoreError::PublisherChanged(owner.publisher.clone()));
-            }
-            if owner.data_schema_version > manifest.data_schema_version {
-                return Err(StoreError::DataSchemaDowngrade {
-                    data: owner.data_schema_version,
-                    package: manifest.data_schema_version,
-                });
-            }
+        // What is unknown cannot be compared; the migration has to look.
+        if let Some(publisher) = &owner.publisher
+            && *publisher != manifest.publisher
+        {
+            return Err(StoreError::PublisherChanged(publisher.clone()));
+        }
+        if let DataVersion::Known { schema, .. } = owner.version
+            && schema > manifest.data_schema_version
+        {
+            return Err(StoreError::DataSchemaDowngrade {
+                data: schema,
+                package: manifest.data_schema_version,
+            });
         }
 
         self.check_dependencies(&manifest.dependencies)?;
@@ -696,8 +906,8 @@ impl PackageStore {
         }
         let step = self.step(
             id,
-            active.previous.as_ref(),
-            &active.current,
+            active.data_before.version,
+            DataState::of(&active.current).version,
             active.snapshot,
         );
         self.run(id, &Journal::Confirm { step }, migration)
@@ -730,8 +940,8 @@ impl PackageStore {
         }
         let step = self.step(
             id,
-            active.data_before.as_ref(),
-            &active.current,
+            active.data_before.version,
+            DataState::of(&active.current).version,
             active.snapshot,
         );
         self.run(id, &Journal::Rollback { step }, migration)
@@ -778,9 +988,9 @@ impl PackageStore {
             if let Err(error) = result {
                 report.failed.push((id.clone(), error));
             }
-            match self.preserved(&id) {
+            match self.preserved(&id, migration) {
                 Ok(held) => {
-                    (report.preserved).extend(held.into_iter().map(|n| (id.clone(), n)));
+                    (report.preserved).extend(held.iter().map(|s| (id.clone(), s.number)));
                 }
                 Err(error) => report.failed.push((id, error)),
             }
@@ -791,16 +1001,16 @@ impl PackageStore {
     fn step(
         &self,
         id: &ModuleId,
-        from: Option<&Installed>,
-        to: &Installed,
+        from: DataVersion,
+        to: DataVersion,
         snapshot: u64,
     ) -> MigrationStep {
         MigrationStep {
             module: id.clone(),
             data_dir: self.data_dir(id),
             snapshot,
-            from: from.map(|f| (f.version.clone(), f.data_schema_version)),
-            to: (to.version.clone(), to.data_schema_version),
+            from,
+            to,
         }
     }
 
@@ -828,8 +1038,10 @@ impl PackageStore {
             Ok(None) => return Ok(()),
             Err(error @ StoreError::Corrupted(_)) => {
                 // Nobody knows how far the operation got, so the record cannot
-                // be trusted either. Damage it, then drop the journal. Its
-                // snapshot stays listed and is reported as preserved.
+                // be trusted either, nor what the data now holds. Damage it,
+                // then drop the journal. Its snapshot stays listed and is
+                // reported as preserved.
+                self.forget_data_version(id)?;
                 fsutil::write_atomic(&active_path, b"")?;
                 fsutil::remove_file(&journal_path)?;
                 return Err(error);
@@ -838,7 +1050,8 @@ impl PackageStore {
         };
         if let Journal::Verified { step, .. }
         | Journal::Confirm { step }
-        | Journal::Rollback { step } = &mut journal
+        | Journal::Rollback { step }
+        | Journal::Restore { step, .. } = &mut journal
         {
             step.module = id.clone();
             step.data_dir = self.data_dir(id);
@@ -850,6 +1063,9 @@ impl PackageStore {
         };
         if damaged && matches!(journal, Journal::Confirm { .. } | Journal::Rollback { .. }) {
             // Leave data and snapshot alone; the module needs a repair.
+            if matches!(journal, Journal::Rollback { .. }) {
+                self.forget_data_version(id)?;
+            }
             fsutil::remove_file(&journal_path)?;
             return Err(StoreError::Corrupted(id.clone()));
         }
@@ -869,7 +1085,7 @@ impl PackageStore {
                 } else {
                     migration.restore(&step)?;
                     failpoint("abort.restored")?;
-                    self.set_record(id, "retained.json", data_before.as_ref())?;
+                    self.set_data_state(id, &data_before)?;
                     self.discard_snapshot(id, &step, migration)?;
                     failpoint("abort.discarded")?;
                     // The sweep below spares damaged modules, so take back the
@@ -883,7 +1099,7 @@ impl PackageStore {
                 if let Some(active) = &mut active {
                     active.confirmed = true;
                     active.previous = None;
-                    active.data_before = None;
+                    active.data_before = DataState::default();
                     self.write_record(id, "active.json", active)?;
                 }
                 failpoint("confirm.marked")?;
@@ -896,13 +1112,13 @@ impl PackageStore {
                 if let Some(pending) = active.take_if(|a| !a.confirmed) {
                     migration.restore(&step)?;
                     failpoint("rollback.restored")?;
-                    self.set_record(id, "retained.json", pending.data_before.as_ref())?;
+                    self.set_data_state(id, &pending.data_before)?;
                     active = pending.previous.map(|current| Active {
                         current,
                         previous: None,
                         confirmed: true,
                         snapshot: pending.snapshot,
-                        data_before: None,
+                        data_before: DataState::default(),
                     });
                     self.set_record(id, "active.json", active.as_ref())?;
                 }
@@ -917,7 +1133,7 @@ impl PackageStore {
                     // `retained.json` already says whose data this is.
                     fsutil::remove_file(&active_path)?;
                 } else if let Some(removed) = active.take() {
-                    self.write_record(id, "retained.json", &removed.current)?;
+                    self.set_data_state(id, &DataState::of(&removed.current))?;
                     failpoint("uninstall.retained")?;
                     fsutil::remove_file(&active_path)?;
                 }
@@ -925,25 +1141,44 @@ impl PackageStore {
             }
             Journal::DeleteData => {
                 failpoint("delete.journal")?;
-                // Snapshots in the data folder go with it either way.
-                let held = match self.snapshots(id) {
-                    Err(StoreError::Corrupted(_)) => Vec::new(),
-                    held => held?,
-                };
-                for snapshot in held {
-                    let step = MigrationStep {
-                        module: id.clone(),
-                        data_dir: self.data_dir(id),
-                        snapshot,
-                        from: None,
-                        to: (Version::new(0, 0, 0), 0),
-                    };
+                for snapshot in migration.list(id, &self.data_dir(id))? {
+                    let step = self.step(id, DataVersion::Unknown, DataVersion::Absent, snapshot);
                     migration.discard(&step)?;
                 }
                 fsutil::remove_dir(&self.data_dir(id))?;
                 failpoint("delete.data")?;
                 fsutil::remove_file(&dir.join("retained.json"))?;
                 fsutil::remove_file(&dir.join("snapshots.json"))?;
+            }
+            Journal::Restore {
+                step,
+                source,
+                keep,
+                kept,
+            } => {
+                failpoint("restore.journal")?;
+                fs::create_dir_all(&step.data_dir)?;
+                // Once the data has been touched it must not be preserved
+                // again: that would overwrite the only copy.
+                if !kept {
+                    let mut taken = step.clone();
+                    taken.snapshot = keep.number;
+                    migration.preserve(&taken)?;
+                    failpoint("restore.preserved")?;
+                    self.remember(id, keep.clone(), migration)?;
+                    let journal = Journal::Restore {
+                        step: step.clone(),
+                        source: source.clone(),
+                        keep,
+                        kept: true,
+                    };
+                    self.write_record(id, "journal.json", &journal)?;
+                }
+                failpoint("restore.kept")?;
+                migration.restore(&step)?;
+                failpoint("restore.restored")?;
+                self.set_data_state(id, &source)?;
+                failpoint("restore.recorded")?;
             }
         }
         // Re-read: the sweep must follow what is on disk. A damaged module's
@@ -956,6 +1191,16 @@ impl PackageStore {
             Err(error) => return Err(error),
         }
         fsutil::remove_file(&journal_path)?;
+        Ok(())
+    }
+
+    /// Records that nobody knows any more what the data holds.
+    fn forget_data_version(&self, id: &ModuleId) -> Result<(), StoreError> {
+        let mut state = self.data_state(id)?;
+        if state.version != DataVersion::Absent || self.data_dir(id).try_exists()? {
+            state.version = DataVersion::Unknown;
+            self.set_data_state(id, &state)?;
+        }
         Ok(())
     }
 
@@ -983,7 +1228,7 @@ impl PackageStore {
 /// Undoing the only version that ever had data leaves no empty folder behind.
 /// `remove_dir` refuses a folder that has content.
 fn remove_unused_data_dir(step: &MigrationStep) {
-    if step.from.is_none() {
+    if step.from == DataVersion::Absent {
         let _ = fs::remove_dir(&step.data_dir);
     }
 }

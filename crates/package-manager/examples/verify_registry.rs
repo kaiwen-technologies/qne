@@ -5,10 +5,17 @@
 //! `cargo run -p qne-package-manager --example verify_registry -- <directory>`
 
 use std::{
-    env, error::Error, fs, fs::File, io, path::PathBuf, process::ExitCode, time::SystemTime,
+    env,
+    error::Error,
+    fs,
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::SystemTime,
 };
 
-use qne_core::manifest::Platform;
+use qne_core::{ModuleId, manifest::Platform};
 use qne_package_manager::{
     Environment, Limits, Migration, MigrationStep, PackageStore, TrustStore,
 };
@@ -17,6 +24,12 @@ use qne_package_manager::{
 struct NoData;
 
 impl Migration for NoData {
+    fn list(&mut self, _: &ModuleId, _: &Path) -> io::Result<Vec<u64>> {
+        Ok(Vec::new())
+    }
+    fn preserve(&mut self, _: &MigrationStep) -> io::Result<()> {
+        Ok(())
+    }
     fn migrate(&mut self, _: &MigrationStep) -> io::Result<()> {
         Ok(())
     }
