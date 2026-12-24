@@ -1,6 +1,6 @@
 # ADR-0008: Module interface
 
-Status: Proposed.
+Status: Accepted. Accepted by the owner on 2026-12-24, including the clipboard risk named under Consequences.
 
 ## Context
 
