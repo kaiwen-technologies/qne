@@ -25,7 +25,7 @@ cargo build --release --locked -p qne-desktop --features custom-protocol
 node apps/desktop/scripts/smoke.mjs target/release/qne-desktop.exe
 ```
 
-Format only with `pnpm biome check --write apps`. Contract files, fixtures and the specification are byte-sensitive.
+Format only with `pnpm -C apps/desktop exec biome check --write .`. Contract files, fixtures and the specification are byte-sensitive.
 
 ## Rules that always apply
 
