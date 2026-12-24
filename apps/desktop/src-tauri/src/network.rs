@@ -3,8 +3,10 @@
 
 use std::{
     collections::BTreeMap,
+    error::Error,
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
@@ -14,6 +16,7 @@ use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
     redirect,
 };
+use rustls::{ClientConfig, RootCertStore};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
@@ -34,45 +37,55 @@ pub struct Request {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Response {
     status: u16,
-    headers: BTreeMap<String, String>,
+    /// A name can occur more than once.
+    headers: Vec<(String, String)>,
     body: String,
 }
 
 pub struct Network {
-    client: Client,
+    /// Made for the first request, because most starts of Qne need none.
+    client: OnceLock<Option<Client>>,
     slots: Semaphore,
+    timeout: Duration,
+}
+
+impl Default for Network {
+    fn default() -> Self {
+        Self {
+            client: OnceLock::new(),
+            slots: Semaphore::new(MAX_AT_ONCE),
+            timeout: TIMEOUT,
+        }
+    }
 }
 
 impl Network {
-    pub fn new() -> reqwest::Result<Self> {
-        let client = Client::builder()
-            .user_agent("Qne")
-            .timeout(TIMEOUT)
-            // Each address is checked against the manifest, so a module follows redirects itself.
-            .redirect(redirect::Policy::none())
-            // A proxy would look up the host itself, past `Public`.
-            .no_proxy()
-            .dns_resolver(Public)
-            .build()?;
-        Ok(Self {
-            client,
-            slots: Semaphore::new(MAX_AT_ONCE),
-        })
-    }
-
     /// `hosts` are those of the module's manifest.
     pub async fn fetch(
         &self,
         request: Request,
         hosts: &[String],
     ) -> Result<Response, &'static str> {
-        self.send(check(request, hosts)?).await
+        let request = check(request, hosts)?;
+        // Waiting for a slot counts too. Otherwise requests to a host that never answers would pile
+        // up in Qne's memory.
+        (tokio::time::timeout(self.timeout, self.send(request)).await).unwrap_or(Err("failed"))
+    }
+
+    fn client(&self) -> Option<&Client> {
+        let client = self.client.get_or_init(|| {
+            client()
+                .inspect_err(|error| eprintln!("modules have no network: {error}"))
+                .ok()
+        });
+        client.as_ref()
     }
 
     async fn send(&self, request: reqwest::Request) -> Result<Response, &'static str> {
+        let client = self.client().ok_or("failed")?;
         let _slot = self.slots.acquire().await.map_err(|_| "failed")?;
         // The reason is not told: it could describe the user's network.
-        let mut response = (self.client.execute(request).await).map_err(|error| {
+        let mut response = (client.execute(request).await).map_err(|error| {
             eprintln!("a module's request failed: {}", error.without_url());
             "failed"
         })?;
@@ -93,6 +106,28 @@ impl Network {
             body: String::from_utf8_lossy(&body).into_owned(),
         })
     }
+}
+
+fn client() -> Result<Client, Box<dyn Error>> {
+    // Windows' own TLS fetches whatever address a certificate names for its issuer, also on the
+    // user's network and before it trusts the certificate. This one fetches nothing.
+    let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    // Also what the user or a company added to Windows. A bad one among them is skipped.
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let tls = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Client::builder()
+        .tls_backend_preconfigured(tls)
+        .user_agent("Qne")
+        // Each address is checked against the manifest, so a module follows redirects itself.
+        .redirect(redirect::Policy::none())
+        // A proxy would look up the host itself, past `Public`.
+        .no_proxy()
+        .dns_resolver(Public)
+        .build()?)
 }
 
 fn check(request: Request, hosts: &[String]) -> Result<reqwest::Request, &'static str> {
@@ -340,9 +375,65 @@ mod tests {
     fn a_name_that_leads_to_this_computer_is_not_reached() {
         let (mut url, _server) = server(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n".to_vec());
         url.set_host(Some("localhost")).unwrap();
-        let network = Network::new().unwrap();
+        let network = Network::default();
         let request = reqwest::Request::new(Method::GET, url);
         assert_eq!(block(network.send(request)), Err("failed"));
+    }
+
+    /// The certificate names the address of its issuer. Whoever fetched that would call any address
+    /// that the owner of a host chose, before knowing whether to trust the certificate.
+    #[test]
+    fn a_certificate_makes_nobody_call_another_address() {
+        let issuer = TcpListener::bind("127.0.0.1:0").unwrap();
+        issuer.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/issuer.cer", issuer.local_addr().unwrap());
+        // AuthorityInfoAccess with one entry, caIssuers.
+        let mut entry = b"\x06\x08\x2b\x06\x01\x05\x05\x07\x30\x02\x86".to_vec();
+        entry.push(url.len() as u8);
+        entry.extend(url.as_bytes());
+        let length = entry.len() as u8;
+        let mut access = vec![0x30, length + 2, 0x30, length];
+        access.extend(entry);
+
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut ca = rcgen::CertificateParams::default();
+        // With the name of the certificate itself, nobody would look for an issuer.
+        (ca.distinguished_name).push(rcgen::DnType::CommonName, "Test issuer");
+        let ca = rcgen::Issuer::new(ca, &key);
+        let mut params = rcgen::CertificateParams::new(["127.0.0.1".to_owned()]).unwrap();
+        (params.custom_extensions).push(rcgen::CustomExtension::from_oid_content(
+            &[1, 3, 6, 1, 5, 5, 7, 1, 1],
+            access,
+        ));
+        let leaf = rcgen::KeyPair::generate().unwrap();
+        let certificate = params.signed_by(&leaf, &ca).unwrap();
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![certificate.der().clone()],
+                leaf.serialize_der().try_into().unwrap(),
+            )
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut tls = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+            while tls.is_handshaking() {
+                tls.complete_io(&mut stream)?;
+            }
+            io::Result::Ok(())
+        });
+
+        let url = format!("https://{host}/").parse().unwrap();
+        let result = block(Network::default().send(reqwest::Request::new(Method::GET, url)));
+        assert_eq!(result, Err("failed"));
+        // Whether the server notices the refusal depends on the client.
+        let _ = server.join().unwrap();
+        assert!(issuer.accept().is_err(), "the issuer's address was called");
     }
 
     /// The only test that needs the internet, so it runs by hand.
@@ -350,7 +441,7 @@ mod tests {
     #[ignore = "needs the internet"]
     fn a_real_https_site_answers() {
         let hosts = ["example.com".to_owned()];
-        let network = Network::new().unwrap();
+        let network = Network::default();
         let response = block(network.fetch(request("https://example.com/"), &hosts)).unwrap();
         assert_eq!(response.status, 200);
         assert!(response.body.contains("Example Domain"));
@@ -361,16 +452,30 @@ mod tests {
 
     #[test]
     fn an_answer_comes_back_without_cookies_and_redirects_are_not_followed() {
-        let answer = b"HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:1/\r\nset-cookie: a=b\r\ncontent-length: 2\r\n\r\nhi";
+        let answer = b"HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:1/\r\nset-cookie: a=b\r\nlink: <a>\r\nlink: <b>\r\ncontent-length: 2\r\n\r\nhi";
         let (url, server) = server(answer.to_vec());
         let request = reqwest::Request::new(Method::GET, url);
-        let response = block(Network::new().unwrap().send(request)).unwrap();
+        let response = block(Network::default().send(request)).unwrap();
         assert_eq!((response.status, response.body.as_str()), (302, "hi"));
-        assert_eq!(response.headers["location"], "http://127.0.0.1:1/");
-        assert!(!response.headers.contains_key("set-cookie"));
+        let header = |name| (response.headers.iter()).filter(move |(own, _)| own == name);
+        assert_eq!(header("location").count(), 1);
+        assert_eq!(header("link").count(), 2);
+        assert_eq!(header("set-cookie").count(), 0);
         let received = server.join().unwrap();
         assert!(received.contains("user-agent: qne\r\n"), "{received}");
         assert!(!received.contains("cookie") && !received.contains("referer"));
+    }
+
+    #[test]
+    fn a_request_that_waits_for_a_slot_ends_as_well() {
+        let network = Network {
+            slots: Semaphore::new(0),
+            timeout: Duration::from_millis(50),
+            ..Network::default()
+        };
+        let hosts = ["api.example.com".to_owned()];
+        let result = block(network.fetch(request("https://api.example.com/"), &hosts));
+        assert_eq!(result, Err("failed"));
     }
 
     #[test]
@@ -380,7 +485,7 @@ mod tests {
             answer.resize(answer.len() + length, b'x');
             let (url, _server) = server(answer);
             let request = reqwest::Request::new(Method::GET, url);
-            let result = block(Network::new().unwrap().send(request));
+            let result = block(Network::default().send(request));
             if length == MAX_BODY {
                 assert_eq!(result.unwrap().body.len(), length);
             } else {

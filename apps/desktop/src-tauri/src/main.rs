@@ -85,7 +85,7 @@ fn main() {
             app.manage(preferences::Directory(directory));
             app.manage(modules);
             app.manage(library);
-            app.manage(network::Network::new()?);
+            app.manage(network::Network::default());
             app.manage(memory_guard::Guard::default());
             shell_window::open(app, data)?;
             // Only now, so that a call that came earlier finds a window.
