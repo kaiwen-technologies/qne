@@ -2,7 +2,17 @@
   "home": {
     "title": "Ana ekran",
     "emptyTitle": "Yüklü modül yok",
-    "emptyBody": "Yüklediğiniz modüller burada görünür."
+    "emptyBody": "Yüklediğiniz modüller burada görünür.",
+    "listFailed": "Modül listesi yüklenemedi."
+  },
+  "module": {
+    "back": "Ana ekrana dön",
+    "retry": "Yeniden dene",
+    "problems": {
+      "unavailable": "Bu modül açılamadı.",
+      "unresponsive": "Bu modül yanıt vermediği için Qne tarafından kapatıldı.",
+      "misbehaved": "Bu modül çok fazla ileti gönderdiği için Qne tarafından kapatıldı."
+    }
   },
   "settings": {
     "title": "Ayarlar",

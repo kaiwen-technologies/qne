@@ -1,0 +1,87 @@
+// Starts the built app and drives its real window through the DevTools protocol.
+import { spawn } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+export const temporaryDirectory = (name) => mkdtempSync(join(tmpdir(), `qne-${name}-`));
+
+/** Polls until `test` gives a truthy value. */
+export async function until(what, test, ms = 20_000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await test();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    await sleep(100);
+  }
+}
+
+/** Runs `test` against the app, with its own WebView data, and stops the app afterwards. */
+export async function run(exe, port, env, test) {
+  const app = spawn(exe, [], {
+    stdio: "ignore",
+    env: {
+      ...process.env,
+      WEBVIEW2_USER_DATA_FOLDER: temporaryDirectory("webview"),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      ...env,
+    },
+  });
+  try {
+    const shell = await connect(port, "page", "tauri.localhost");
+    await until("the page rendered", () => shell.evaluate(HEADING));
+    await test(shell, app);
+  } finally {
+    app.kill();
+  }
+}
+
+export const HEADING = "document.querySelector('h1')?.textContent";
+
+export async function targets(port) {
+  try {
+    return await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+  } catch {
+    return []; // Not listening yet.
+  }
+}
+
+export async function connect(port, type, host) {
+  const target = await until(`a ${type} at ${host}`, async () =>
+    (await targets(port)).find((t) => t.type === type && t.url.includes(host)),
+  );
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = reject;
+  });
+  let id = 0;
+  const pending = new Map();
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    pending.get(message.id)?.(message);
+    pending.delete(message.id);
+  };
+  const send = async (method, params = {}) => {
+    const request = ++id;
+    const reply = new Promise((resolve) => pending.set(request, resolve));
+    socket.send(JSON.stringify({ id: request, method, params }));
+    const message = await Promise.race([reply, sleep(15_000)]);
+    if (!message?.result) throw new Error(`${method}: ${JSON.stringify(message ?? "timed out")}`);
+    return message.result;
+  };
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+      // By default the debugger may use eval even where the page may not.
+      allowUnsafeEvalBlockedByCSP: false,
+    });
+    if (exceptionDetails) throw new Error(JSON.stringify(exceptionDetails));
+    return result.value;
+  };
+  return { send, evaluate };
+}

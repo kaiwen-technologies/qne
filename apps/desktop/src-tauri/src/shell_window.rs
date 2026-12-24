@@ -6,6 +6,18 @@ use tauri::{App, WebviewUrl, WebviewWindowBuilder, webview::NewWindowResponse};
 const REMOVE_WEBRTC: &str =
     "for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection']) delete window[k];";
 
+/// Answers the shell's heartbeat for the module, so a module needs no code for it. A module that
+/// breaks this only gets itself stopped.
+const ANSWER_HEARTBEAT: &str = "
+if (location.hostname.startsWith('qne-module.')) {
+  addEventListener('message', (event) => {
+    const [port] = event.ports;
+    if (event.source !== parent || event.data !== 'qne:connect' || !port) return;
+    event.stopImmediatePropagation();
+    port.onmessage = () => port.postMessage('pong');
+  });
+}";
+
 /// Sends all WebView traffic to a dead proxy. Rust performs all network access.
 /// Development builds keep loopback open for the Vite server.
 fn browser_args() -> String {
@@ -27,6 +39,7 @@ pub fn open(app: &App) -> tauri::Result<()> {
         .inner_size(1100.0, 720.0)
         .min_inner_size(480.0, 360.0)
         .initialization_script_for_all_frames(REMOVE_WEBRTC)
+        .initialization_script_for_all_frames(ANSWER_HEARTBEAT)
         .additional_browser_args(&browser_args())
         .on_navigation(|url| {
             url.host_str() == Some("tauri.localhost")

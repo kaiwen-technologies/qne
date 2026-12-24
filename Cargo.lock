@@ -2614,6 +2614,7 @@ dependencies = [
 name = "qne-desktop"
 version = "0.0.0"
 dependencies = [
+ "qne-core",
  "serde",
  "serde_json",
  "tauri",

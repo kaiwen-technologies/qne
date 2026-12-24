@@ -2,7 +2,17 @@
   "home": {
     "title": "Home",
     "emptyTitle": "No modules installed",
-    "emptyBody": "Modules you install will appear here."
+    "emptyBody": "Modules you install will appear here.",
+    "listFailed": "The module list could not be loaded."
+  },
+  "module": {
+    "back": "Back to home",
+    "retry": "Try again",
+    "problems": {
+      "unavailable": "This module could not be opened.",
+      "unresponsive": "This module stopped responding, so Qne closed it.",
+      "misbehaved": "This module sent too many messages, so Qne closed it."
+    }
   },
   "settings": {
     "title": "Settings",
