@@ -94,9 +94,30 @@ Eighteen fix lines were reverted or weakened one at a time; a test failed each t
 
 `a_failing_hook_blocks_only_its_module` now fails a `restore`: a failing `discard` no longer blocks anything. Ten fix lines were reverted one at a time; a test failed each time.
 
+## Review of fd8ccc5
+
+| Finding | Fix | Regression |
+|---|---|---|
+| `delete_data` returned success while snapshots remained, and they could be restored | `DeletionIncomplete`; a mark outside the index refuses restoring and is retried by `recover` | `a_deletion_the_hook_cannot_finish_is_reported_and_retried`, `a_deletion_without_a_list_is_never_called_complete`, `a_damaged_deletion_mark_refuses_restores_and_deletes_nothing`, `a_resumed_deletion_reports_what_is_left`, `a_deletion_whose_journal_is_damaged_still_refuses_restoring` |
+| A damaged index was removed by a deletion without a copy | copied aside; bookkeeping only (ADR-0006) | `a_damaged_record_is_kept_aside_when_data_is_deleted` |
+| With `list` failing, confirming would discard the unchecked pre-update snapshot (confirmed: rollback was refused and `confirm` still discarded) | `confirm` keeps it then; rollback can be retried | `an_update_that_cannot_be_checked_can_wait_or_be_confirmed_safely` |
+| `abandon` hazards were undocumented | method and ADR-0006 | documentation only |
+
+`delete_data` previously returning `Ok` with leftovers was asserted by two tests; they now expect `DeletionIncomplete`.
+
+## Mutations
+
+Each replaces one line or block in `src/store.rs` (or `src/trust.rs`), after which `cargo test -p qne-package-manager` must fail. All listed were caught.
+
+The list of 10 ran at `3718aaf`. The list of 14 ran at `b2bc37a`, one at a time, on a private `git archive` copy of that commit, together with fmt, clippy, both crates' tests (core 7 + 4, package manager 111 passed, 1 ignored) and the registry interoperability run at `5f2a00c` (exit 0). Earlier runs of the 14 are discarded: another process ran the same script against the working tree while they ran.
+
+After ce072c3 (10): make a failed discard during an operation fatal; forget the index entry after a failed discard; rebuild the index on release without a list; make a discard failure during `delete_data` fatal; make a list failure during `delete_data` fatal; drop leftovers from the index after a deletion; let `discard_preserved` ignore a failed discard; keep the restore journal when recording the preserved snapshot fails; let `abandon` skip its recovery attempt; start a missing sequence at zero.
+
+After fd8ccc5 (14): report an incomplete deletion as success; count an unlisted deletion as complete; allow restoring a marked snapshot; no retry in `recover`; leave the given-number mark out of `through`; let new numbers ignore the mark; replace a damaged mark with zero; retry deletion from a damaged mark; no copy of a damaged index; no copy of a damaged data record; drop a leftover from the index; let `abandon` swallow `DeletionIncomplete`; let `confirm` discard without a list; do not write the mark before discarding.
+
 ## Crash injection
 
-A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 150 injected crashes:
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 165 injected crashes:
 
 | Operation | Crashes | Expected result |
 |---|---|---|
@@ -109,12 +130,14 @@ A child test process calls `std::process::abort` at a named step; the parent run
 | Rollback of a first install | 7 | same |
 | Uninstall | 5 | same |
 | Uninstall of a damaged module | 3 | same |
-| Delete data | 3 | same |
+| Delete data | 6 | same |
 | Recovery of a damaged journal | 2 | new |
 | Restore of a preserved snapshot | 10 | old only if the journal was not written, else new |
 | Reinstall, adopting unknown data, over a damaged index and record | 20 | old (bookkeeping rebuilt) before `active.json` is replaced, new from then on |
 | Abandoning a restore, rollback or install abort | 11 | abandoned |
-| Delete data past a snapshot that cannot be discarded | 4 | old only if the journal was not written, else new |
+| Delete data past a snapshot that cannot be discarded | 7 | old only if the journal was not written, else new |
+| Delete data over damaged records | 8 | old (bookkeeping rebuilt) only if the journal was not written, else new |
+| Retrying an unfinished deletion | 1 | new |
 | Dropping a restore that cannot preserve | 4 | old |
 | Replacing a damaged sequence | 2 | old, then a high number |
 
