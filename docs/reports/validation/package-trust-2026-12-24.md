@@ -66,7 +66,7 @@ Five items, each with a regression that failed with its fix line reverted.
 
 Envelope, root and catalog already rejected duplicates. The store's own records and `state.json` are written by this client; duplicate map keys inside them are not checked.
 
-The interoperability run below predates this follow-up.
+The interoperability run below was repeated at `8bf2ea4` with registry `5f2a00c` and exited 0 again.
 
 ## Crash injection
 
