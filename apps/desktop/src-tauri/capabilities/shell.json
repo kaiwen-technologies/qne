@@ -1,0 +1,6 @@
+{
+  "identifier": "shell",
+  "description": "What the main window may call.",
+  "windows": ["main"],
+  "permissions": ["allow-app-info"]
+}

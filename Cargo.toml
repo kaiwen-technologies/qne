@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "apps/desktop/src-tauri"]
+exclude = ["spikes"]
 
 [workspace.package]
 version = "0.0.0"

@@ -1,0 +1,7 @@
+{
+  "root": true,
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": { "includes": ["*.json", "apps/**", "!**/src-tauri/gen", "!**/src-tauri/permissions"] },
+  "formatter": { "indentStyle": "space", "lineWidth": 100 },
+  "css": { "parser": { "tailwindDirectives": true } }
+}

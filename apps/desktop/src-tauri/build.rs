@@ -1,0 +1,6 @@
+fn main() {
+    // Declaring commands makes Tauri refuse any that a capability does not grant.
+    let manifest = tauri_build::AppManifest::new().commands(&["app_info"]);
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
+        .expect("Tauri build configuration is valid");
+}

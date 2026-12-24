@@ -1,0 +1,16 @@
+{
+  "home": {
+    "title": "Ana ekran",
+    "emptyTitle": "Yüklü modül yok",
+    "emptyBody": "Yüklediğiniz modüller burada görünür."
+  },
+  "settings": {
+    "title": "Ayarlar",
+    "back": "Ana ekrana dön",
+    "theme": "Tema",
+    "themes": { "system": "Windows ayarını kullan", "light": "Açık", "dark": "Koyu" },
+    "language": "Dil",
+    "version": "Sürüm",
+    "versionUnavailable": "Alınamadı"
+  }
+}
