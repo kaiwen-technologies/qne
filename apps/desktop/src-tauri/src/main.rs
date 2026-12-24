@@ -75,18 +75,16 @@ fn main() {
                 Some(_) => return Err("QNE_DATA_DIR must be an absolute path".into()),
                 None => app.path().app_local_data_dir()?,
             };
-            let Some(claim) = single_instance::Claim::new(&directory)? else {
-                // The Qne that is already open shows itself.
-                std::process::exit(0);
-            };
+            let claim = single_instance::claim_or_exit(&directory)?;
             claim.hold(app.handle().clone());
+            let data = directory.clone();
             let modules = modules()?;
             let library = library::Library::open(registry()?, &directory.join("modules"), &modules);
             app.manage(preferences::Directory(directory));
             app.manage(modules);
             app.manage(library);
             app.manage(memory_guard::Guard::default());
-            shell_window::open(app)?;
+            shell_window::open(app, data)?;
             Ok(())
         })
         .run(tauri::generate_context!())

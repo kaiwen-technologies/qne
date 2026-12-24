@@ -221,12 +221,12 @@ pub fn watch<R: Runtime>(window: &WebviewWindow<R>, instance: u64) -> bool {
         while app.state::<Modules>().is_current(instance) {
             silent += 1;
             // The question takes the same way as the user's input, and waits behind the same queue.
+            // Asked every time, because a single answer can get lost.
             if answered.swap(false, Ordering::Relaxed) {
                 silent = 0;
-                let answered = Arc::clone(&answered);
-                let _ =
-                    shell.eval_with_callback("0", move |_| answered.store(true, Ordering::Relaxed));
             }
+            let answer = Arc::clone(&answered);
+            let _ = shell.eval_with_callback("0", move |_| answer.store(true, Ordering::Relaxed));
             let used = browser.private_memory();
             let modules = processes(&app);
             // Without a process to end, closing the module would change nothing.

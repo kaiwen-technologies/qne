@@ -215,6 +215,11 @@ const scenarios = {
       };
       assert.ok(!(await reload()), "no reload while a module is open");
       assert.equal(await counter.evaluate("add.textContent"), "1", "the module is untouched");
+      // The refused reload must not have taken the module's process out of the host's sight.
+      await counter.evaluate(
+        "void setTimeout(() => { for (;;) parent.postMessage('x'.repeat(1000), '*'); })",
+      );
+      await until("the module is closed", () => alert(shell));
       await click(shell, "Back to home");
       await until("a reload without a module", reload);
       await until("the page rendered", () => shell.evaluate(HEADING));
@@ -227,6 +232,18 @@ const scenarios = {
       await click(shell, "Back to home");
       await sleep(3000);
       assert.equal(await shell.evaluate(HEADING), "Home", "Qne survives");
+    });
+  },
+
+  async stalled(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      await open(shell, port, "test.counter");
+      await shell.evaluate(`void setTimeout(() => {
+        const end = Date.now() + 7000; while (Date.now() < end); })`);
+      await until("the module is closed", () => alert(shell));
+      assert.ok((await alert(shell)).includes("overloaded"));
+      await click(shell, "Back to home");
+      await open(shell, port, "test.counter");
     });
   },
 
@@ -300,7 +317,8 @@ async function closes(port, id, message) {
     const hangs = id === "test.hung";
     if (hangs) await connect(port, "iframe", `qne-module.${id}.i1.`);
     const own = hangs ? (await renderers(port)).filter((pid) => !before.includes(pid)) : [];
-    const text = await until(`${id} is closed`, () => alert(shell));
+    // Filling the memory took up to 18 s on two slow cores.
+    const text = await until(`${id} is closed`, () => alert(shell), 40_000);
     const closed = Date.now();
     assert.ok(text.includes(message), text);
     await until("its frame is gone", async () => (await frames(port)).length === 0);
