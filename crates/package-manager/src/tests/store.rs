@@ -446,7 +446,7 @@ fn a_failing_hook_blocks_only_its_module() {
     w.add(&Spec::new(B, "1.0.0"));
     w.add(&a("1.0.0"));
     w.install(&a("2.0.0")).unwrap();
-    let snapshot = w.store.data_dir(&id(A)).join(format!("{SNAPSHOT}-1"));
+    let snapshot = w.store.data_dir(&id(A)).join(format!("{SNAPSHOT}-2"));
     fs::remove_file(&snapshot).unwrap();
     fs::create_dir(&snapshot).unwrap();
     assert!(w.store.confirm(&id(A), &mut Data).is_err());

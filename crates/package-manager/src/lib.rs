@@ -24,7 +24,7 @@ pub use resolve::{
 };
 pub use store::{
     Active, DataState, DataVersion, Installed, Migration, MigrationStep, PackageStore, Recovery,
-    Snapshot, StoreError,
+    Snapshot, StoreError, UnknownData,
 };
 pub use trust::{
     Authorized, Environment, MAX_CATALOG_BYTES, MAX_ROOT_BYTES, TrustError, TrustStore,

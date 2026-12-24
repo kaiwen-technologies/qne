@@ -41,6 +41,8 @@ pub(crate) mod failpoints {
         "delete.data",
         "record.quarantined",
         "restore.journal",
+        "restore.dropping",
+        "abandon.marked",
         "restore.preserved",
         "restore.kept",
         "restore.restored",

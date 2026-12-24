@@ -369,6 +369,42 @@ fn snapshot(step: &MigrationStep) -> std::path::PathBuf {
     step.data_dir.join(format!("{SNAPSHOT}-{}", step.snapshot))
 }
 
+/// [`Data`] with the chosen methods failing for good.
+#[derive(Default)]
+pub struct Broken {
+    pub preserve: bool,
+    pub migrate: bool,
+    pub restore: bool,
+}
+
+impl Migration for Broken {
+    fn list(&mut self, module: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>> {
+        Data.list(module, data_dir)
+    }
+    fn preserve(&mut self, step: &MigrationStep) -> io::Result<()> {
+        if self.preserve {
+            return Err(io::Error::other("cannot read the data"));
+        }
+        Data.preserve(step)
+    }
+    fn migrate(&mut self, step: &MigrationStep) -> io::Result<()> {
+        Data.migrate(step)?;
+        if self.migrate {
+            return Err(io::Error::other("cannot finish migrating"));
+        }
+        Ok(())
+    }
+    fn restore(&mut self, step: &MigrationStep) -> io::Result<()> {
+        if self.restore {
+            return Err(io::Error::other("cannot read the snapshot"));
+        }
+        Data.restore(step)
+    }
+    fn discard(&mut self, step: &MigrationStep) -> io::Result<()> {
+        Data.discard(step)
+    }
+}
+
 /// The content of every snapshot in a data folder, oldest number first.
 pub fn snapshots(data_dir: &Path) -> Vec<String> {
     let mut found: Vec<(u64, String)> = fs::read_dir(data_dir)
