@@ -66,27 +66,45 @@ Five items, each with a regression that failed with its fix line reverted.
 
 Envelope, root and catalog already rejected duplicates. The store's own records and `state.json` are written by this client; duplicate map keys inside them are not checked.
 
-The interoperability run below was repeated at `8bf2ea4` with registry `5f2a00c` and exited 0 again.
+The interoperability run below was repeated at `8bf2ea4` and `46efda8` with registry `5f2a00c` and exited 0 both times.
+
+## Review of 945dc1a
+
+| Finding | Fix | Regression |
+|---|---|---|
+| Another publisher could take over data with a damaged record | unknown data is refused without `UnknownData::Adopt`; an unaccounted-for data folder is unknown | `unaccounted_data_needs_the_users_choice` |
+| A hook that kept failing wedged a module | a restore that cannot preserve is dropped; `abandon` for restore, rollback and install abort | `a_restore_that_cannot_*`, `a_rollback_or_install_that_cannot_be_undone_can_be_abandoned`, `abandoning_what_cannot_finish` |
+| Forged revocations were permanent and could fill the set | restart after a full catalog key replacement; a full set blocks nothing | `only_replacing_every_catalog_key_restarts_the_revocations`, `a_full_set_never_blocks_a_catalog` |
+| Snapshot numbers were reused | high-water mark | `a_discarded_number_is_never_given_out_again`, `an_unlisted_snapshot_is_never_overwritten` |
+| Rollback without its snapshot succeeded | refused | `a_rollback_without_its_snapshot_is_refused` |
+| A newer app's journal read as damage | journals carry a format number | `a_journal_from_a_newer_app_is_left_alone` |
+
+This replaces two statements under the third follow-up: unknown data no longer installs without consent, and revocations are not permanent across a full key replacement.
+
+Eighteen fix lines were reverted or weakened one at a time; a test failed each time.
 
 ## Crash injection
 
-A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 122 injected crashes:
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 143 injected crashes:
 
 | Operation | Crashes | Expected result |
 |---|---|---|
-| First install | 15 | old before `active.json` is replaced, new from then on |
-| Update with data migration | 15 | same |
-| Superseding a revoked pending version | 16 | same |
-| Repair of a damaged module | 15 | same |
+| First install | 16 | old before `active.json` is replaced, new from then on |
+| Update with data migration | 16 | same |
+| Superseding a revoked pending version | 17 | same |
+| Repair of a damaged module | 16 | same |
 | Confirm | 6 | old only if the journal was not written, else new |
 | Rollback of an update | 8 | same |
-| Rollback of a first install | 6 | same |
+| Rollback of a first install | 7 | same |
 | Uninstall | 5 | same |
 | Uninstall of a damaged module | 3 | same |
 | Delete data | 3 | same |
 | Recovery of a damaged journal | 2 | new |
-| Restore of a preserved snapshot | 9 | old only if the journal was not written, else new |
-| Reinstall over a damaged index and data record | 19 | old (bookkeeping rebuilt) before `active.json` is replaced, new from then on |
+| Restore of a preserved snapshot | 10 | old only if the journal was not written, else new |
+| Reinstall, adopting unknown data, over a damaged index and record | 20 | old (bookkeeping rebuilt) before `active.json` is replaced, new from then on |
+| Abandoning a restore, rollback or install abort | 8 | abandoned |
+| Dropping a restore that cannot preserve | 4 | old |
+| Replacing a damaged sequence | 2 | old, then a high number |
 
 A further six kill the recovery of a half-finished update, supersede or repair a second time (expected: old), and two surround the single write of a root rotation.
 

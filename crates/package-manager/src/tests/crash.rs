@@ -14,7 +14,7 @@ use super::{
     failpoints::{self, Action, STEPS},
     kit::*,
 };
-use crate::{Authorized, Limits, PackageStore, StoreError, TrustStore};
+use crate::{Authorized, Limits, PackageStore, StoreError, TrustStore, UnknownData};
 
 const MODULE: &str = "official.alpha";
 const VAR: &str = "QNE_CRASH";
@@ -40,9 +40,15 @@ enum Op {
     Restore,
     /// Install again when the snapshot index and data record are damaged.
     Reinstall,
+    /// Give up on a restore, a rollback or an install abort that cannot finish.
+    AbandonRestore,
+    AbandonRollback,
+    AbandonInstall,
+    /// A restore that fails before it touches anything.
+    UnpreservableRestore,
 }
 
-const OPS: [Op; 14] = [
+const OPS: [Op; 18] = [
     Op::FirstInstall,
     Op::Update,
     Op::Confirm,
@@ -57,7 +63,23 @@ const OPS: [Op; 14] = [
     Op::Quarantine,
     Op::Restore,
     Op::Reinstall,
+    Op::AbandonRestore,
+    Op::AbandonRollback,
+    Op::AbandonInstall,
+    Op::UnpreservableRestore,
 ];
+
+const STUCK: Broken = Broken {
+    preserve: false,
+    migrate: true,
+    restore: true,
+};
+
+const UNPRESERVABLE: Broken = Broken {
+    preserve: true,
+    migrate: false,
+    restore: false,
+};
 
 fn spec(version: &str, schema: u32) -> Spec {
     Spec::new(MODULE, version).with("dataSchemaVersion", json!(schema))
@@ -119,8 +141,25 @@ fn run(op: Op, dir: &Path) -> Result<(), StoreError> {
         Op::Repair => install(&mut store, dir, "2.0.0"),
         Op::Quarantine => store.recover(&mut Data).map(drop),
         Op::DeleteData => store.delete_data(&id, &mut Data),
-        Op::Restore => store.restore_preserved(&id, 1, &mut Data).map(drop),
-        Op::Reinstall => install(&mut store, dir, "2.0.0"),
+        Op::Restore => store.restore_preserved(&id, 2, &mut Data).map(drop),
+        Op::Reinstall => {
+            let inputs = inputs(dir, "2.0.0");
+            let installed = store.install_with(
+                &inputs.release,
+                &inputs.trust,
+                &inputs.bytes[..],
+                now(),
+                UnknownData::Adopt,
+                &mut Data,
+            );
+            installed.map(drop)
+        }
+        Op::AbandonRestore | Op::AbandonRollback | Op::AbandonInstall => store.abandon(&id),
+        Op::UnpreservableRestore => {
+            let result = store.restore_preserved(&id, 2, &mut Broken { ..UNPRESERVABLE });
+            assert!(result.is_err());
+            Ok(())
+        }
         Op::Recover => {
             let failed = store.recover(&mut Data)?.failed;
             assert!((failed.iter()).all(|(_, e)| matches!(e, StoreError::Corrupted(_))));
@@ -171,6 +210,9 @@ fn prepare(op: Op) -> tempfile::TempDir {
             | Op::Quarantine
             | Op::Restore
             | Op::Reinstall
+            | Op::AbandonRestore
+            | Op::AbandonRollback
+            | Op::UnpreservableRestore
     ) {
         install(&mut store, path, "2.0.0").unwrap();
     }
@@ -185,7 +227,10 @@ fn prepare(op: Op) -> tempfile::TempDir {
         fs::write(module_dir.join("journal.json"), "damaged").unwrap();
     }
     // A cut-off update, then uninstalled: its snapshot is preserved.
-    if matches!(op, Op::Restore | Op::Reinstall) {
+    if matches!(
+        op,
+        Op::Restore | Op::Reinstall | Op::AbandonRestore | Op::UnpreservableRestore
+    ) {
         fs::write(module_dir.join("journal.json"), "damaged").unwrap();
         store.recover(&mut Data).unwrap();
         store.uninstall(&id, &mut Data).unwrap();
@@ -193,6 +238,29 @@ fn prepare(op: Op) -> tempfile::TempDir {
     if op == Op::Reinstall {
         fs::write(module_dir.join("snapshots.json"), "damaged").unwrap();
         fs::write(module_dir.join("retained.json"), "damaged").unwrap();
+    }
+    // Operations that a failing hook left unfinished.
+    let mut stuck = Broken { ..STUCK };
+    match op {
+        Op::AbandonRestore => {
+            assert!(store.restore_preserved(&id, 2, &mut stuck).is_err());
+        }
+        Op::AbandonRollback => {
+            let trust = inputs(path, "1.0.0").trust;
+            assert!(store.rollback(&id, &trust, &mut stuck).is_err());
+        }
+        Op::AbandonInstall => {
+            let inputs = inputs(path, "2.0.0");
+            let result = store.install(
+                &inputs.release,
+                &inputs.trust,
+                &inputs.bytes[..],
+                now(),
+                &mut stuck,
+            );
+            assert!(result.is_err());
+        }
+        _ => {}
     }
     if op == Op::DeleteData {
         store.uninstall(&id, &mut Data).unwrap();
@@ -266,7 +334,8 @@ fn observe(dir: &Path) -> String {
         fs::read_to_string(data.join(STATE)).ok(),
         snapshots(&data),
         record("snapshots.json").unwrap_or_else(|| "[]".into()),
-        record("retained.json"),
+        // A record of no data says the same as no record.
+        record("retained.json").filter(|r| !r.contains("\"absent\"")),
     )
 }
 
@@ -440,7 +509,7 @@ fn delete_data() {
 fn superseding_a_revoked_pending_version() {
     // The one write after the commit point forgets the superseding snapshot.
     let committed = |step: &str, nth| {
-        install_committed(step, nth) || (step == "write.before-rename" && nth == 6)
+        install_committed(step, nth) || (step == "write.before-rename" && nth == 7)
     };
     let reached = every_crash(Op::Supersede, committed);
     assert_eq!(reached, BTreeSet::from(INSTALL_STEPS));
@@ -472,7 +541,9 @@ fn recovery_of_a_damaged_journal() {
 
 #[test]
 fn restore_of_a_preserved_snapshot() {
-    let reached = every_crash(Op::Restore, journalled);
+    // The number is taken before the journal is written.
+    let committed = |step: &str, nth| !(step == "write.before-rename" && nth <= 2);
+    let reached = every_crash(Op::Restore, committed);
     let expected = [
         "write.before-rename",
         "restore.journal",
@@ -490,6 +561,70 @@ fn reinstall_over_damaged_bookkeeping() {
     let mut expected = BTreeSet::from(INSTALL_STEPS);
     expected.insert("record.quarantined");
     assert_eq!(reached, expected);
+}
+
+/// The hook stays broken through every restart until the user gives up.
+fn every_crash_while_stuck(op: Op, hook: &Broken, abandons: bool) -> BTreeSet<&'static str> {
+    let template = prepare(op);
+    let recover = |dir: &Path| {
+        let mut broken = Broken { ..*hook };
+        store(dir).recover(&mut broken).unwrap();
+        if abandons && store(dir).abandon(&id(MODULE)).is_ok() {
+            store(dir).recover(&mut broken).unwrap();
+        }
+    };
+    let expected = {
+        let dir = duplicate(&template);
+        run(op, dir.path()).unwrap();
+        observe(dir.path())
+    };
+    let mut reached = BTreeSet::new();
+    for step in STEPS {
+        for nth in 1.. {
+            let dir = duplicate(&template);
+            if !crash(op, step, nth, dir.path()) {
+                break;
+            }
+            reached.insert(*step);
+            recover(dir.path());
+            assert_eq!(observe(dir.path()), expected, "{op:?} {step} #{nth}");
+            recover(dir.path());
+            assert_eq!(observe(dir.path()), expected, "recovery is not idempotent");
+        }
+    }
+    reached
+}
+
+#[test]
+fn abandoning_what_cannot_finish() {
+    for op in [Op::AbandonRestore, Op::AbandonRollback, Op::AbandonInstall] {
+        let reached = every_crash_while_stuck(op, &STUCK, true);
+        let expected = ["write.before-rename", "abandon.marked"];
+        assert_eq!(reached, BTreeSet::from(expected), "{op:?}");
+    }
+}
+
+#[test]
+fn dropping_a_restore_that_cannot_preserve() {
+    let reached = every_crash_while_stuck(Op::UnpreservableRestore, &UNPRESERVABLE, false);
+    let expected = ["write.before-rename", "restore.journal", "restore.dropping"];
+    assert_eq!(reached, BTreeSet::from(expected));
+}
+
+#[test]
+fn replacing_a_damaged_sequence() {
+    for (step, nth) in [("record.quarantined", 1), ("write.before-rename", 2)] {
+        let dir = prepare(Op::Update);
+        let module = dir.path().join("store/modules").join(MODULE);
+        fs::write(module.join("sequence.json"), "damaged").unwrap();
+        let old = observe(dir.path());
+        assert!(crash(Op::Update, step, nth, dir.path()), "{step}");
+        recover(dir.path());
+        assert_eq!(observe(dir.path()), old, "{step}");
+        run(Op::Update, dir.path()).unwrap();
+        let number = fs::read_to_string(module.join("sequence.json")).unwrap();
+        assert!(number.parse::<u64>().unwrap() > 1_000_000_000_000);
+    }
 }
 
 /// A second crash while undoing a half-finished install.

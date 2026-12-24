@@ -10,8 +10,8 @@ use super::{
     kit::*,
 };
 use crate::{
-    ArchiveError, DataVersion, Limits, PackageStore, ResolveError, StoreError, TrustError,
-    TrustStore, archive::extract, plan,
+    ArchiveError, DataVersion, Limits, Migration, PackageStore, ResolveError, StoreError,
+    TrustError, TrustStore, UnknownData, archive::extract, plan,
 };
 
 const A: &str = "official.alpha";
@@ -44,6 +44,22 @@ impl World {
                 &package.bytes[..],
                 now(),
                 &mut Data,
+            )
+            .map(drop)
+    }
+
+    /// Installs with the user's consent to take over unknown data.
+    fn adopt(&mut self, spec: &Spec, migration: &mut dyn Migration) -> Result<(), StoreError> {
+        let package = spec.package();
+        let offer = self.registry.offer(&package);
+        self.store
+            .install_with(
+                &offer.release,
+                &offer.trust,
+                &package.bytes[..],
+                now(),
+                UnknownData::Adopt,
+                migration,
             )
             .map(drop)
     }
@@ -446,7 +462,13 @@ fn a_repair_never_touches_the_interrupted_updates_snapshot() {
         // Not restored on its own.
         assert_eq!(w.data(A).as_deref(), Some("half-migrated"));
 
-        w.add(&a("2.0.0").with("dataSchemaVersion", json!(2)));
+        let repair = a("2.0.0").with("dataSchemaVersion", json!(2));
+        // Only the cut-off journal leaves the data unaccounted for.
+        if damaged == "journal.json" {
+            assert!(matches!(w.install(&repair), Err(StoreError::UnknownData)));
+        }
+        w.adopt(&repair, &mut Data).unwrap();
+        w.store.confirm(&id(A), &mut Data).unwrap();
         let kept = snapshots(&w.store.data_dir(&id(A)));
         assert_eq!(kept, ["1.0.0 1"], "{damaged}");
         let report = w.store.recover(&mut Data).unwrap();
@@ -579,7 +601,7 @@ fn a_damaged_snapshot_list_never_blocks_a_module() {
 }
 
 /// Alpha uninstalled after a damaged journal cut off the update to 2.0.0: the
-/// data is 2.0.0's, and snapshot 1 preserves what 1.0.0 wrote.
+/// data is 2.0.0's, and snapshot 2 preserves what 1.0.0 wrote.
 fn set_aside() -> World {
     let mut w = World::new();
     w.add(&a("1.0.0"));
@@ -599,13 +621,13 @@ fn listed(w: &mut World) -> Vec<(u64, DataVersion)> {
 #[test]
 fn a_rebuilt_index_claims_only_what_is_on_disk() {
     let mut w = set_aside();
-    assert_eq!(listed(&mut w), [(1, known("1.0.0", 1))]);
+    assert_eq!(listed(&mut w), [(2, known("1.0.0", 1))]);
     for damage in [Some("{"), None] {
         match damage {
             Some(bytes) => fs::write(w.record(A, "snapshots.json"), bytes).unwrap(),
             None => fs::remove_file(w.record(A, "snapshots.json")).unwrap(),
         }
-        assert_eq!(listed(&mut w), [(1, DataVersion::Unknown)]);
+        assert_eq!(listed(&mut w), [(2, DataVersion::Unknown)]);
     }
 }
 
@@ -618,7 +640,7 @@ fn an_unfinished_update_proves_what_its_snapshot_holds() {
     assert_eq!(listed(&mut w), []);
     // Once the record is damaged too, the rebuilt entry still knows.
     fs::write(w.record(A, "active.json"), "damaged").unwrap();
-    assert_eq!(listed(&mut w), [(1, known("1.0.0", 1))]);
+    assert_eq!(listed(&mut w), [(2, known("1.0.0", 1))]);
 }
 
 #[test]
@@ -628,14 +650,14 @@ fn restoring_is_explicit_and_keeps_what_it_replaces() {
         w.store.restore_preserved(&id(A), 9, &mut Data),
         Err(StoreError::NoSuchSnapshot)
     ));
-    let kept = w.store.restore_preserved(&id(A), 1, &mut Data).unwrap();
+    let kept = w.store.restore_preserved(&id(A), 2, &mut Data).unwrap();
     assert_eq!(w.data(A).as_deref(), Some("1.0.0 1"));
     let data = w.store.data_dir(&id(A));
     assert_eq!(snapshots(&data), ["1.0.0 1", "2.0.0 2"]);
     // What was replaced was set aside as unknown, and can come back.
     assert_eq!(
         listed(&mut w),
-        [(1, known("1.0.0", 1)), (kept, DataVersion::Unknown)]
+        [(2, known("1.0.0", 1)), (kept, DataVersion::Unknown)]
     );
     // The restored version is what the next install is held against.
     w.add(&a("1.0.0"));
@@ -647,36 +669,30 @@ fn restoring_is_explicit_and_keeps_what_it_replaces() {
 }
 
 #[test]
-fn unknown_data_blocks_neither_reinstall_nor_an_explicit_restore() {
+fn unknown_data_can_still_be_restored_and_adopted() {
     let mut w = set_aside();
     fs::write(w.record(A, "snapshots.json"), "{").unwrap();
     fs::write(w.record(A, "retained.json"), "gone").unwrap();
-    w.store.restore_preserved(&id(A), 1, &mut Data).unwrap();
+    w.store.restore_preserved(&id(A), 2, &mut Data).unwrap();
     assert_eq!(w.data(A).as_deref(), Some("1.0.0 1"));
     let aside = w.record(A, "retained.json.damaged-1");
     assert_eq!(fs::read_to_string(aside).unwrap(), "gone");
 
-    let package = a("1.0.0").package();
-    let offer = w.registry.offer(&package);
     let mut hook = Seen(DataVersion::Absent);
-    w.store
-        .install(
-            &offer.release,
-            &offer.trust,
-            &package.bytes[..],
-            now(),
-            &mut hook,
-        )
-        .unwrap();
+    assert!(matches!(
+        w.install(&a("1.0.0")),
+        Err(StoreError::UnknownData)
+    ));
+    w.adopt(&a("1.0.0"), &mut hook).unwrap();
     assert_eq!(hook.0, DataVersion::Unknown);
 }
 
 #[test]
 fn a_snapshot_that_is_gone_is_not_restored() {
     let mut w = set_aside();
-    fs::remove_file(w.store.data_dir(&id(A)).join("snapshot-1")).unwrap();
+    fs::remove_file(w.store.data_dir(&id(A)).join("snapshot-2")).unwrap();
     assert!(matches!(
-        w.store.restore_preserved(&id(A), 1, &mut Data),
+        w.store.restore_preserved(&id(A), 2, &mut Data),
         Err(StoreError::NoSuchSnapshot)
     ));
     assert_eq!(w.data(A).as_deref(), Some("2.0.0 2"));
@@ -686,18 +702,8 @@ fn a_snapshot_that_is_gone_is_not_restored() {
 #[test]
 fn a_damaged_journal_leaves_the_data_version_unknown() {
     let mut w = set_aside();
-    let package = a("1.0.0").package();
-    let offer = w.registry.offer(&package);
     let mut hook = Seen(DataVersion::Absent);
-    w.store
-        .install(
-            &offer.release,
-            &offer.trust,
-            &package.bytes[..],
-            now(),
-            &mut hook,
-        )
-        .unwrap();
+    w.adopt(&a("1.0.0"), &mut hook).unwrap();
     assert_eq!(hook.0, DataVersion::Unknown);
 }
 
@@ -725,4 +731,256 @@ impl crate::Migration for Seen {
     fn discard(&mut self, step: &crate::MigrationStep) -> std::io::Result<()> {
         Data.discard(step)
     }
+}
+
+const TOOL: &str = "community.tool";
+
+fn tool(version: &str, publisher: &str, schema: u32) -> Spec {
+    Spec::new(TOOL, version)
+        .with("publisher", json!(publisher))
+        .with("dataSchemaVersion", json!(schema))
+}
+
+/// Data whose record is damaged or gone is not another publisher's to take.
+#[test]
+fn unaccounted_data_needs_the_users_choice() {
+    for damage in [Some("{"), None] {
+        let mut w = World::new();
+        w.add(&tool("2.0.0", "qne-official", 2));
+        w.store.uninstall(&id(TOOL), &mut Data).unwrap();
+        let record = w.record(TOOL, "retained.json");
+        match damage {
+            Some(bytes) => fs::write(&record, bytes).unwrap(),
+            None => fs::remove_file(&record).unwrap(),
+        }
+        let other = tool("1.0.0", "someone", 1);
+        assert!(matches!(w.install(&other), Err(StoreError::UnknownData)));
+        assert_eq!(w.data(TOOL).as_deref(), Some("2.0.0 2"));
+
+        // Choosing it is not the same as it having worked.
+        let mut failing = Broken {
+            migrate: true,
+            ..Broken::default()
+        };
+        assert!(w.adopt(&other, &mut failing).is_err());
+        assert_eq!(w.data(TOOL).as_deref(), Some("2.0.0 2"));
+        assert!(matches!(w.install(&other), Err(StoreError::UnknownData)));
+
+        let mut hook = Seen(DataVersion::Absent);
+        w.adopt(&other, &mut hook).unwrap();
+        assert_eq!(hook.0, DataVersion::Unknown);
+    }
+}
+
+#[test]
+fn a_record_of_no_data_is_not_mistaken_for_a_lost_one() {
+    let mut w = World::new();
+    w.install(&a("1.0.0")).unwrap();
+    // A file the hook does not manage keeps the folder.
+    fs::write(w.store.data_dir(&id(A)).join("cache"), "x").unwrap();
+    w.store
+        .rollback(&id(A), &w.revoking("t", "=9.0.0"), &mut Data)
+        .unwrap();
+    w.install(&a("1.0.0")).unwrap();
+}
+
+/// Alpha updated to 2.0.0, waiting for confirmation.
+fn pending() -> World {
+    let mut w = World::new();
+    w.add(&a("1.0.0"));
+    w.install(&v2()).unwrap();
+    w
+}
+
+const STUCK: Broken = Broken {
+    preserve: false,
+    migrate: false,
+    restore: true,
+};
+
+#[test]
+fn a_restore_that_cannot_preserve_gives_the_module_back() {
+    let mut w = set_aside();
+    let mut hook = Broken {
+        preserve: true,
+        ..Broken::default()
+    };
+    assert!(w.store.restore_preserved(&id(A), 2, &mut hook).is_err());
+    assert_eq!(w.store.active(&id(A)).unwrap(), None);
+    assert_eq!(w.data(A).as_deref(), Some("2.0.0 2"));
+    assert_eq!(listed(&mut w), [(2, known("1.0.0", 1))]);
+    assert!(matches!(
+        w.store.abandon(&id(A)),
+        Err(StoreError::NothingToAbandon)
+    ));
+}
+
+#[test]
+fn a_restore_that_cannot_finish_can_be_abandoned() {
+    let mut w = set_aside();
+    let mut hook = STUCK;
+    assert!(w.store.restore_preserved(&id(A), 2, &mut hook).is_err());
+    assert_eq!(w.store.recover(&mut hook).unwrap().failed.len(), 1);
+    assert!(matches!(
+        w.install(&v2()),
+        Err(StoreError::RecoveryRequired(_))
+    ));
+    w.store.abandon(&id(A)).unwrap();
+    // Both the chosen snapshot and the replaced data are still there.
+    let kept = snapshots(&w.store.data_dir(&id(A)));
+    assert_eq!(kept, ["1.0.0 1", "2.0.0 2"]);
+    assert_eq!(listed(&mut w).len(), 2);
+    assert!(matches!(w.install(&v2()), Err(StoreError::UnknownData)));
+    w.adopt(&v2(), &mut Data).unwrap();
+}
+
+#[test]
+fn a_rollback_or_install_that_cannot_be_undone_can_be_abandoned() {
+    for rolling_back in [true, false] {
+        let mut w = pending();
+        let mut hook = Broken {
+            migrate: true,
+            ..STUCK
+        };
+        if rolling_back {
+            let trust = w.revoking("t", "=9.0.0");
+            assert!(w.store.rollback(&id(A), &trust, &mut hook).is_err());
+        } else {
+            w.store.confirm(&id(A), &mut Data).unwrap();
+            let package = a("3.0.0").with("dataSchemaVersion", json!(2)).package();
+            let offer = w.registry.offer(&package);
+            let result = w.store.install(
+                &offer.release,
+                &offer.trust,
+                &package.bytes[..],
+                now(),
+                &mut hook,
+            );
+            assert!(result.is_err());
+        }
+        assert_eq!(w.store.recover(&mut hook).unwrap().failed.len(), 1);
+        let before = snapshots(&w.store.data_dir(&id(A)));
+        w.store.abandon(&id(A)).unwrap();
+        assert_eq!(snapshots(&w.store.data_dir(&id(A))), before);
+        assert_eq!(listed(&mut w).len(), 1);
+        // The old code must not run on what is there now.
+        assert!(matches!(
+            w.store.active(&id(A)),
+            Err(StoreError::Corrupted(_))
+        ));
+        w.store.uninstall(&id(A), &mut Data).unwrap();
+        let next = a("4.0.0").with("dataSchemaVersion", json!(2));
+        assert!(matches!(w.install(&next), Err(StoreError::UnknownData)));
+        w.adopt(&next, &mut Data).unwrap();
+    }
+}
+
+#[test]
+fn a_discarded_number_is_never_given_out_again() {
+    let mut w = set_aside();
+    let first = w.store.restore_preserved(&id(A), 2, &mut Data).unwrap();
+    w.store.discard_preserved(&id(A), first, &mut Data).unwrap();
+    let state = w.store.data_dir(&id(A)).join(STATE);
+    fs::write(&state, "newer user data").unwrap();
+    let second = w.store.restore_preserved(&id(A), 2, &mut Data).unwrap();
+    assert!(second > first);
+    assert!(matches!(
+        w.store.discard_preserved(&id(A), first, &mut Data),
+        Err(StoreError::NoSuchSnapshot)
+    ));
+    let kept = snapshots(&w.store.data_dir(&id(A)));
+    assert_eq!(kept, ["1.0.0 1", "newer user data"]);
+    // Also after the index is lost, and after the data is deleted.
+    w.store
+        .discard_preserved(&id(A), second, &mut Data)
+        .unwrap();
+    fs::remove_file(w.record(A, "snapshots.json")).unwrap();
+    let third = w.store.restore_preserved(&id(A), 2, &mut Data).unwrap();
+    assert!(third > second);
+    w.store.delete_data(&id(A), &mut Data).unwrap();
+    w.install(&a("1.0.0")).unwrap();
+    assert!(listed(&mut w).is_empty());
+    let next = fs::read_to_string(w.record(A, "sequence.json")).unwrap();
+    assert!(next.parse::<u64>().unwrap() > third);
+}
+
+#[test]
+fn a_damaged_sequence_restarts_far_above() {
+    let mut w = set_aside();
+    fs::write(w.record(A, "sequence.json"), "{").unwrap();
+    let kept = w.store.restore_preserved(&id(A), 2, &mut Data).unwrap();
+    assert!(kept > 1_000_000_000_000);
+    let aside = w.record(A, "sequence.json.damaged-1");
+    assert_eq!(fs::read_to_string(aside).unwrap(), "{");
+}
+
+/// A snapshot the store does not know of still holds somebody's data.
+#[test]
+fn an_unlisted_snapshot_is_never_overwritten() {
+    let mut w = World::new();
+    w.add(&a("1.0.0"));
+    w.install(&a("2.0.0")).unwrap();
+    let stray = w.store.data_dir(&id(A)).join(format!("{SNAPSHOT}-7"));
+    fs::write(&stray, "stray").unwrap();
+    w.store.confirm(&id(A), &mut Data).unwrap();
+    for version in ["3.0.0", "4.0.0", "5.0.0", "6.0.0", "7.0.0", "8.0.0"] {
+        w.add(&a(version));
+    }
+    assert_eq!(fs::read_to_string(stray).unwrap(), "stray");
+}
+
+#[test]
+fn a_rollback_without_its_snapshot_is_refused() {
+    let mut w = pending();
+    fs::remove_file(w.store.data_dir(&id(A)).join(format!("{SNAPSHOT}-2"))).unwrap();
+    let trust = w.revoking("t", "=9.0.0");
+    assert!(matches!(
+        w.store.rollback(&id(A), &trust, &mut Data),
+        Err(StoreError::NoSuchSnapshot)
+    ));
+    assert_eq!(
+        w.store
+            .active(&id(A))
+            .unwrap()
+            .unwrap()
+            .current
+            .version
+            .major,
+        2
+    );
+    assert_eq!(w.data(A).as_deref(), Some("2.0.0 2"));
+}
+
+#[test]
+fn a_journal_from_a_newer_app_is_left_alone() {
+    let mut w = pending();
+    let journal = w.record(A, "journal.json");
+    let newer = r#"{"format":2,"operation":"something-new"}"#;
+    fs::write(&journal, newer).unwrap();
+    let record = fs::read(w.record(A, "active.json")).unwrap();
+    let index = fs::read(w.record(A, "snapshots.json")).unwrap();
+    let report = w.store.recover(&mut Data).unwrap();
+    assert!(matches!(
+        &report.failed[..],
+        [(_, StoreError::UnsupportedJournal(_))]
+    ));
+    let trust = w.revoking("t", "=9.0.0");
+    let module = id(A);
+    let results = [
+        w.install(&a("3.0.0")),
+        w.store.confirm(&module, &mut Data),
+        w.store.rollback(&module, &trust, &mut Data),
+        w.store.uninstall(&module, &mut Data),
+        w.store.delete_data(&module, &mut Data),
+        w.store.restore_preserved(&module, 2, &mut Data).map(drop),
+        w.store.discard_preserved(&module, 2, &mut Data),
+        w.store.abandon(&module),
+    ];
+    for result in results {
+        assert!(matches!(result, Err(StoreError::UnsupportedJournal(_))));
+    }
+    assert_eq!(w.health(&trust), [(A.to_owned(), Health::Corrupted)]);
+    assert_eq!(fs::read_to_string(journal).unwrap(), newer);
+    assert_eq!(fs::read(w.record(A, "active.json")).unwrap(), record);
+    assert_eq!(fs::read(w.record(A, "snapshots.json")).unwrap(), index);
 }
