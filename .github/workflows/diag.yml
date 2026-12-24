@@ -31,3 +31,4 @@ jobs:
           echo "== normal beside hung"
           timeout 90 node diag/flood.mjs $E normal 9410 > a.txt 2>&1 & timeout 90 node diag/flood.mjs $E hung 9420 > b.txt 2>&1 & wait
           cat a.txt b.txt
+          for i in 1 2 3; do node apps/desktop/scripts/isolation.mjs $E | grep -E "closed after|: passed" || true; done
