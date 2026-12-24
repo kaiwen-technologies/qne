@@ -5,6 +5,7 @@ mod archive;
 mod crash;
 mod kit;
 mod resolve;
+mod review;
 mod store;
 mod trust;
 mod vectors;

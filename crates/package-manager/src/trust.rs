@@ -11,8 +11,14 @@ use std::{
 use qne_core::{ModuleId, manifest::Platform};
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-use crate::{Catalog, Publisher, Release, Timestamp, envelope::Envelope, fsutil, metadata::Root};
+use crate::{
+    Catalog, Publisher, Release, Revocation,
+    envelope::{Envelope, hex},
+    fsutil,
+    metadata::Root,
+};
 
 pub const MAX_ROOT_BYTES: usize = 64 * 1024;
 pub const MAX_CATALOG_BYTES: usize = 8 * 1024 * 1024;
@@ -107,7 +113,7 @@ pub struct Authorized {
     pub(crate) module: ModuleId,
     pub(crate) publisher: Publisher,
     pub(crate) release: Release,
-    pub(crate) expires_at: Timestamp,
+    environment: Environment,
 }
 
 impl Authorized {
@@ -125,12 +131,18 @@ impl Authorized {
     }
 }
 
-/// The newest accepted catalog. Its version and bytes are the floor that later
-/// catalogs are compared with.
 struct Cached {
     catalog: Catalog,
-    payload: Vec<u8>,
     envelope: String,
+}
+
+/// The newest catalog ever accepted. Stored apart from the catalog itself, so
+/// that a cached copy that can no longer be read does not lower it.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Floor {
+    version: u64,
+    sha256: String,
 }
 
 /// Everything persisted, in one file replaced at once. A catalog is only ever
@@ -141,6 +153,7 @@ struct Cached {
 struct State {
     root: String,
     catalog: Option<String>,
+    floor: Option<Floor>,
 }
 
 const STATE_FILE: &str = "state.json";
@@ -152,13 +165,15 @@ pub struct TrustStore {
     root: Root,
     root_envelope: String,
     cached: Option<Cached>,
+    floor: Option<Floor>,
     _lock: File,
 }
 
 impl TrustStore {
     /// Opens the store. `embedded_root` ships inside the app and is the anchor;
-    /// a stored root replaces it only if it has a higher version. A stored
-    /// catalog is dropped if the two disagree about the catalog role.
+    /// a stored root replaces it only if it has a higher version. The stored
+    /// catalog and floor are dropped if the two disagree about the catalog
+    /// role. A cached catalog that cannot be read is treated as absent.
     pub fn open(dir: &Path, embedded_root: &[u8]) -> Result<Self, TrustError> {
         let lock = fsutil::lock(dir)?.ok_or(TrustError::Locked)?;
         let mut store = Self {
@@ -166,6 +181,7 @@ impl TrustStore {
             root: self_signed_root(embedded_root)?.1,
             root_envelope: text(embedded_root)?,
             cached: None,
+            floor: None,
             _lock: lock,
         };
         let Some(bytes) = fsutil::read_optional(&dir.join(STATE_FILE), MAX_STATE_BYTES)? else {
@@ -180,22 +196,32 @@ impl TrustStore {
         } else {
             stored.catalog == store.root.catalog
         };
-        if let Some(text) = state.catalog.filter(|_| same_role) {
-            let envelope = Envelope::decode(text.as_bytes(), MAX_CATALOG_BYTES, CATALOG_TYPE)?;
-            store.verify_catalog(&envelope)?;
-            store.cached = Some(Cached {
-                catalog: Catalog::parse(&envelope.payload)?,
-                payload: envelope.payload,
-                envelope: text,
-            });
+        if same_role {
+            store.floor = state.floor;
+            store.cached = state.catalog.and_then(|text| store.read_cached(text));
         }
         Ok(store)
     }
 
-    fn save(&self, root: &str, catalog: Option<&str>) -> Result<(), TrustError> {
+    fn read_cached(&self, text: String) -> Option<Cached> {
+        let envelope = Envelope::decode(text.as_bytes(), MAX_CATALOG_BYTES, CATALOG_TYPE).ok()?;
+        self.verify_catalog(&envelope).ok()?;
+        Some(Cached {
+            catalog: Catalog::parse(&envelope.payload).ok()?,
+            envelope: text,
+        })
+    }
+
+    fn save(
+        &self,
+        root: &str,
+        catalog: Option<&str>,
+        floor: Option<&Floor>,
+    ) -> Result<(), TrustError> {
         let state = State {
             root: root.to_owned(),
             catalog: catalog.map(str::to_owned),
+            floor: floor.cloned(),
         };
         let bytes = serde_json::to_vec(&state).map_err(TrustError::malformed)?;
         fsutil::write_atomic(&self.dir.join(STATE_FILE), &bytes)?;
@@ -230,11 +256,13 @@ impl TrustStore {
         let root_envelope = text(bytes)?;
         let keep = next.catalog == self.root.catalog;
         let catalog = self.cached.as_ref().filter(|_| keep);
-        self.save(&root_envelope, catalog.map(|c| c.envelope.as_str()))?;
+        let floor = self.floor.as_ref().filter(|_| keep);
+        self.save(&root_envelope, catalog.map(|c| c.envelope.as_str()), floor)?;
         self.root = next;
         self.root_envelope = root_envelope;
         if !keep {
             self.cached = None;
+            self.floor = None;
         }
         fsutil::failpoint("trust.saved")?;
         Ok(())
@@ -249,15 +277,15 @@ impl TrustStore {
         }
         self.verify_catalog(&envelope)?;
         let catalog = Catalog::parse(&envelope.payload)?;
-        if let Some(current) = &self.cached {
-            let floor = current.catalog.version;
-            if catalog.version < floor {
+        let sha256 = hex(&Sha256::digest(&envelope.payload));
+        if let Some(floor) = &self.floor {
+            if catalog.version < floor.version {
                 return Err(TrustError::Rollback {
-                    current: floor,
+                    current: floor.version,
                     got: catalog.version,
                 });
             }
-            if catalog.version == floor && envelope.payload != current.payload {
+            if catalog.version == floor.version && sha256 != floor.sha256 {
                 return Err(TrustError::VersionReused(catalog.version));
             }
         }
@@ -265,10 +293,14 @@ impl TrustStore {
             return Err(TrustError::CatalogExpired);
         }
         let text = text(bytes)?;
-        self.save(&self.root_envelope, Some(&text))?;
+        let floor = Floor {
+            version: catalog.version,
+            sha256,
+        };
+        self.save(&self.root_envelope, Some(&text), Some(&floor))?;
+        self.floor = Some(floor);
         self.cached = Some(Cached {
             catalog,
-            payload: envelope.payload,
             envelope: text,
         });
         Ok(())
@@ -282,6 +314,12 @@ impl TrustStore {
     /// The last trusted catalog, for browsing. It may be expired.
     pub fn catalog(&self) -> Option<&Catalog> {
         self.cached.as_ref().map(|c| &c.catalog)
+    }
+
+    /// Why this version is revoked, if the cached catalog says so. A known
+    /// revocation holds even after that catalog has expired.
+    pub fn revocation(&self, module: &ModuleId, version: &Version) -> Option<&Revocation> {
+        self.catalog()?.revocation(module, version)
     }
 
     /// The catalog, only if it may still be used to install.
@@ -324,8 +362,30 @@ impl TrustStore {
             module: module.clone(),
             publisher: publisher.clone(),
             release: release.clone(),
-            expires_at: catalog.expires_at.min(self.root.expires_at),
+            environment: environment.clone(),
         })
+    }
+
+    /// Repeats an authorization against what is trusted now: a newer catalog
+    /// may have revoked, replaced or withdrawn the release since.
+    pub(crate) fn reauthorize(
+        &self,
+        earlier: &Authorized,
+        now: SystemTime,
+    ) -> Result<Authorized, TrustError> {
+        let fresh = self.authorize(
+            &earlier.module,
+            &earlier.release.version,
+            &earlier.environment,
+            now,
+        )?;
+        let same = fresh.release.sha256 == earlier.release.sha256
+            && fresh.release.manifest_sha256 == earlier.release.manifest_sha256;
+        if same {
+            Ok(fresh)
+        } else {
+            Err(TrustError::UnknownRelease)
+        }
     }
 }
 

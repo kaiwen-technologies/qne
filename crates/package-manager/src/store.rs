@@ -25,14 +25,15 @@ use std::{
 
 use qne_core::{
     ModuleId,
-    manifest::{Manifest, ManifestError, PermissionRequest, Runtime, is_safe_relative_path},
+    manifest::{self, Manifest, ManifestError, PermissionRequest, Runtime, is_safe_relative_path},
+    module_state::Health,
 };
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ArchiveError, Authorized, Limits, archive,
+    ArchiveError, Authorized, Limits, TrustError, TrustStore, archive,
     envelope::hex,
     fsutil::{self, failpoint},
 };
@@ -49,6 +50,19 @@ pub struct Installed {
     pub data_schema_version: u32,
     pub dependencies: BTreeMap<ModuleId, VersionReq>,
     pub permissions: Vec<PermissionRequest>,
+}
+
+impl Installed {
+    fn new(manifest: Manifest, sha256: String) -> Self {
+        Self {
+            version: manifest.version,
+            sha256,
+            publisher: manifest.publisher,
+            data_schema_version: manifest.data_schema_version,
+            dependencies: manifest.dependencies,
+            permissions: manifest.permissions,
+        }
+    }
 }
 
 /// The active record of a module.
@@ -118,8 +132,12 @@ pub enum StoreError {
     RecoveryRequired(ModuleId),
     #[error("{0} cannot be used as a directory name on Windows")]
     UnusableId(ModuleId),
-    #[error("the authorization has expired")]
-    AuthorizationExpired,
+    #[error(transparent)]
+    Trust(#[from] TrustError),
+    /// The module's records are damaged. It must not run, and what it depends
+    /// on is unknown. Install it again, or uninstall it; its data stays.
+    #[error("the records of {0} are damaged")]
+    Corrupted(ModuleId),
     #[error("package size or digest does not match the catalog")]
     Digest,
     #[error(transparent)]
@@ -195,22 +213,86 @@ impl PackageStore {
     /// is never loaded next to half-migrated data.
     pub fn active(&self, id: &ModuleId) -> Result<Option<Active>, StoreError> {
         check_usable(id)?;
-        if self.module_dir(id).join("journal.json").try_exists()? {
+        if self.read_record::<Journal>(id, "journal.json")?.is_some() {
             return Err(StoreError::RecoveryRequired(id.clone()));
         }
         self.read_record(id, "active.json")
     }
 
     /// Every installed module's current version, whether or not it is pending
-    /// recovery. For dependency planning, not for loading code.
+    /// recovery. For dependency planning, not for loading code. Modules with
+    /// damaged records are left out; see [`Self::health`].
     pub fn installed(&self) -> Result<BTreeMap<ModuleId, Installed>, StoreError> {
+        Ok(self
+            .records()?
+            .into_iter()
+            .map(|(id, active)| (id, active.current))
+            .collect())
+    }
+
+    /// The readable records. One damaged module must not stop the others.
+    fn records(&self) -> Result<BTreeMap<ModuleId, Active>, StoreError> {
         let mut out = BTreeMap::new();
         for id in self.module_ids()? {
-            if let Some(active) = self.read_record::<Active>(&id, "active.json")? {
-                out.insert(id, active.current);
+            match self.read_record::<Active>(&id, "active.json") {
+                Ok(Some(active)) => {
+                    out.insert(id, active);
+                }
+                Ok(None) | Err(StoreError::Corrupted(_)) => {}
+                Err(error) => return Err(error),
             }
         }
         Ok(out)
+    }
+
+    /// The health of every module that is installed or damaged. Only a
+    /// `Healthy` module may run.
+    pub fn health(&self, trust: &TrustStore) -> Result<BTreeMap<ModuleId, Health>, StoreError> {
+        let mut health = BTreeMap::new();
+        let mut needs = BTreeMap::new();
+        for id in self.module_ids()? {
+            let state = match self.active(&id) {
+                Ok(None) => continue,
+                Ok(Some(active)) => {
+                    let revoked = trust.revocation(&id, &active.current.version).is_some();
+                    needs.insert(id.clone(), active.current);
+                    if revoked {
+                        Health::Revoked
+                    } else {
+                        Health::Healthy
+                    }
+                }
+                Err(
+                    StoreError::Corrupted(_)
+                    | StoreError::RecoveryRequired(_)
+                    | StoreError::UnusableId(_),
+                ) => Health::Corrupted,
+                Err(error) => return Err(error),
+            };
+            health.insert(id, state);
+        }
+        // Repeat so that a problem reaches modules further up.
+        loop {
+            let blocked: Vec<ModuleId> = needs
+                .iter()
+                .filter(|(id, installed)| {
+                    health.get(id) == Some(&Health::Healthy)
+                        && installed.dependencies.iter().any(|(on, range)| {
+                            health.get(on) != Some(&Health::Healthy)
+                                || !needs.get(on).is_some_and(|d| range.matches(&d.version))
+                        })
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            if blocked.is_empty() {
+                return Ok(health);
+            }
+            health.extend(
+                blocked
+                    .into_iter()
+                    .map(|id| (id, Health::MissingDependency)),
+            );
+        }
     }
 
     fn module_ids(&self) -> Result<Vec<ModuleId>, StoreError> {
@@ -230,12 +312,51 @@ impl PackageStore {
         name: &str,
     ) -> Result<Option<T>, StoreError> {
         let path = self.module_dir(id).join(name);
-        fsutil::read_optional(&path, MAX_RECORD_BYTES)?
-            .map(|bytes| {
-                serde_json::from_slice(&bytes)
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e).into())
-            })
+        let corrupted = || StoreError::Corrupted(id.clone());
+        let bytes = fsutil::read_optional(&path, MAX_RECORD_BYTES).map_err(|e| {
+            if e.kind() == io::ErrorKind::InvalidData {
+                corrupted()
+            } else {
+                e.into()
+            }
+        })?;
+        bytes
+            .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| corrupted()))
             .transpose()
+    }
+
+    /// What the files of a damaged module still say about who owns its data:
+    /// the newest of the extracted manifests and the retained record.
+    fn salvage(&self, id: &ModuleId) -> Result<Option<Installed>, StoreError> {
+        let mut found = match self.read_record::<Installed>(id, "retained.json") {
+            Ok(found) => Vec::from_iter(found),
+            Err(StoreError::Corrupted(_)) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        if let Ok(entries) = fs::read_dir(self.module_dir(id).join("versions")) {
+            for entry in entries.flatten() {
+                let path = entry.path().join("manifest.json");
+                let manifest = fsutil::read_optional(&path, manifest::MAX_BYTES)
+                    .ok()
+                    .flatten()
+                    .and_then(|bytes| Manifest::from_json(&bytes).ok());
+                if let Some(manifest) = manifest.filter(|m| m.id == *id) {
+                    let digest = entry.file_name().to_string_lossy().into_owned();
+                    found.push(Installed::new(manifest, digest));
+                }
+            }
+        }
+        Ok(found.into_iter().max_by(|a, b| {
+            (a.data_schema_version, &a.version).cmp(&(b.data_schema_version, &b.version))
+        }))
+    }
+
+    /// Keeps the owner of a damaged module's data on record.
+    fn retain_salvaged(&self, id: &ModuleId) -> Result<(), StoreError> {
+        if let Some(owner) = self.salvage(id)? {
+            self.write_record(id, "retained.json", &owner)?;
+        }
+        Ok(())
     }
 
     fn write_record(&self, id: &ModuleId, name: &str, value: &impl Serialize) -> io::Result<()> {
@@ -244,20 +365,25 @@ impl PackageStore {
     }
 
     /// Verifies `package` and makes it the current version, unconfirmed.
+    /// `trust` is asked again, so a revocation since `authorize` still counts.
+    /// This is also how a damaged module is repaired.
     pub fn install(
         &mut self,
         release: &Authorized,
+        trust: &TrustStore,
         package: impl Read,
         now: SystemTime,
         migration: &mut dyn Migration,
     ) -> Result<Installed, StoreError> {
+        let release = &trust.reauthorize(release, now)?;
         let id = &release.module;
         check_usable(id)?;
-        if release.expires_at.is_reached(now) {
-            return Err(StoreError::AuthorizationExpired);
-        }
         let target = &release.release.version;
-        let active = self.active(id)?;
+        let (active, damaged) = match self.active(id) {
+            Ok(active) => (active, false),
+            Err(StoreError::Corrupted(_)) => (None, true),
+            Err(error) => return Err(error),
+        };
         let from = match &active {
             Some(active) if !active.confirmed => return Err(StoreError::Unconfirmed),
             Some(active) => Some(active.current.clone()),
@@ -272,9 +398,14 @@ impl PackageStore {
             });
         }
         fs::create_dir_all(self.module_dir(id))?;
-        self.sweep(id, active.as_ref());
+        if damaged {
+            // On disk before the files it was read from can change.
+            self.retain_salvaged(id)?;
+        } else {
+            self.sweep(id, active.as_ref());
+        }
         self.write_record(id, "journal.json", &Journal::Staging)?;
-        let result = self.stage_and_activate(release, package, from, migration);
+        let result = self.stage_and_activate(release, trust, package, from, migration);
         match result {
             Ok(installed) => Ok(installed),
             Err(error) => {
@@ -282,8 +413,11 @@ impl PackageStore {
                 // journal stays and the caller is told to recover.
                 self.recover_module(id, migration)?;
                 // A failure after the commit point leaves the new version.
-                match self.active(id)? {
-                    Some(active) if active.current.sha256 == release.release.sha256 => {
+                match self.active(id) {
+                    Ok(Some(active))
+                        if active.current.version == *target
+                            && active.current.sha256 == release.release.sha256 =>
+                    {
                         Ok(active.current)
                     }
                     _ => Err(error),
@@ -295,6 +429,7 @@ impl PackageStore {
     fn stage_and_activate(
         &self,
         release: &Authorized,
+        trust: &TrustStore,
         package: impl Read,
         from: Option<Installed>,
         migration: &mut dyn Migration,
@@ -311,7 +446,7 @@ impl PackageStore {
         failpoint("install.copied")?;
         let files = staging.join("files");
         let manifest = archive::extract(&copy, &files, &self.limits)?;
-        let (to, owner) = self.check_manifest(release, &manifest, from.as_ref())?;
+        let (to, owner) = self.check_manifest(release, trust, &manifest, from.as_ref())?;
 
         let step = self.step(id, owner.as_ref(), &to);
         let journal = Journal::Verified {
@@ -382,6 +517,7 @@ impl PackageStore {
     fn check_manifest(
         &self,
         release: &Authorized,
+        trust: &TrustStore,
         bytes: &[u8],
         from: Option<&Installed>,
     ) -> Result<(Installed, Option<Installed>), StoreError> {
@@ -426,8 +562,35 @@ impl PackageStore {
             }
         }
 
-        for (dependency, range) in &manifest.dependencies {
-            // `active` refuses a dependency whose own state is still unsettled.
+        self.check_dependencies(&manifest.dependencies)?;
+        for dependency in manifest.dependencies.keys() {
+            if let Some(active) = self.active(dependency)?
+                && let Some(revocation) = trust.revocation(dependency, &active.current.version)
+            {
+                return Err(TrustError::Revoked(revocation.reason.clone()).into());
+            }
+        }
+        let records = self.records()?;
+        check_dependents(&records, id, &manifest.version)?;
+        let mut pending: Vec<&ModuleId> = manifest.dependencies.keys().collect();
+        let mut seen = BTreeSet::new();
+        while let Some(next) = pending.pop() {
+            if next == id {
+                return Err(StoreError::Cycle(id.clone()));
+            }
+            if seen.insert(next)
+                && let Some(record) = records.get(next)
+            {
+                pending.extend(versions(record).flat_map(|v| v.dependencies.keys()));
+            }
+        }
+
+        Ok((Installed::new(manifest, expected.sha256.clone()), owner))
+    }
+
+    fn check_dependencies(&self, needs: &BTreeMap<ModuleId, VersionReq>) -> Result<(), StoreError> {
+        for (dependency, range) in needs {
+            // `active` refuses a dependency whose own state is unsettled.
             if !self
                 .active(dependency)?
                 .is_some_and(|d| range.matches(&d.current.version))
@@ -438,30 +601,7 @@ impl PackageStore {
                 ));
             }
         }
-        let installed = self.installed()?;
-        check_dependents(&installed, id, &manifest.version)?;
-        let mut pending: Vec<&ModuleId> = manifest.dependencies.keys().collect();
-        let mut seen = BTreeSet::new();
-        while let Some(next) = pending.pop() {
-            if next == id {
-                return Err(StoreError::Cycle(id.clone()));
-            }
-            if seen.insert(next)
-                && let Some(record) = installed.get(next)
-            {
-                pending.extend(record.dependencies.keys());
-            }
-        }
-
-        let to = Installed {
-            version: manifest.version,
-            sha256: expected.sha256.clone(),
-            publisher: manifest.publisher,
-            data_schema_version: manifest.data_schema_version,
-            dependencies: manifest.dependencies,
-            permissions: manifest.permissions,
-        };
-        Ok((to, owner))
+        Ok(())
     }
 
     /// Accepts the current version and drops the previous one.
@@ -479,20 +619,29 @@ impl PackageStore {
     }
 
     /// Returns to the previous version and its data, or removes a first install.
-    /// Data written since the update is lost with it.
+    /// Data written since the update is lost with it. A revoked previous
+    /// version is refused: the module then stays as it is, not runnable if the
+    /// current version is revoked too.
     pub fn rollback(
         &mut self,
         id: &ModuleId,
+        trust: &TrustStore,
         migration: &mut dyn Migration,
     ) -> Result<(), StoreError> {
         let active = self.active(id)?.ok_or(StoreError::NotInstalled)?;
         if active.confirmed {
             return Err(StoreError::NothingPending);
         }
-        let installed = self.installed()?;
+        let records = self.records()?;
         match &active.previous {
-            Some(previous) => check_dependents(&installed, id, &previous.version)?,
-            None => check_unused(&installed, id)?,
+            Some(previous) => {
+                if let Some(revocation) = trust.revocation(id, &previous.version) {
+                    return Err(TrustError::Revoked(revocation.reason.clone()).into());
+                }
+                self.check_dependencies(&previous.dependencies)?;
+                check_dependents(&records, id, &previous.version)?;
+            }
+            None => check_unused(&records, id)?,
         }
         let owner = match &active.previous {
             Some(previous) => Some(previous.clone()),
@@ -502,17 +651,19 @@ impl PackageStore {
         self.run(id, &Journal::Rollback { step }, migration)
     }
 
-    /// Removes the package. Data stays.
+    /// Removes the package. Data stays. Works on a damaged module too.
     pub fn uninstall(
         &mut self,
         id: &ModuleId,
         migration: &mut dyn Migration,
     ) -> Result<(), StoreError> {
-        let active = self.active(id)?.ok_or(StoreError::NotInstalled)?;
-        if !active.confirmed {
-            return Err(StoreError::Unconfirmed);
+        match self.active(id) {
+            Ok(None) => return Err(StoreError::NotInstalled),
+            Ok(Some(active)) if !active.confirmed => return Err(StoreError::Unconfirmed),
+            Ok(Some(_)) | Err(StoreError::Corrupted(_)) => {}
+            Err(error) => return Err(error),
         }
-        check_unused(&self.installed()?, id)?;
+        check_unused(&self.records()?, id)?;
         self.run(id, &Journal::Uninstall, migration)
     }
 
@@ -531,14 +682,18 @@ impl PackageStore {
     }
 
     /// Finishes or undoes interrupted operations. Safe to repeat. Returns the
-    /// modules that could not be recovered; the others stay usable.
+    /// modules that are damaged or could not be recovered; the others stay
+    /// usable.
     pub fn recover(
         &mut self,
         migration: &mut dyn Migration,
     ) -> Result<Vec<(ModuleId, StoreError)>, StoreError> {
         let mut failed = Vec::new();
         for id in self.module_ids()? {
-            if let Err(error) = self.recover_module(&id, migration) {
+            let result = self
+                .recover_module(&id, migration)
+                .and_then(|()| self.read_record::<Active>(&id, "active.json"));
+            if let Err(error) = result {
                 failed.push((id, error));
             }
         }
@@ -570,8 +725,22 @@ impl PackageStore {
         id: &ModuleId,
         migration: &mut dyn Migration,
     ) -> Result<(), StoreError> {
-        let Some(mut journal) = self.read_record::<Journal>(id, "journal.json")? else {
-            return Ok(());
+        let dir = self.module_dir(id);
+        let active_path = dir.join("active.json");
+        let journal_path = dir.join("journal.json");
+        let mut journal = match self.read_record::<Journal>(id, "journal.json") {
+            Ok(Some(journal)) => journal,
+            Ok(None) => return Ok(()),
+            Err(error @ StoreError::Corrupted(_)) => {
+                // Nobody knows how far the operation got, so the record cannot
+                // be trusted either. Damage it, then drop the journal.
+                if active_path.try_exists()? {
+                    fsutil::write_atomic(&active_path, b"")?;
+                }
+                fsutil::remove_file(&journal_path)?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
         };
         if let Journal::Verified { step, .. }
         | Journal::Confirm { step }
@@ -580,9 +749,16 @@ impl PackageStore {
             step.module = id.clone();
             step.data_dir = self.data_dir(id);
         }
-        let dir = self.module_dir(id);
-        let active_path = dir.join("active.json");
-        let mut active = self.read_record::<Active>(id, "active.json")?;
+        let (mut active, damaged) = match self.read_record::<Active>(id, "active.json") {
+            Ok(active) => (active, false),
+            Err(StoreError::Corrupted(_)) => (None, true),
+            Err(error) => return Err(error),
+        };
+        if damaged && matches!(journal, Journal::Confirm { .. } | Journal::Rollback { .. }) {
+            // Leave data and snapshot alone; the module needs a repair.
+            fsutil::remove_file(&journal_path)?;
+            return Err(StoreError::Corrupted(id.clone()));
+        }
         match journal {
             Journal::Staging => {}
             Journal::Verified { step, to } => {
@@ -628,7 +804,11 @@ impl PackageStore {
             }
             Journal::Uninstall => {
                 failpoint("uninstall.journal")?;
-                if let Some(removed) = active.take() {
+                if damaged {
+                    self.retain_salvaged(id)?;
+                    failpoint("uninstall.retained")?;
+                    fsutil::remove_file(&active_path)?;
+                } else if let Some(removed) = active.take() {
                     self.write_record(id, "retained.json", &removed.current)?;
                     failpoint("uninstall.retained")?;
                     fsutil::remove_file(&active_path)?;
@@ -642,10 +822,16 @@ impl PackageStore {
                 fsutil::remove_file(&dir.join("retained.json"))?;
             }
         }
-        // Re-read: the sweep must follow what is on disk.
-        let active = self.read_record::<Active>(id, "active.json")?;
-        self.sweep(id, active.as_ref());
-        fsutil::remove_file(&dir.join("journal.json"))?;
+        // Re-read: the sweep must follow what is on disk. The versions of a
+        // damaged module are all kept, for repair.
+        match self.read_record::<Active>(id, "active.json") {
+            Ok(active) => self.sweep(id, active.as_ref()),
+            Err(StoreError::Corrupted(_)) => {
+                let _ = fsutil::remove_dir(&dir.join("staging"));
+            }
+            Err(error) => return Err(error),
+        }
+        fsutil::remove_file(&journal_path)?;
         Ok(())
     }
 
@@ -687,17 +873,20 @@ fn check_usable(id: &ModuleId) -> Result<(), StoreError> {
     }
 }
 
+/// Every version a module may come to run: the current one and, until it is
+/// confirmed, the one it can be rolled back to.
+fn versions(active: &Active) -> impl Iterator<Item = &Installed> {
+    std::iter::once(&active.current).chain(&active.previous)
+}
+
 fn check_dependents(
-    installed: &BTreeMap<ModuleId, Installed>,
+    records: &BTreeMap<ModuleId, Active>,
     id: &ModuleId,
     version: &Version,
 ) -> Result<(), StoreError> {
-    let broken = installed.iter().find(|(other, record)| {
+    let broken = records.iter().find(|(other, record)| {
         *other != id
-            && record
-                .dependencies
-                .get(id)
-                .is_some_and(|r| !r.matches(version))
+            && versions(record).any(|v| v.dependencies.get(id).is_some_and(|r| !r.matches(version)))
     });
     match broken {
         Some((other, _)) => Err(StoreError::RequiredBy(other.clone())),
@@ -705,14 +894,10 @@ fn check_dependents(
     }
 }
 
-fn check_unused(
-    installed: &BTreeMap<ModuleId, Installed>,
-    id: &ModuleId,
-) -> Result<(), StoreError> {
-    match installed
-        .iter()
-        .find(|(other, r)| *other != id && r.dependencies.contains_key(id))
-    {
+fn check_unused(records: &BTreeMap<ModuleId, Active>, id: &ModuleId) -> Result<(), StoreError> {
+    match records.iter().find(|(other, record)| {
+        *other != id && versions(record).any(|v| v.dependencies.contains_key(id))
+    }) {
         Some((other, _)) => Err(StoreError::RequiredBy(other.clone())),
         None => Ok(()),
     }

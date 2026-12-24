@@ -30,6 +30,9 @@ pub enum ResolveError {
     },
     #[error("dependency cycle through {0}")]
     Cycle(ModuleId),
+    /// What is installed is revoked and nothing newer can replace it.
+    #[error("{0} {1} is revoked and has no replacement")]
+    Revoked(ModuleId, Version),
     /// The catalog does not list dependencies, so the caller has to download
     /// this release, read its verified manifest and resolve again.
     #[error("dependencies of {0} {1} are not known yet")]
@@ -40,6 +43,8 @@ pub enum ResolveError {
 pub struct UpdateCheck {
     pub status: UpdateStatus,
     pub target: Option<Version>,
+    /// Why the installed version is revoked. It must not run.
+    pub revoked: Option<String>,
 }
 
 impl TrustStore {
@@ -51,9 +56,11 @@ impl TrustStore {
         environment: &Environment,
         now: SystemTime,
     ) -> UpdateCheck {
+        let revoked = self.revocation(module, installed).map(|r| r.reason.clone());
         let unknown = UpdateCheck {
             status: UpdateStatus::Unknown,
             target: None,
+            revoked: revoked.clone(),
         };
         let Ok(catalog) = self.current_catalog(now) else {
             return unknown;
@@ -67,12 +74,18 @@ impl TrustStore {
             .filter(newer);
         let status = if target.is_some() {
             UpdateStatus::Available
-        } else if (entry.releases.iter()).any(|r| r.version.pre.is_empty() && newer(&r.version)) {
+        } else if revoked.is_some()
+            || (entry.releases.iter()).any(|r| r.version.pre.is_empty() && newer(&r.version))
+        {
             UpdateStatus::Blocked
         } else {
             UpdateStatus::Current
         };
-        UpdateCheck { status, target }
+        UpdateCheck {
+            status,
+            target,
+            revoked,
+        }
     }
 }
 
@@ -175,7 +188,8 @@ impl Planner<'_> {
             };
         }
         let current = self.installed.get(module);
-        let fits = current.filter(|c| range.matches(&c.version));
+        let revoked = current.filter(|c| self.catalog.revocation(module, &c.version).is_some());
+        let fits = current.filter(|c| range.matches(&c.version) && revoked.is_none());
         let newest = best_release(self.catalog, module, range, self.environment)
             .map(|r| &r.version)
             .filter(|v| current.is_none_or(|c| v.cmp_precedence(&c.version) == Ordering::Greater));
@@ -190,6 +204,10 @@ impl Planner<'_> {
                 (newest.clone(), needs, true)
             }
             (_, None) => {
+                if let Some(revoked) = revoked {
+                    let version = revoked.version.clone();
+                    return Err(ResolveError::Revoked(module.clone(), version));
+                }
                 return Err(ResolveError::Unsatisfiable(module.clone(), range.clone()));
             }
         };

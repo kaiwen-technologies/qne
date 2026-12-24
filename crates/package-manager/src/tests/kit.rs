@@ -270,10 +270,23 @@ impl Registry {
         trust
     }
 
-    pub fn authorize(&self, package: &Package) -> Authorized {
+    /// A trust store that offers `package`, and the authorization from it.
+    pub fn offer(&self, package: &Package) -> Offer {
         let dir = tempfile::tempdir().unwrap();
-        authorize(&self.trust(dir.path(), 1, &[package]), package)
+        let trust = self.trust(dir.path(), 1, &[package]);
+        let release = authorize(&trust, package);
+        Offer {
+            release,
+            trust,
+            _dir: dir,
+        }
     }
+}
+
+pub struct Offer {
+    pub release: Authorized,
+    pub trust: TrustStore,
+    _dir: tempfile::TempDir,
 }
 
 pub fn authorize(trust: &TrustStore, package: &Package) -> Authorized {

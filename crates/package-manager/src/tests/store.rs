@@ -27,9 +27,20 @@ impl World {
 
     fn install(&mut self, spec: &Spec) -> Result<Installed, StoreError> {
         let package = spec.package();
-        let release = self.registry.authorize(&package);
-        self.store
-            .install(&release, &package.bytes[..], now(), &mut Data)
+        let offer = self.registry.offer(&package);
+        self.store.install(
+            &offer.release,
+            &offer.trust,
+            &package.bytes[..],
+            now(),
+            &mut Data,
+        )
+    }
+
+    fn rollback(&mut self, module: &str) -> Result<(), StoreError> {
+        let package = Spec::new("community.unrelated", "1.0.0").package();
+        let offer = self.registry.offer(&package);
+        self.store.rollback(&id(module), &offer.trust, &mut Data)
     }
 
     fn add(&mut self, spec: &Spec) {
@@ -83,7 +94,7 @@ fn install_update_confirm_rollback_uninstall() {
         Err(StoreError::Unconfirmed)
     ));
 
-    w.store.rollback(&id(A), &mut Data).unwrap();
+    w.rollback(A).unwrap();
     assert_eq!(w.version(A).as_deref(), Some("1.0.0"));
     assert_eq!(w.data(A), "1.0.0 1");
     assert!(page(&w, A).contains("1.0.0"));
@@ -92,10 +103,7 @@ fn install_update_confirm_rollback_uninstall() {
     w.add(&a("1.1.0"));
     assert!(!w.store.package_dir(&id(A), &first).exists());
     assert!(!w.store.data_dir(&id(A)).join(SNAPSHOT).exists());
-    assert!(matches!(
-        w.store.rollback(&id(A), &mut Data),
-        Err(StoreError::NothingPending)
-    ));
+    assert!(matches!(w.rollback(A), Err(StoreError::NothingPending)));
     assert!(matches!(
         w.store.delete_data(&id(A), &mut Data),
         Err(StoreError::StillInstalled)
@@ -112,7 +120,7 @@ fn install_update_confirm_rollback_uninstall() {
 fn rolling_back_a_first_install_removes_it() {
     let mut w = World::new();
     w.install(&a("1.0.0")).unwrap();
-    w.store.rollback(&id(A), &mut Data).unwrap();
+    w.rollback(A).unwrap();
     assert_eq!(w.version(A), None);
     assert_eq!(w.data(A), "");
 }
@@ -136,10 +144,16 @@ fn a_reinstall_migrates_from_the_retained_version() {
     w.add(&a("1.0.0"));
     w.store.uninstall(&id(A), &mut Data).unwrap();
     let package = a("1.0.0").package();
-    let release = w.registry.authorize(&package);
+    let offer = w.registry.offer(&package);
     let mut spy = Spy(vec![]);
     w.store
-        .install(&release, &package.bytes[..], now(), &mut spy)
+        .install(
+            &offer.release,
+            &offer.trust,
+            &package.bytes[..],
+            now(),
+            &mut spy,
+        )
         .unwrap();
     assert_eq!(spy.0, [Some(("1.0.0".parse().unwrap(), 1))]);
 }
@@ -148,21 +162,27 @@ fn a_reinstall_migrates_from_the_retained_version() {
 fn package_must_match_the_catalog() {
     let mut w = World::new();
     let package = a("1.0.0").package();
-    let release = w.registry.authorize(&package);
+    let offer = w.registry.offer(&package);
     let mut altered = package.bytes.clone();
     altered[40] ^= 1;
     let mut longer = package.bytes.clone();
     longer.push(0);
     for bytes in [&altered[..], &longer, &package.bytes[1..], &[]] {
         assert!(matches!(
-            w.store.install(&release, bytes, now(), &mut Data),
+            w.store
+                .install(&offer.release, &offer.trust, bytes, now(), &mut Data),
             Err(StoreError::Digest)
         ));
     }
     assert!(matches!(
-        w.store
-            .install(&release, &package.bytes[..], later(), &mut Data),
-        Err(StoreError::AuthorizationExpired)
+        w.store.install(
+            &offer.release,
+            &offer.trust,
+            &package.bytes[..],
+            later(),
+            &mut Data
+        ),
+        Err(StoreError::Trust(crate::TrustError::RootExpired))
     ));
     assert_eq!(w.version(A), None);
     assert_eq!(w.data(A), "");
@@ -221,7 +241,7 @@ fn install_listed(
         .ok()?;
     Some(
         w.store
-            .install(&authorized, &package.bytes[..], now(), &mut Data),
+            .install(&authorized, &trust, &package.bytes[..], now(), &mut Data),
     )
 }
 
@@ -251,10 +271,15 @@ fn a_bad_manifest_or_archive_leaves_the_old_version() {
     ));
     let mut package = a("2.0.0").package();
     package.bytes = zip(&[Entry::new("../x", b"x")]);
-    let release = w.registry.authorize(&package);
+    let offer = w.registry.offer(&package);
     assert!(matches!(
-        w.store
-            .install(&release, &package.bytes[..], now(), &mut Data),
+        w.store.install(
+            &offer.release,
+            &offer.trust,
+            &package.bytes[..],
+            now(),
+            &mut Data
+        ),
         Err(StoreError::Archive(_))
     ));
     assert_eq!(w.version(A).as_deref(), Some("1.0.0"));
@@ -373,11 +398,15 @@ fn disk_full_at_any_install_step() {
             let mut w = World::new();
             w.add(&a("1.0.0"));
             let package = a("2.0.0").package();
-            let release = w.registry.authorize(&package);
+            let offer = w.registry.offer(&package);
             failpoints::arm(step, nth, Action::Fail);
-            let result = w
-                .store
-                .install(&release, &package.bytes[..], now(), &mut Data);
+            let result = w.store.install(
+                &offer.release,
+                &offer.trust,
+                &package.bytes[..],
+                now(),
+                &mut Data,
+            );
             assert!(!failpoints::disarm(), "{step} {nth} was not reached");
             let committed = matches!(step, "install.activated" | "install.cleaned");
             assert_eq!(result.is_ok(), committed, "{step} {nth}");
@@ -416,6 +445,8 @@ fn damaged_records_are_errors() {
     w.add(&a("1.0.0"));
     let record: &Path = &w.dir.path().join("modules").join(A).join("active.json");
     fs::write(record, "{").unwrap();
-    assert!(matches!(w.store.active(&id(A)), Err(StoreError::Io(_))));
-    assert!(w.install(&a("2.0.0")).is_err());
+    assert!(matches!(
+        w.store.active(&id(A)),
+        Err(StoreError::Corrupted(_))
+    ));
 }

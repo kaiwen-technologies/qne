@@ -273,7 +273,7 @@ fn index(file: &mut File, limits: &Limits) -> Result<Vec<Entry>, ArchiveError> {
             data_offset: 0,
             name,
         };
-        if entry.directory && (entry.size != 0 || entry.crc != 0) {
+        if entry.directory && (entry.size != 0 || entry.compressed != 0 || entry.crc != 0) {
             return Err(Format("directory entry with content"));
         }
         if entry.method == 0 && entry.compressed != entry.size {

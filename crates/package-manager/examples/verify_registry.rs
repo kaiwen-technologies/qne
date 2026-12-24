@@ -61,7 +61,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             let authorized = trust.authorize(&module.id, &release.version, &environment, now)?;
             let name = format!("{}-{}.wmod", module.id, release.version);
             let package = File::open(input.join(name))?;
-            store.install(&authorized, package, now, &mut NoData)?;
+            store.install(&authorized, &trust, package, now, &mut NoData)?;
             store.confirm(&module.id, &mut NoData)?;
             let active = store.active(&module.id)?.ok_or("not active")?;
             println!("{} {} active", module.id, active.current.version);

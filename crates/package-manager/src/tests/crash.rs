@@ -53,6 +53,7 @@ fn store(dir: &Path) -> PackageStore {
 /// What the parent leaves on disk for the child to install.
 struct Inputs {
     release: Authorized,
+    trust: TrustStore,
     bytes: Vec<u8>,
 }
 
@@ -67,6 +68,7 @@ fn inputs(dir: &Path, version: &str) -> Inputs {
         release: trust
             .authorize(&id, &version.parse().unwrap(), &environment(), now())
             .unwrap(),
+        trust,
         bytes: fs::read(dir.join(format!("{version}.wmod"))).unwrap(),
     }
 }
@@ -74,7 +76,13 @@ fn inputs(dir: &Path, version: &str) -> Inputs {
 fn install(store: &mut PackageStore, dir: &Path, version: &str) -> Result<(), StoreError> {
     let inputs = inputs(dir, version);
     store
-        .install(&inputs.release, &inputs.bytes[..], now(), &mut Data)
+        .install(
+            &inputs.release,
+            &inputs.trust,
+            &inputs.bytes[..],
+            now(),
+            &mut Data,
+        )
         .map(drop)
 }
 
@@ -85,7 +93,10 @@ fn run(op: Op, dir: &Path) -> Result<(), StoreError> {
         Op::FirstInstall => install(&mut store, dir, "1.0.0"),
         Op::Update => install(&mut store, dir, "2.0.0"),
         Op::Confirm => store.confirm(&id, &mut Data),
-        Op::Rollback | Op::RollbackFirst => store.rollback(&id, &mut Data),
+        Op::Rollback | Op::RollbackFirst => {
+            let trust = inputs(dir, "1.0.0").trust;
+            store.rollback(&id, &trust, &mut Data)
+        }
         Op::Uninstall => store.uninstall(&id, &mut Data),
         Op::DeleteData => store.delete_data(&id, &mut Data),
         Op::Recover => {
