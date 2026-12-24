@@ -24,7 +24,7 @@ export interface Overview {
 }
 
 /** Why a change was refused. */
-export type Refusal = "open" | "required" | "rejected" | "failed";
+export type Refusal = "open" | "required" | "rejected" | "stuck" | "failed";
 
 export const listModules = () => invoke<Overview>("list_modules");
 export const openModule = (id: string) =>
@@ -38,7 +38,7 @@ export const undoUpdate = (id: string) => invoke<void>("undo_update", { id });
 export const uninstallModule = (id: string) => invoke<void>("uninstall_module", { id });
 
 export function refusal(error: unknown): Refusal {
-  const known: unknown[] = ["open", "required", "rejected"];
+  const known: unknown[] = ["open", "required", "rejected", "stuck"];
   return known.includes(error) ? (error as Refusal) : "failed";
 }
 

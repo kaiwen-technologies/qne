@@ -140,6 +140,23 @@ const scenarios = {
     });
   },
 
+  /** An update that cannot run, over a version that was withdrawn: only removing it is left. */
+  async stuck(port) {
+    const { registry, env } = prepare();
+    await run(exe, port, env, async (shell) => {
+      const { has, act } = drive(shell, port);
+      await act("Install test.one", "status", "was installed");
+      const runtime = { tier: "declarative", entrypoint: "ui/index.html" };
+      registry.add(ONE, "1.1.0", { manifest: { runtime } });
+      registry.publish({ revocations: [[ONE, "=1.0.0"]] });
+      await act("Check for updates", "status", "up to date");
+      await act("Update test.one to 1.1.0", "alert", "cannot run");
+      // The update was neither kept nor undone, and does not have to be.
+      await act("Uninstall test.one", "status", "was uninstalled");
+      assert.ok(await has("Install test.one"));
+    });
+  },
+
   async refusals(port) {
     const { registry, env } = prepare();
     await run(exe, port, env, async (shell) => {

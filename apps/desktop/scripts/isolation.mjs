@@ -8,7 +8,7 @@ import { connect as connectTcp, createServer } from "node:net";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { connect, HEADING, run, targets, temporaryDirectory, until } from "./app.mjs";
+import { attach, connect, HEADING, run, targets, temporaryDirectory, until } from "./app.mjs";
 
 const [exe, ...chosen] = process.argv.slice(2);
 const modules = join(import.meta.dirname, "../tests/modules");
@@ -35,6 +35,22 @@ const click = (shell, name) =>
     .find((button) => button.textContent === "${name}").click()`);
 const alert = (shell) => shell.evaluate("document.querySelector('[role=alert]')?.textContent");
 const frames = async (port) => (await targets(port)).filter((t) => t.type === "iframe");
+
+/** The process IDs of all renderers. */
+async function renderers(port) {
+  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const browser = await attach(version.webSocketDebuggerUrl);
+  const { processInfo } = await browser.send("SystemInfo.getProcessInfo");
+  return processInfo.filter((p) => p.type === "renderer").map((p) => p.id);
+}
+
+const running = (pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
 
 async function open(shell, port, id) {
   await until("the module list", () =>
@@ -258,9 +274,14 @@ async function closes(port, id, message) {
     await shell.evaluate(`{ let last = performance.now(); window.longest = 0;
       setInterval(() => { const now = performance.now();
         window.longest = Math.max(window.longest, now - last); last = now; }, 10); }`);
+    const before = await renderers(port);
     const started = Date.now();
     await click(shell, id);
+    const hangs = id === "test.hung";
+    if (hangs) await connect(port, "iframe", `qne-module.${id}.i1.`);
+    const own = hangs ? (await renderers(port)).filter((pid) => !before.includes(pid)) : [];
     const text = await until(`${id} is closed`, () => alert(shell));
+    const closed = Date.now();
     assert.ok(text.includes(message), text);
     await until("its frame is gone", async () => (await frames(port)).length === 0);
     const longest = Math.round(await shell.evaluate("window.longest"));
@@ -268,8 +289,12 @@ async function closes(port, id, message) {
       `${id}: closed after ${Date.now() - started} ms, longest shell pause ${longest} ms`,
     );
     assert.ok(longest < 1000, "the shell stayed responsive");
-    if (id === "test.hung") {
-      // It gets a new process, so the one that still hangs does not stand in its way.
+    if (hangs) {
+      assert.ok(own.length > 0, "the module has a process");
+      const ended = () => !own.some(running) && Date.now();
+      const took = (await until("the process has ended", ended)) - closed;
+      console.log(`${id}: process ended ${took} ms after closing`);
+      assert.ok(took < 5000, "the process does not outlive its module for long");
       await click(shell, "Try again");
       await connect(port, "iframe", `qne-module.${id}.i2.`);
     }

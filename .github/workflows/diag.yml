@@ -28,9 +28,6 @@ jobs:
         run: |
           E=target/release/qne-desktop.exe
           powershell -NoProfile -Command "Get-ChildItem 'C:/Program Files (x86)/Microsoft/EdgeWebView/Application' | Select-Object -ExpandProperty Name"
-          for m in infos open later load; do for v in small hung tight; do
-            echo "== $m $v"
-            export QNE_DIAG=$m QNE_DIAG_LOG="$(cygpath -w "$PWD/$m-$v.log")"
-            timeout 75 node diag/flood.mjs $E $v 9400 2>&1 | grep -E "^$v |timed out" | grep -vE 'targets .* in [0-9]{1,2}$' | cut -c1-420 || true
-            cat $m-$v.log || true
-          done; done
+          for i in 1 2 3; do node apps/desktop/scripts/isolation.mjs $E 2>&1 | grep -E 'closed after|ended|: passed|FAILED|    at ' || true; echo --; done
+          for i in 1 2; do node apps/desktop/scripts/packages.mjs $E 2>&1 || true; done
+          for v in small tight; do timeout 75 node diag/flood.mjs $E $v 9400 2>&1 | grep -E "^$v " | cut -c1-300 || true; done

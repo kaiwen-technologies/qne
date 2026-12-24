@@ -85,15 +85,13 @@ pub fn open_module(
     modules: State<'_, Modules>,
     id: ModuleId,
 ) -> Result<Opened, &'static str> {
-    memory_guard::diag("open_module");
-    if memory_guard::mode("infos") {
-        memory_guard::infos(&window);
-    } else if !memory_guard::mode("later") {
-        memory_guard::refresh(&window);
-    }
     let opened = modules.open(&id).ok_or("not installed")?;
-    memory_guard::watch(window.app_handle().clone(), opened.instance);
-    Ok(opened)
+    if memory_guard::watch(&window, opened.instance) {
+        Ok(opened)
+    } else {
+        modules.close(opened.instance);
+        Err("not limited")
+    }
 }
 
 #[tauri::command]
@@ -134,6 +132,10 @@ impl Modules {
 
     fn close(&self, instance: u64) {
         self.lock().modules.remove(&instance);
+    }
+
+    pub fn newest(&self) -> Option<u64> {
+        self.lock().modules.keys().next_back().copied()
     }
 
     pub fn is_current(&self, instance: u64) -> bool {

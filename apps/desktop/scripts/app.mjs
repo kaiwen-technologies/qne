@@ -52,7 +52,12 @@ export async function connect(port, type, host) {
   const target = await until(`a ${type} at ${host}`, async () =>
     (await targets(port)).find((t) => t.type === type && t.url.includes(host)),
   );
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  return attach(target.webSocketDebuggerUrl);
+}
+
+/** Speaks the DevTools protocol with one target. */
+export async function attach(url) {
+  const socket = new WebSocket(url);
   await new Promise((resolve, reject) => {
     socket.onopen = resolve;
     socket.onerror = reject;
