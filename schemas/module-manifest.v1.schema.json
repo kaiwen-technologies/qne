@@ -1,0 +1,304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kaiwen-technologies/qne/schemas/module-manifest.v1.schema.json",
+  "title": "Qne module manifest v1 (draft)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "publisher",
+    "version",
+    "nameKey",
+    "icon",
+    "sdkRange",
+    "coreRange",
+    "platforms",
+    "runtime"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "#/$defs/moduleId"
+    },
+    "publisher": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+    },
+    "version": {
+      "$ref": "#/$defs/version"
+    },
+    "nameKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "icon": {
+      "$ref": "#/$defs/path"
+    },
+    "sdkRange": {
+      "$ref": "#/$defs/range"
+    },
+    "coreRange": {
+      "$ref": "#/$defs/range"
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "windows-x64",
+          "windows-arm64"
+        ]
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tier",
+        "entrypoint"
+      ],
+      "properties": {
+        "tier": {
+          "enum": [
+            "declarative",
+            "isolated",
+            "trusted"
+          ]
+        },
+        "entrypoint": {
+          "$ref": "#/$defs/path"
+        }
+      }
+    },
+    "dependencies": {
+      "$ref": "#/$defs/dependencyMap"
+    },
+    "optionalIntegrations": {
+      "$ref": "#/$defs/dependencyMap"
+    },
+    "permissions": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "capability",
+          "reasonKey"
+        ],
+        "properties": {
+          "capability": {
+            "enum": [
+              "storage.module",
+              "notifications.show",
+              "clipboard.read",
+              "clipboard.write",
+              "network.fetch",
+              "jobs.enqueue"
+            ]
+          },
+          "reasonKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "hosts": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "maxLength": 253
+            }
+          }
+        }
+      }
+    },
+    "activationEvents": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "string",
+        "pattern": "^on(Route|Action|Widget):[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*){2,}$"
+      }
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "routes": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "path",
+              "titleKey"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/contributionId"
+              },
+              "parentId": {
+                "$ref": "#/$defs/contributionId"
+              },
+              "path": {
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^/[a-z0-9/:_-]*$"
+              },
+              "titleKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "aliases": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+                },
+                "additionalProperties": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                }
+              }
+            }
+          }
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "titleKey",
+              "parameters",
+              "risk"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/contributionId"
+              },
+              "titleKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "aliases": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+                },
+                "additionalProperties": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                }
+              },
+              "parameters": {
+                "type": "object"
+              },
+              "risk": {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ]
+              },
+              "requiresConfirmation": {
+                "type": "boolean"
+              },
+              "undoActionId": {
+                "$ref": "#/$defs/contributionId"
+              }
+            }
+          }
+        },
+        "widgets": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "titleKey"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/contributionId"
+              },
+              "titleKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            }
+          }
+        }
+      }
+    },
+    "dataSchemaVersion": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    }
+  },
+  "$defs": {
+    "moduleId": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
+    },
+    "contributionId": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*){2,}$"
+    },
+    "path": {
+      "type": "string",
+      "maxLength": 240,
+      "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+    },
+    "range": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[0-9<>=^~]"
+    },
+    "dependencyMap": {
+      "type": "object",
+      "maxProperties": 64,
+      "propertyNames": {
+        "$ref": "#/$defs/moduleId"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/range"
+      }
+    }
+  }
+}

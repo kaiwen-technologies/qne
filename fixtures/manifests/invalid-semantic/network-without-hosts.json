@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "official.notes-lite",
+  "publisher": "qne-official",
+  "version": "1.2.0-beta.1",
+  "nameKey": "module.name",
+  "icon": "store/icon.png",
+  "sdkRange": "^0.1",
+  "coreRange": ">=0.1.0, <0.2.0",
+  "platforms": [
+    "windows-x64"
+  ],
+  "runtime": {
+    "tier": "isolated",
+    "entrypoint": "ui/index.html"
+  },
+  "dependencies": {
+    "official.counter": "^1.0"
+  },
+  "permissions": [
+    {
+      "capability": "storage.module",
+      "reasonKey": "permission.storage"
+    },
+    {
+      "capability": "network.fetch",
+      "reasonKey": "permission.network"
+    }
+  ],
+  "activationEvents": [
+    "onRoute:official.notes-lite.home",
+    "onAction:official.notes-lite.note.create"
+  ],
+  "contributes": {
+    "routes": [
+      {
+        "id": "official.notes-lite.home",
+        "path": "/",
+        "titleKey": "route.home",
+        "aliases": {
+          "tr": [
+            "Notlarım"
+          ],
+          "en": [
+            "My notes"
+          ]
+        }
+      },
+      {
+        "id": "official.notes-lite.note",
+        "parentId": "official.notes-lite.home",
+        "path": "/note/:id",
+        "titleKey": "route.note"
+      }
+    ],
+    "actions": [
+      {
+        "id": "official.notes-lite.note.create",
+        "titleKey": "action.create",
+        "parameters": {
+          "type": "object"
+        },
+        "risk": "low"
+      },
+      {
+        "id": "official.notes-lite.note.delete",
+        "titleKey": "action.delete",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          }
+        },
+        "risk": "high",
+        "requiresConfirmation": true,
+        "undoActionId": "official.notes-lite.note.restore"
+      },
+      {
+        "id": "official.notes-lite.note.restore",
+        "titleKey": "action.restore",
+        "parameters": {
+          "type": "object"
+        },
+        "risk": "low"
+      }
+    ],
+    "widgets": [
+      {
+        "id": "official.notes-lite.recent",
+        "titleKey": "widget.recent"
+      }
+    ]
+  },
+  "dataSchemaVersion": 2
+}

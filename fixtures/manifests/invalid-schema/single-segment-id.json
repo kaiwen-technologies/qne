@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "counter",
+  "publisher": "qne-official",
+  "version": "1.0.0",
+  "nameKey": "module.name",
+  "icon": "store/icon.png",
+  "sdkRange": "^0.1",
+  "coreRange": ">=0.1.0, <0.2.0",
+  "platforms": [
+    "windows-x64"
+  ],
+  "runtime": {
+    "tier": "isolated",
+    "entrypoint": "ui/index.html"
+  }
+}
