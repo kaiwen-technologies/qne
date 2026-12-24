@@ -3,5 +3,6 @@
 mod id;
 pub mod manifest;
 pub mod module_state;
+mod unique_keys;
 
 pub use id::{ContributionId, IdError, ModuleId};

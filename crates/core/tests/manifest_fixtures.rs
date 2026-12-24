@@ -55,3 +55,41 @@ fn semantic_errors_fail_in_rust() {
         assert!(Manifest::from_json(&bytes).is_err(), "Rust accepted {name}");
     }
 }
+
+/// A repeated key would let two parsers read one signed manifest differently.
+/// JSON Schema cannot see it: the input is already a map by then.
+#[test]
+fn duplicate_object_keys_are_rejected() {
+    let base =
+        String::from_utf8(fs::read(root().join("fixtures/manifests/valid/full.json")).unwrap())
+            .unwrap();
+    let base =
+        serde_json::to_string(&serde_json::from_str::<serde_json::Value>(&base).unwrap()).unwrap();
+    Manifest::from_json(base.as_bytes()).unwrap();
+    // Every object in the manifest, the maps and free-form schemas included:
+    // repeat its first member, also spelled with an escape.
+    let mut checked = 0;
+    for (at, _) in base.match_indices('{') {
+        let rest = &base[at + 1..];
+        if !rest.starts_with('"') {
+            continue;
+        }
+        let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+        let key = stream.next().unwrap().unwrap();
+        let after_key = &rest[stream.byte_offset() + 1..];
+        let mut values =
+            serde_json::Deserializer::from_str(after_key).into_iter::<serde_json::Value>();
+        let value = values.next().unwrap().unwrap();
+        let escaped = format!("\\u{:04x}{}", key.as_bytes()[0], &key[1..]);
+        for spelling in [key.as_str(), escaped.as_str()] {
+            let twice = format!("{}\"{spelling}\":{value},{rest}", &base[..=at]);
+            let error = Manifest::from_json(twice.as_bytes()).err();
+            assert!(
+                error.is_some_and(|e| e.to_string().contains("duplicate")),
+                "{key} at {at} was accepted twice"
+            );
+        }
+        checked += 1;
+    }
+    assert!(checked > 10, "only {checked} objects");
+}
