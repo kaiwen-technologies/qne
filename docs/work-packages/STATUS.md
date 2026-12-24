@@ -2,15 +2,53 @@
 
 The single source of truth for progress. States: not started, in progress, blocked, evidence recorded, closed. Only the owner closes a work package or gate.
 
+Last updated: 2026-12-24. All evidence comes from draft pull requests; nothing is merged.
+
 | WP | State | Notes |
 |---|---|---|
-| WP-00 | in progress | [WP-00](WP-00.md) |
-| WP-01 to WP-09 | not started | |
+| WP-00 | in progress | [WP-00](WP-00.md). Spikes built; review fixes are open in storage, jobs and package trust |
+| WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; installer, signing, SBOM and dependency audit are not started |
+| WP-02 | not started | Libraries exist from G02 and G06; nothing is connected to the app |
+| WP-03 | not started | Libraries exist from G01 and G03; the app has no module host |
+| WP-04 | not started | The resolver exists from G08; the SDK does not |
+| WP-05 | not started | |
+| WP-06 | blocked | Real models need the owner's download approval. Model-free interfaces are not started |
+| WP-07 to WP-09 | not started | |
 
 ## Gates
 
+No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no human security review has taken place.
+
 | Gate | State | Evidence | Remaining |
 |---|---|---|---|
-| G01-G08 | in progress | - | see WP-00 |
-| G09-G13 | not started | - | not WP-00 blockers |
-| G14 | deferred | - | mobile and Company |
+| G01 | evidence recorded | [Isolation report](../reports/validation/module-isolation-2026-12-24.md), [ADR-0007](../adr/0007-module-isolation.md) | Memory exhaustion, clipboard, DNS and UI spoofing untested; independent review; owner accepts ADR-0007 |
+| G02 | in progress | [Storage report](../reports/validation/storage-2026-12-24.md), [ADR-0004](../adr/0004-encrypted-storage-and-key-recovery.md) | Review found four data-safety defects across storage and jobs, fixes under way; power loss and full disk; passphrase policy |
+| G03 | in progress | [Package trust report](../reports/validation/package-trust-2026-12-24.md), [ADR-0006](../adr/0006-package-trust-and-install.md) | Damaged snapshot index forces data deletion before reinstall; revocations are not sticky; fuzzing, power loss, concurrent processes |
+| G04 | in progress | Registry pull request 2: validators and a separate signing step | Upload, SBOM and provenance; the plan may not enforce branch and environment protection |
+| G05 | in progress | Both sample modules packed by the registry install in the package manager; a tampered one is refused | Module SDK; Store display fields missing from the catalog contract |
+| G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Event identity scope fix; worker loop; job purge |
+| G07 | in progress | Process-tree meter and first numbers in the isolation and WP-01 reports | Clean-machine baseline, soak and scale runs. The 100 MB background target is at risk: 5 modules used 130 MB |
+| G08 | in progress | Qore pull request 2: rule-based results only | Four low-risk wrong executions in 665 author commands; larger corpus; embedding accuracy is blocked on model approval |
+| G09 | blocked | - | Model download approval |
+| G10-G13 | not started | - | Not WP-00 blockers |
+| G14 | deferred | - | Mobile and Company |
+
+## Combined check
+
+All five Qne branches merged locally (`feat/wp-00-integration`, `1bd356d`), Windows 11, 2026-12-24:
+
+| Command | Result |
+|---|---|
+| `cargo test --workspace --locked` | 114 passed, 2 ignored (a crash-test child process and a fixture generator) |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
+| `cargo fmt --all --check` | clean |
+
+This predates the storage, jobs and package-trust fixes listed above and must be repeated after them.
+
+## Owner decisions
+
+1. Accept ADR-0003 to ADR-0007, or ask for changes.
+2. Recovery passphrase: required at profile creation or optional, and its minimum length.
+3. The first registry publisher entry, which needs the owner's numeric GitHub ID.
+4. Branch and environment protection for private repositories (GitHub plan).
+5. Later: license, model downloads.
