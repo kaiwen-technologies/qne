@@ -21,6 +21,9 @@ Use option 2 for the spike, keeping field semantics close enough to TUF to move 
 - Payload types: `application/vnd.qne.root.v1+json`, `application/vnd.qne.catalog.v1+json`.
 - Root lists keys and per-role thresholds. A new root must be exactly one version higher and signed by a threshold of both the old and the new root keys.
 - The catalog has a strictly checked `version` and `expiresAt`. A lower version is rejected. The same version with different bytes is rejected. An expired catalog can be browsed but not used for new installs.
+- **A new catalog role resets the floor** (TUF's rule). When a validated root update changes the catalog role's key set or threshold, the accepted catalog, its version floor and its content are forgotten; there is no catalog until one signed under the new role arrives. This is the recovery from a stolen catalog key that published a very high version. The root version is never reset. The client keeps root and catalog in one file replaced atomically, so no crash can apply one change without the other. A retired key must never be brought back: catalogs it signed would be acceptable again.
+- **Version ranges** (`sdkRange`, `coreRange`, `revocations[].versions`) use the syntax of Rust `semver`, restricted to comparators without wildcards or build metadata. A bare `1.2.3` means `^1.2.3`. **Published versions** are plain `x.y.z`. The registry enforces both. The client does not repeat these two checks: it never authorizes a prerelease and rejects two releases that differ only in build metadata.
+- **Duplicate JSON keys** should be rejected. The client rejects them in envelopes, root and catalog.
 - Each release lists `sha256`, `size` and `url`. A `.wmod` is a ZIP with `manifest.json` at its root; its digest covers the whole file.
 - Private keys never exist in any repository, client or build runner. Tests generate keys at run time.
 

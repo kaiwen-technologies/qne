@@ -9,3 +9,4 @@ Status: **Proposed** (needs evidence or approval), **Accepted** (reversible engi
 | [0001](0001-repository-and-merge-governance.md) | Repository and merge governance | Accepted |
 | [0002](0002-module-identity-and-manifest.md) | Module identity and manifest contract | Accepted |
 | [0003](0003-signed-metadata-and-package-trust.md) | Signed metadata and package trust | Proposed |
+| [0006](0006-package-trust-and-install.md) | Package verification, installation journal and TUF | Proposed |

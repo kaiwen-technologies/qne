@@ -34,7 +34,7 @@ It does not replace archive validation, installation or explicit revocation; tho
 
 Gaps that remain compared with TUF:
 
-- **Fast-forward.** The catalog version floor is never lowered, as ADR-0003 requires. Whoever holds the catalog key can publish a huge version, and rotating the key does not let clients accept normal versions again. Recommended amendment: reset the floor when a root update replaces the catalog keys, as TUF does.
+- **Fast-forward** is recovered as in TUF: a root update that changes the catalog role resets the version floor (ADR-0003). It needs the root keys and reaches only clients that fetch the new root, so an offline client stays stuck until it does. An app update that embeds a newer root applies the same rule, comparing only the stored and the embedded root.
 - **Freeze.** Only `expiresAt` limits how long an old catalog is served. There is no timestamp role, so the expiry must be short and the registry must re-sign on schedule.
 - **Clock.** Time is supplied by the caller; setting the clock back revives an expired catalog.
 

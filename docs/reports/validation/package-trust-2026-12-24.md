@@ -8,9 +8,9 @@ Date: 2026-12-24. Crate: `crates/package-manager`. Machine: Windows 11, Rust 1.9
 |---|---|
 | `cargo fmt --all --check` | clean |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
-| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 45 |
+| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 49 |
 
-`qne-package-manager`: 45 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
+`qne-package-manager`: 49 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
 
 ## Required evidence
 
@@ -19,15 +19,17 @@ Date: 2026-12-24. Crate: `crates/package-manager`. Machine: Windows 11, Rust 1.9
 | Bad signature, thresholds, duplicate signatures and keys | `tests/trust.rs` |
 | Key rotation: old and new threshold, version step, restart | `root_rotation` |
 | Expiry, rollback, same version with other bytes | `tests/trust.rs` |
+| Stolen catalog key: floor reset on a new catalog role, kept otherwise, online and by app update | `replacing_the_catalog_keys_recovers_from_a_stolen_key`, `the_floor_follows_the_catalog_role` |
+| Process killed before and after the single write of a root rotation | `a_crash_during_rotation_keeps_root_and_floor_together` |
 | Revocation | `revoked_prerelease_and_unknown_releases_are_not_authorized` |
 | Hostile archives, built in the test | `tests/archive.rs`, `tests/store.rs` |
 | Crash injection | `tests/crash.rs` |
 | Failed writes | `disk_full_at_any_install_step`, `a_write_that_fails_keeps_the_old_version`, `a_failed_write_keeps_the_old_metadata` |
-| Shared vectors | `fixtures/trust/vectors.json`, 18 cases |
+| Shared vectors | `fixtures/trust/vectors.json`, 22 cases |
 
 ## Crash injection
 
-A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data, snapshot) with the complete old or complete new state. 52 injected crashes:
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data, snapshot) with the complete old or complete new state. 52 injected crashes in package operations (the two of root rotation are listed above):
 
 | Operation | Crashes | Expected result |
 |---|---|---|
