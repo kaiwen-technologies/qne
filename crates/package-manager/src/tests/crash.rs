@@ -3,18 +3,21 @@
 
 use std::{
     collections::BTreeSet,
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
 
+use qne_core::ModuleId;
 use serde_json::json;
 
 use super::{
     failpoints::{self, Action, STEPS},
     kit::*,
 };
-use crate::{Authorized, Limits, PackageStore, StoreError, TrustStore, UnknownData};
+use crate::{
+    Authorized, Limits, Migration, MigrationStep, PackageStore, StoreError, TrustStore, UnknownData,
+};
 
 const MODULE: &str = "official.alpha";
 const VAR: &str = "QNE_CRASH";
@@ -52,9 +55,16 @@ enum Op {
     RetryDelete,
     /// Delete data when the index and the data record are damaged.
     DeleteDamaged,
+    /// Deletions with a snapshot that the hook holds outside the data folder:
+    /// one that works, one that cannot discard, the retry of that one, and
+    /// deleting again over a damaged record.
+    DeletePrivate,
+    KeptPrivate,
+    RetryPrivate,
+    ResolvePrivate,
 }
 
-const OPS: [Op; 21] = [
+const OPS: [Op; 25] = [
     Op::FirstInstall,
     Op::Update,
     Op::Confirm,
@@ -76,6 +86,10 @@ const OPS: [Op; 21] = [
     Op::StuckDelete,
     Op::RetryDelete,
     Op::DeleteDamaged,
+    Op::DeletePrivate,
+    Op::KeptPrivate,
+    Op::RetryPrivate,
+    Op::ResolvePrivate,
 ];
 
 const STUCK: Broken = Broken {
@@ -146,6 +160,14 @@ fn install(store: &mut PackageStore, dir: &Path, version: &str) -> Result<(), St
         .map(drop)
 }
 
+fn private(dir: &Path, discard: bool, list: bool) -> External {
+    External {
+        dir: dir.join("external"),
+        discard,
+        list,
+    }
+}
+
 fn run(op: Op, dir: &Path) -> Result<(), StoreError> {
     let mut store = store(dir);
     let id = id(MODULE);
@@ -188,6 +210,19 @@ fn run(op: Op, dir: &Path) -> Result<(), StoreError> {
             Ok(())
         }
         Op::DeleteDamaged => store.delete_data(&id, &mut Data),
+        Op::DeletePrivate | Op::ResolvePrivate => {
+            store.delete_data(&id, &mut private(dir, false, false))
+        }
+        Op::KeptPrivate => {
+            let result = store.delete_data(&id, &mut private(dir, true, false));
+            assert!(matches!(result, Err(StoreError::DeletionIncomplete { .. })));
+            Ok(())
+        }
+        Op::RetryPrivate => {
+            let failed = store.recover(&mut private(dir, false, false))?.failed;
+            assert!(failed.is_empty(), "{failed:?}");
+            Ok(())
+        }
         Op::UnpreservableRestore => {
             let result = store.restore_preserved(&id, 2, &mut Broken { ..UNPRESERVABLE });
             assert!(result.is_err());
@@ -553,8 +588,8 @@ fn delete_data() {
 
 const DELETE_STEPS: [&str; 4] = [
     "write.before-rename",
-    "delete.journal",
     "delete.marked",
+    "delete.discarded",
     "delete.data",
 ];
 
@@ -771,4 +806,174 @@ fn crash_during_recovery() {
             assert_eq!(observe(dir.path()), old, "{op:?} {step}");
         }
     }
+}
+
+/// The user's data, in the folder and in a snapshot that the hook holds outside
+/// it, with the module uninstalled.
+fn prepare_private(op: Op) -> tempfile::TempDir {
+    let dir = prepare(Op::Confirm);
+    let path = dir.path();
+    fs::create_dir(path.join("external")).unwrap();
+    let mut store = store(path);
+    let id = id(MODULE);
+    store.confirm(&id, &mut private(path, true, false)).unwrap();
+    store.uninstall(&id, &mut Data).unwrap();
+    fs::write(store.data_dir(&id).join(STATE), SECRET).unwrap();
+    fs::write(path.join("external/1"), SECRET).unwrap();
+    if matches!(op, Op::RetryPrivate | Op::ResolvePrivate) {
+        let result = store.delete_data(&id, &mut private(path, true, false));
+        assert!(result.is_err());
+    }
+    if op == Op::ResolvePrivate {
+        let module = path.join("store/modules").join(MODULE);
+        fs::write(module.join("deletion.json"), "damaged").unwrap();
+    }
+    dir
+}
+
+const SECRET: &str = "delete me";
+
+fn remains(store: &PackageStore, dir: &Path) -> bool {
+    store.data_dir(&id(MODULE)).join(STATE).exists()
+        || fs::read_dir(dir.join("external")).unwrap().count() > 0
+}
+
+/// [`External`] with a migration that keeps the data it finds, so that an
+/// install taking over old data shows.
+struct Keeps(External);
+
+impl Migration for Keeps {
+    fn list(&mut self, module: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>> {
+        self.0.list(module, data_dir)
+    }
+    fn preserve(&mut self, step: &MigrationStep) -> io::Result<()> {
+        self.0.preserve(step)
+    }
+    fn migrate(&mut self, _: &MigrationStep) -> io::Result<()> {
+        Ok(())
+    }
+    fn restore(&mut self, step: &MigrationStep) -> io::Result<()> {
+        self.0.restore(step)
+    }
+    fn discard(&mut self, step: &MigrationStep) -> io::Result<()> {
+        self.0.discard(step)
+    }
+}
+
+/// An install, plain or adopting, is refused or does not get the old data.
+fn refused_or_fresh(dir: &tempfile::TempDir, discard: bool, list: bool) {
+    for unknown in [UnknownData::Refuse, UnknownData::Adopt] {
+        let copy = duplicate(dir);
+        let inputs = inputs(copy.path(), "1.0.0");
+        let mut installing = store(copy.path());
+        let installed = installing.install_with(
+            &inputs.release,
+            &inputs.trust,
+            &inputs.bytes[..],
+            now(),
+            unknown,
+            &mut Keeps(private(copy.path(), discard, list)),
+        );
+        if installed.is_ok() {
+            let state = installing.data_dir(&id(MODULE)).join(STATE);
+            let state = fs::read_to_string(state).unwrap_or_default();
+            assert_ne!(state, SECRET, "data came back");
+        }
+    }
+}
+
+/// `requested` says whether the deletion was on record when the process died.
+fn check_deletion(dir: &tempfile::TempDir, requested: bool, discard: bool, list: bool) {
+    let path = dir.path();
+    let id = id(MODULE);
+    let mut hook = private(path, discard, list);
+    // Before recovery has had a chance to remove anything.
+    if requested && !discard && !list {
+        refused_or_fresh(dir, discard, list);
+    }
+    let mut store = store(path);
+    let failed = store.recover(&mut hook).unwrap().failed;
+    if !requested {
+        return;
+    }
+    // No report means nothing is left.
+    assert!(
+        !failed.is_empty() || !remains(&store, path),
+        "completion with data"
+    );
+    // Nothing that existed can be put back.
+    for snapshot in store.preserved(&id, &mut hook).unwrap_or_default() {
+        let restored = store.restore_preserved(&id, snapshot.number, &mut hook);
+        assert!(restored.is_err(), "restored {}", snapshot.number);
+    }
+    // Nor handed to a new install, however it asks.
+    refused_or_fresh(dir, discard, list);
+    // Deleting again, with a working hook, always gets there.
+    let mut working = private(path, false, false);
+    if store.active(&id).is_err() {
+        let _ = store.recover(&mut working);
+        store.uninstall(&id, &mut working).unwrap();
+    }
+    store.delete_data(&id, &mut working).unwrap();
+    assert!(!remains(&store, path), "completion with data");
+    assert!(store.recover(&mut working).unwrap().failed.is_empty());
+}
+
+/// Kills the process at every step of a deletion, then damages or removes each
+/// record in turn and lets recovery meet a hook that works or does not.
+#[test]
+fn no_crash_or_damage_completes_a_deletion_early_or_brings_data_back() {
+    const RECORDS: [&str; 6] = [
+        "active.json",
+        "retained.json",
+        "snapshots.json",
+        "sequence.json",
+        "deletion.json",
+        "journal.json",
+    ];
+    // Losing the deletion record itself loses the request.
+    let damage = (RECORDS.iter().map(|r| Some((*r, true))))
+        .chain(
+            (RECORDS.iter())
+                .filter(|r| **r != "deletion.json")
+                .map(|r| Some((*r, false))),
+        )
+        .chain([None])
+        .collect::<Vec<_>>();
+    let mut crashes = 0;
+    for op in [
+        Op::DeletePrivate,
+        Op::KeptPrivate,
+        Op::RetryPrivate,
+        Op::ResolvePrivate,
+    ] {
+        let template = prepare_private(op);
+        for step in STEPS {
+            for nth in 1.. {
+                let crashed = duplicate(&template);
+                if !crash(op, step, nth, crashed.path()) {
+                    break;
+                }
+                crashes += 1;
+                let module = crashed.path().join("store/modules").join(MODULE);
+                let requested = module.join("deletion.json").exists();
+                for damage in &damage {
+                    for (discard, list) in [(false, false), (true, false), (false, true)] {
+                        let dir = duplicate(&crashed);
+                        let module = dir.path().join("store/modules").join(MODULE);
+                        match damage {
+                            Some((name, true)) => fs::write(module.join(name), "{").unwrap(),
+                            Some((name, false)) => {
+                                let _ = fs::remove_file(module.join(name));
+                            }
+                            None => {}
+                        }
+                        eprintln!("{op:?} {step} #{nth} {damage:?} {discard} {list}");
+                        check_deletion(&dir, requested, discard, list);
+                    }
+                }
+            }
+        }
+    }
+    assert!(crashes >= 16, "{crashes}");
 }
