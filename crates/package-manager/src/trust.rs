@@ -1,7 +1,7 @@
 //! Root of trust, catalog acceptance and release authorization.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs::File,
     io,
     path::{Path, PathBuf},
@@ -158,6 +158,10 @@ struct State {
     /// revoked becomes usable through a later catalog or by losing one.
     #[serde(default)]
     revocations: Vec<Revocation>,
+    /// Every catalog key was replaced and no catalog of the new ones has been
+    /// accepted yet. The next one starts the set over.
+    #[serde(default)]
+    revocations_expiring: bool,
 }
 
 const STATE_FILE: &str = "state.json";
@@ -172,6 +176,7 @@ pub struct TrustStore {
     cached: Option<Cached>,
     floor: Option<Floor>,
     revocations: Vec<Revocation>,
+    revocations_expiring: bool,
     _lock: File,
 }
 
@@ -189,6 +194,7 @@ impl TrustStore {
             cached: None,
             floor: None,
             revocations: Vec::new(),
+            revocations_expiring: false,
             _lock: lock,
         };
         let Some(bytes) = fsutil::read_optional(&dir.join(STATE_FILE), MAX_STATE_BYTES)? else {
@@ -204,6 +210,7 @@ impl TrustStore {
             keys_survive(&stored, &store.root)
         };
         store.revocations = state.revocations;
+        store.revocations_expiring = state.revocations_expiring || !survives;
         if survives {
             store.floor = state.floor;
             store.cached = state.catalog.and_then(|text| store.read_cached(text));
@@ -215,7 +222,7 @@ impl TrustStore {
         let envelope = Envelope::decode(text.as_bytes(), MAX_CATALOG_BYTES, CATALOG_TYPE).ok()?;
         self.verify_catalog(&envelope).ok()?;
         let mut catalog = Catalog::parse(&envelope.payload).ok()?;
-        catalog.revocations.clone_from(&self.revocations);
+        catalog.revocations = enforced(&self.revocations, &catalog.revocations);
         Some(Cached {
             catalog,
             envelope: text,
@@ -228,12 +235,14 @@ impl TrustStore {
         catalog: Option<&str>,
         floor: Option<&Floor>,
         revocations: &[Revocation],
+        revocations_expiring: bool,
     ) -> Result<(), TrustError> {
         let state = State {
             root: root.to_owned(),
             catalog: catalog.map(str::to_owned),
             floor: floor.cloned(),
             revocations: revocations.to_vec(),
+            revocations_expiring,
         };
         let bytes = serde_json::to_vec(&state).map_err(TrustError::malformed)?;
         fsutil::write_atomic(&self.dir.join(STATE_FILE), &bytes)?;
@@ -250,8 +259,8 @@ impl TrustStore {
     ///
     /// The version floor is forgotten only if no key of the previous catalog
     /// role remains, so replacing every catalog key is how clients recover
-    /// after a stolen key published a very high version. Revocations always
-    /// stay.
+    /// after a stolen key published a very high version. Revocations stay until
+    /// then too, and the first catalog of the new keys replaces them.
     pub fn update_root(&mut self, bytes: &[u8]) -> Result<(), TrustError> {
         let (envelope, next) = self_signed_root(bytes)?;
         envelope.verify(
@@ -273,11 +282,13 @@ impl TrustStore {
         let cached = (self.cached.as_ref().filter(|_| survives))
             .and_then(|c| self.read_cached(c.envelope.clone()));
         let floor = self.floor.clone().filter(|_| survives);
+        let expiring = self.revocations_expiring || !survives;
         let saved = self.save(
             &root_envelope,
             cached.as_ref().map(|c| c.envelope.as_str()),
             floor.as_ref(),
             &self.revocations,
+            expiring,
         );
         if let Err(error) = saved {
             self.root = previous;
@@ -285,6 +296,7 @@ impl TrustStore {
         }
         self.cached = cached;
         self.floor = floor;
+        self.revocations_expiring = expiring;
         fsutil::failpoint("trust.saved")?;
         Ok(())
     }
@@ -318,12 +330,24 @@ impl TrustStore {
             version: catalog.version,
             sha256,
         };
-        let revocations = accumulate(&self.revocations, &catalog.revocations)?;
-        self.save(&self.root_envelope, Some(&text), Some(&floor), &revocations)?;
+        let known: &[Revocation] = if self.revocations_expiring {
+            &[]
+        } else {
+            &self.revocations
+        };
+        let revocations = accumulate(known, &catalog.revocations)?;
+        self.save(
+            &self.root_envelope,
+            Some(&text),
+            Some(&floor),
+            &revocations,
+            false,
+        )?;
         self.floor = Some(floor);
         // Everything that reads the catalog sees the whole set.
-        catalog.revocations.clone_from(&revocations);
+        catalog.revocations = enforced(&revocations, &catalog.revocations);
         self.revocations = revocations;
+        self.revocations_expiring = false;
         self.cached = Some(Cached {
             catalog,
             envelope: text,
@@ -337,16 +361,16 @@ impl TrustStore {
     }
 
     /// The last trusted catalog, for browsing. It may be expired. Its
-    /// revocations include every one accepted earlier.
+    /// revocations include the ones kept from earlier catalogs.
     pub fn catalog(&self) -> Option<&Catalog> {
         self.cached.as_ref().map(|c| &c.catalog)
     }
 
-    /// Why this version is revoked, according to any catalog ever accepted.
-    /// Nothing lifts a revocation: not a later catalog that leaves it out, nor
-    /// a new root.
+    /// Why this version is revoked, according to the current catalog or a kept
+    /// revocation. A later catalog of the same keys lifts nothing.
     pub fn revocation(&self, module: &ModuleId, version: &Version) -> Option<&Revocation> {
-        self.revocations.iter().find(|r| r.covers(module, version))
+        let listed = self.catalog().and_then(|c| c.revocation(module, version));
+        listed.or_else(|| self.revocations.iter().find(|r| r.covers(module, version)))
     }
 
     /// The catalog, only if it may still be used to install.
@@ -416,24 +440,53 @@ impl TrustStore {
     }
 }
 
-/// `known` plus what is new in `listed`. A later reason replaces an earlier one.
+/// What two revocations must share to be the same one.
+fn subject(revocation: &Revocation) -> (ModuleId, String) {
+    (
+        revocation.module_id.clone(),
+        revocation.versions.to_string(),
+    )
+}
+
+/// The kept set after a catalog listing `listed`: a later reason replaces an
+/// earlier one, and new ones are added while they fit. What does not fit is
+/// still enforced while the current catalog lists it, so a full set never
+/// blocks a catalog.
 fn accumulate(known: &[Revocation], listed: &[Revocation]) -> Result<Vec<Revocation>, TrustError> {
+    let size = |r: &Revocation| -> Result<usize, TrustError> {
+        Ok(serde_json::to_vec(r).map_err(TrustError::malformed)?.len() + 1)
+    };
     let mut all = known.to_vec();
+    let mut used = 2;
+    let mut places = BTreeMap::new();
+    for (place, revocation) in all.iter().enumerate() {
+        used += size(revocation)?;
+        places.insert(subject(revocation), place);
+    }
     for next in listed {
-        let same =
-            |r: &&mut Revocation| r.module_id == next.module_id && r.versions == next.versions;
-        match all.iter_mut().find(same) {
-            Some(earlier) => earlier.clone_from(next),
-            None => all.push(next.clone()),
+        let place = places.get(&subject(next)).copied();
+        let freed = place.map_or(Ok(0), |p| size(&all[p]))?;
+        let total = used - freed + size(next)?;
+        if total > MAX_CATALOG_BYTES {
+            continue;
+        }
+        used = total;
+        match place {
+            Some(place) => all[place].clone_from(next),
+            None => {
+                places.insert(subject(next), all.len());
+                all.push(next.clone());
+            }
         }
     }
-    let size = serde_json::to_vec(&all)
-        .map_err(TrustError::malformed)?
-        .len();
-    if size > MAX_CATALOG_BYTES {
-        return Err(TrustError::TooLarge);
-    }
     Ok(all)
+}
+
+/// Everything in force: what `listed` says, and what is kept besides.
+fn enforced(kept: &[Revocation], listed: &[Revocation]) -> Vec<Revocation> {
+    let current: BTreeSet<_> = listed.iter().map(subject).collect();
+    let older = kept.iter().filter(|r| !current.contains(&subject(r)));
+    listed.iter().chain(older).cloned().collect()
 }
 
 /// Whether any key of the catalog role carries over.

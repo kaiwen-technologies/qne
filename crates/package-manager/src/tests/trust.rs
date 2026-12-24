@@ -375,21 +375,66 @@ fn revocations_outlive_the_catalog_that_listed_them() {
     drop(trust);
     let mut trust = TrustStore::open(dir.path(), &one).unwrap();
     assert!(trust.catalog().is_none() && revoked(&trust));
-    // A later catalog that leaves it out lifts nothing, for any reader.
+    // Every catalog key was replaced, so the new keys' first catalog decides.
     trust
         .update_catalog(&sign(CATALOG, &empty(1), &[&fresh]), now())
         .unwrap();
     for _restart in 0..2 {
-        assert!(revoked(&trust));
-        assert!(
-            trust
-                .catalog()
-                .unwrap()
-                .revocation(&module, &version)
-                .is_some()
-        );
+        assert!(!revoked(&trust));
         drop(trust);
         trust = TrustStore::open(dir.path(), &one).unwrap();
+    }
+}
+
+#[test]
+fn only_replacing_every_catalog_key_restarts_the_revocations() {
+    let [root, stays, stolen, fresh, last] = std::array::from_fn(|_| Key::new());
+    let next = |version, keys: &[&Key]| {
+        let payload = root_payload(version, (&[&root], 1), (keys, 1));
+        sign(ROOT, &payload, &[&root])
+    };
+    let one = next(1, &[&stays, &stolen]);
+    let two = next(2, &[&stays, &fresh]);
+    let three = next(3, &[&last]);
+    let listed = vec![revocation("official.alpha", "*")];
+    let listed = catalog_payload(1, vec![], listed);
+    let module = id("official.alpha");
+    let version = "1.0.0".parse().unwrap();
+    // The new root arrives over the wire, or inside an app update.
+    for embedded in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let revoked = |trust: &TrustStore| {
+            let listed = trust.catalog();
+            trust.revocation(&module, &version).is_some()
+                || listed.is_some_and(|c| c.revocation(&module, &version).is_some())
+        };
+        let mut trust = TrustStore::open(dir.path(), &one).unwrap();
+        trust
+            .update_catalog(&sign(CATALOG, &listed, &[&stolen]), now())
+            .unwrap();
+        trust.update_root(&two).unwrap();
+        trust
+            .update_catalog(&sign(CATALOG, &empty(2), &[&stays]), now())
+            .unwrap();
+        assert!(revoked(&trust), "one key stayed");
+
+        let mut anchor = &one;
+        if embedded {
+            drop(trust);
+            anchor = &three;
+            trust = TrustStore::open(dir.path(), anchor).unwrap();
+        } else {
+            trust.update_root(&three).unwrap();
+        }
+        assert!(revoked(&trust), "kept until a catalog of the new keys");
+        drop(trust);
+        let mut trust = TrustStore::open(dir.path(), anchor).unwrap();
+        assert!(revoked(&trust));
+        let clean = sign(CATALOG, &empty(1), &[&last]);
+        trust.update_catalog(&clean, now()).unwrap();
+        assert!(!revoked(&trust));
+        drop(trust);
+        assert!(!revoked(&TrustStore::open(dir.path(), anchor).unwrap()));
     }
 }
 
@@ -420,26 +465,38 @@ fn a_release_stays_revoked_when_a_later_catalog_lists_it_again() {
     assert_eq!(trust.catalog().unwrap().revocations.len(), 1);
 }
 
-/// The set only grows, so it has a bound; past it the catalog is refused
-/// rather than a revocation forgotten.
+/// The kept set is bounded, and filling it blocks nothing.
 #[test]
-fn the_revocations_kept_are_bounded() {
+fn a_full_set_never_blocks_a_catalog() {
     let registry = Registry::new();
     let dir = tempfile::tempdir().unwrap();
     let mut trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
-    let results: Vec<&str> = (1..=3)
-        .map(|n| {
-            let mut entry = revocation(&format!("official.m{n}"), "*");
-            entry["reason"] = json!("x".repeat(MAX_CATALOG_BYTES * 2 / 5));
-            let catalog = catalog_payload(n, vec![], vec![entry]);
-            code(trust.update_catalog(&registry.catalog(&catalog), now()))
-        })
-        .collect();
-    assert_eq!(results, ["accepted", "accepted", "too-large"]);
-    drop(trust);
-    let trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
+    let large = |n: u64| {
+        let mut entry = revocation(&format!("official.m{n}"), "*");
+        entry["reason"] = json!("x".repeat(MAX_CATALOG_BYTES * 2 / 5));
+        entry
+    };
+    for n in 1..=3 {
+        let catalog = catalog_payload(n, vec![], vec![large(n)]);
+        trust
+            .update_catalog(&registry.catalog(&catalog), now())
+            .unwrap();
+    }
     let version = "1.0.0".parse().unwrap();
-    assert!(trust.revocation(&id("official.m1"), &version).is_some());
+    let revoked = |trust: &TrustStore, n: u64| {
+        trust
+            .revocation(&id(&format!("official.m{n}")), &version)
+            .is_some()
+    };
+    // The third did not fit, and holds as long as it is listed.
+    drop(trust);
+    let mut trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
+    assert!(revoked(&trust, 1) && revoked(&trust, 2) && revoked(&trust, 3));
+    let catalog = catalog_payload(4, vec![], vec![]);
+    trust
+        .update_catalog(&registry.catalog(&catalog), now())
+        .unwrap();
+    assert!(revoked(&trust, 1) && revoked(&trust, 2) && !revoked(&trust, 3));
 }
 
 const ROTATE: &str = "QNE_ROTATE";
