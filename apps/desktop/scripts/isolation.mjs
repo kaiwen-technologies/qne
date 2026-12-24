@@ -71,6 +71,9 @@ const running = (pid) => {
   }
 };
 
+/** Not at once, because the answer to the call that starts it would be lost with the page. */
+const leaveTo = (url) => `void setTimeout(() => { location.href = "${url}"; }, 200)`;
+
 async function open(shell, port, id) {
   await until("the module list", () =>
     shell.evaluate(`document.body.textContent.includes("${id}")`),
@@ -139,7 +142,7 @@ const scenarios = {
       // Last, because each destroys the page.
       const address = `http://127.0.0.1:${ports.tcp}/x`;
       const leave = [
-        `void (location.href = "${address}")`,
+        leaveTo(address),
         `void Object.assign(document.createElement("a"), { href: "${address}", download: "x" }).click()`,
       ];
       for (const [index, expression] of leave.entries()) {
@@ -157,7 +160,7 @@ const scenarios = {
   async shellInsideModule(port) {
     await run(exe, port, isolated(), async (shell) => {
       const frame = await open(shell, port, "test.hostile");
-      await frame.evaluate(`void (location.href = "http://tauri.localhost/")`);
+      await frame.evaluate(leaveTo("http://tauri.localhost/"));
       await sleep(1500);
       assert.ok(!(await contentAfterLeaving(port)).includes('id="root"'), "Qne is not framed");
       assert.equal(await shell.evaluate(HEADING), "test.hostile");
@@ -231,7 +234,7 @@ const scenarios = {
       await until("the page rendered", () => shell.evaluate(HEADING));
       const frame = await open(shell, port, "test.hostile");
       const other = "http://qne-module.test.counter.i1.localhost/ui/index.html";
-      await frame.evaluate(`void (location.href = "${other}")`);
+      await frame.evaluate(leaveTo(other));
       await sleep(1500);
       assert.ok(!(await contentAfterLeaving(port)).includes('id="add"'), "it is not served");
       // The shell may have moved to a new process, which must not be ended with a module's.
