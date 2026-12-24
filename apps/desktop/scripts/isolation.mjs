@@ -203,6 +203,10 @@ const scenarios = {
       await frame.evaluate(`void (location.href = "${other}")`);
       await sleep(1500);
       assert.ok(!(await contentAfterLeaving(port)).includes('id="add"'), "it is not served");
+      // The shell may have moved to a new process, which must not be ended with a module's.
+      await click(shell, "Back to home");
+      await sleep(3000);
+      assert.equal(await shell.evaluate(HEADING), "Home", "Qne survives");
     });
   },
 

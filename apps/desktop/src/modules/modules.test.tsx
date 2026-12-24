@@ -245,6 +245,14 @@ test("only the user keeps an update, however well the module answers", async () 
   expect(sent("keep_update")).toEqual([{ id: "test.one" }]);
 });
 
+test("an update that cannot run can be undone but not kept", async () => {
+  listed = { undoable: true, status: "damaged" };
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  expect(screen.getByRole("button", { name: "Undo the update of One" })).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Keep the update of One" })).toBeNull();
+});
+
 test("an update that never answers can be undone", async () => {
   listed = { undoable: true };
   await open();

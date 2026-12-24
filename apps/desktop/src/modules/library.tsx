@@ -122,18 +122,25 @@ export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
             )}
             {module.undoable && (
               <>
-                <span>{t("library.pending")}</span>
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy}
-                  aria-label={t("library.keepLabel", { name: name(module) })}
-                  onClick={() =>
-                    change(() => keepUpdate(module.id), t("library.kept", { name: name(module) }))
-                  }
-                >
-                  {t("library.keep")}
-                </button>
+                {module.status === "ready" && (
+                  <>
+                    <span>{t("library.pending")}</span>
+                    <button
+                      type="button"
+                      className={BUTTON}
+                      disabled={busy}
+                      aria-label={t("library.keepLabel", { name: name(module) })}
+                      onClick={() =>
+                        change(
+                          () => keepUpdate(module.id),
+                          t("library.kept", { name: name(module) }),
+                        )
+                      }
+                    >
+                      {t("library.keep")}
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   className={BUTTON}
