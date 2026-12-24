@@ -1,0 +1,391 @@
+//! Network access for modules (ADR-0009): HTTPS to the hosts that the user saw before installing the
+//! module, and nothing on the user's own network.
+
+use std::{
+    collections::BTreeMap,
+    io,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    time::Duration,
+};
+
+use reqwest::{
+    Client, Method, Url,
+    dns::{Addrs, Name, Resolve, Resolving},
+    header::{HeaderMap, HeaderName, HeaderValue},
+    redirect,
+};
+use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+/// The answer passes through the shell in one piece.
+const MAX_BODY: usize = 1 << 20;
+const MAX_AT_ONCE: usize = 4;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    url: String,
+    method: String,
+    headers: BTreeMap<String, String>,
+    body: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Response {
+    status: u16,
+    headers: BTreeMap<String, String>,
+    body: String,
+}
+
+pub struct Network {
+    client: Client,
+    slots: Semaphore,
+}
+
+impl Network {
+    pub fn new() -> reqwest::Result<Self> {
+        let client = Client::builder()
+            .user_agent("Qne")
+            .timeout(TIMEOUT)
+            // Each address is checked against the manifest, so a module follows redirects itself.
+            .redirect(redirect::Policy::none())
+            // A proxy would look up the host itself, past `Public`.
+            .no_proxy()
+            .dns_resolver(Public)
+            .build()?;
+        Ok(Self {
+            client,
+            slots: Semaphore::new(MAX_AT_ONCE),
+        })
+    }
+
+    /// `hosts` are those of the module's manifest.
+    pub async fn fetch(
+        &self,
+        request: Request,
+        hosts: &[String],
+    ) -> Result<Response, &'static str> {
+        self.send(check(request, hosts)?).await
+    }
+
+    async fn send(&self, request: reqwest::Request) -> Result<Response, &'static str> {
+        let _slot = self.slots.acquire().await.map_err(|_| "failed")?;
+        // The reason is not told: it could describe the user's network.
+        let mut response = (self.client.execute(request).await).map_err(|error| {
+            eprintln!("a module's request failed: {}", error.without_url());
+            "failed"
+        })?;
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| "failed")? {
+            if body.len() + chunk.len() > MAX_BODY {
+                return Err("too-long");
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let headers = (response.headers().iter())
+            .filter(|(name, _)| *name != "set-cookie")
+            .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_owned())))
+            .collect();
+        Ok(Response {
+            status: response.status().as_u16(),
+            headers,
+            body: String::from_utf8_lossy(&body).into_owned(),
+        })
+    }
+}
+
+fn check(request: Request, hosts: &[String]) -> Result<reqwest::Request, &'static str> {
+    let url = Url::parse(&request.url).map_err(|_| "invalid")?;
+    let allowed = url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && (url.host_str()).is_some_and(|host| hosts.iter().any(|allowed| allowed == host));
+    if !allowed {
+        return Err("denied");
+    }
+    let method = match request.method.as_str() {
+        "GET" => Method::GET,
+        "HEAD" => Method::HEAD,
+        "POST" => Method::POST,
+        "PUT" => Method::PUT,
+        "PATCH" => Method::PATCH,
+        "DELETE" => Method::DELETE,
+        _ => return Err("invalid"),
+    };
+    let mut headers = HeaderMap::new();
+    for (name, value) in &request.headers {
+        let name: HeaderName = name.parse().map_err(|_| "invalid")?;
+        if !may_set(&name) {
+            return Err("invalid");
+        }
+        headers.insert(name, HeaderValue::from_str(value).map_err(|_| "invalid")?);
+    }
+    let mut checked = reqwest::Request::new(method, url);
+    *checked.headers_mut() = headers;
+    *checked.body_mut() = request.body.map(Into::into);
+    Ok(checked)
+}
+
+/// Not those that say who is asking or how the connection works. `host` could reach another site
+/// on the same server.
+fn may_set(name: &HeaderName) -> bool {
+    let name = name.as_str();
+    !matches!(
+        name,
+        "host"
+            | "connection"
+            | "content-length"
+            | "transfer-encoding"
+            | "te"
+            | "trailer"
+            | "upgrade"
+            | "expect"
+            | "keep-alive"
+            | "cookie"
+            | "origin"
+            | "referer"
+            | "user-agent"
+            | "via"
+            | "forwarded"
+    ) && !["proxy-", "sec-", "x-forwarded-", "x-http-method"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+/// Looks up only public addresses. Otherwise the owner of an allowed host could point it at the
+/// user's router or at a program on this computer. The connection uses the very addresses that were
+/// checked.
+struct Public;
+
+impl Resolve for Public {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let found: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|address| is_public(address.ip()))
+                .collect();
+            if found.is_empty() {
+                return Err(io::Error::other("the host has no public address").into());
+            }
+            Ok(Box::new(found.into_iter()) as Addrs)
+        })
+    }
+}
+
+fn is_public(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => is_public_v4(address),
+        IpAddr::V6(address) => is_public_v6(address),
+    }
+}
+
+fn is_public_v4(address: Ipv4Addr) -> bool {
+    let [a, b, c, _] = address.octets();
+    !(address.is_private()
+        || address.is_loopback()
+        || address.is_link_local()
+        || address.is_documentation()
+        || a == 0
+        || a >= 224
+        || (a == 100 && (64..128).contains(&b))
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 192 && b == 88 && c == 99)
+        || (a == 198 && (b == 18 || b == 19)))
+}
+
+/// Only 2000::/3 is in public use. Within it, some ranges are special or carry an IPv4 address.
+fn is_public_v6(address: Ipv6Addr) -> bool {
+    let [a, b, ..] = address.segments();
+    (0x2000..0x4000).contains(&a)
+        && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
+        && a != 0x2002
+        && !(a == 0x3fff && b < 0x1000)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::{
+        io::{Read as _, Write as _},
+        net::TcpListener,
+        thread::{self, JoinHandle},
+    };
+
+    use super::*;
+
+    fn request(url: &str) -> Request {
+        Request {
+            url: url.into(),
+            method: "GET".into(),
+            headers: BTreeMap::new(),
+            body: None,
+        }
+    }
+
+    fn refusal(request: Request) -> &'static str {
+        let hosts = ["api.example.com".to_owned(), "127.0.0.1".to_owned()];
+        check(request, &hosts).unwrap_err()
+    }
+
+    /// Answers one request, and gives back what it received.
+    fn server(answer: Vec<u8>) -> (Url, JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        let received = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = [0; 4096];
+            let count = stream.read(&mut bytes).unwrap();
+            // The client may hang up on an answer that is too long.
+            let _ = stream.write_all(&answer);
+            String::from_utf8_lossy(&bytes[..count]).to_lowercase()
+        });
+        (url.parse().unwrap(), received)
+    }
+
+    fn block<T>(future: impl Future<Output = T>) -> T {
+        tauri::async_runtime::block_on(future)
+    }
+
+    #[test]
+    fn only_https_to_a_listed_host_is_allowed() {
+        let hosts = ["api.example.com".to_owned()];
+        for url in [
+            "https://api.example.com/a?b=c",
+            "https://API.example.com:443/",
+        ] {
+            assert!(check(request(url), &hosts).is_ok(), "{url}");
+        }
+        for url in [
+            "http://api.example.com/",
+            "https://api.example.com:8443/",
+            "https://example.com/",
+            "https://x.api.example.com/",
+            "https://api.example.com./",
+            "https://api.example.com.evil.com/",
+            "https://evil.com/api.example.com",
+            "https://api.example.com@evil.com/",
+            "https://user@api.example.com/",
+            "https://evil.com\\@api.example.com/",
+            "file:///C:/Windows/win.ini",
+            "ws://api.example.com/",
+        ] {
+            assert_eq!(refusal(request(url)), "denied", "{url}");
+        }
+        assert_eq!(refusal(request("/relative")), "invalid");
+        assert!(check(request("https://api.example.com/"), &[]).is_err());
+    }
+
+    #[test]
+    fn a_module_cannot_set_every_method_or_header() {
+        for method in ["CONNECT", "TRACE", "get", "GET / HTTP/1.1\r\nHost: x"] {
+            let mut request = request("https://api.example.com/");
+            request.method = method.into();
+            assert_eq!(refusal(request), "invalid", "{method}");
+        }
+        let with = |name: &str, value: &str| {
+            let mut request = request("https://api.example.com/");
+            request.headers.insert(name.into(), value.into());
+            check(request, &["api.example.com".to_owned()])
+        };
+        assert!(with("Authorization", "Bearer x").is_ok());
+        assert!(with("X-GitHub-Api-Version", "2022-11-28").is_ok());
+        for name in [
+            "Host",
+            "cookie",
+            "Sec-Fetch-Site",
+            "Proxy-Authorization",
+            "a b",
+        ] {
+            assert!(with(name, "x").is_err(), "{name}");
+        }
+        assert!(with("x-a", "x\r\nHost: evil.com").is_err());
+    }
+
+    #[test]
+    fn addresses_inside_the_users_network_are_not_public() {
+        for address in [
+            "127.0.0.1",
+            "0.0.0.0",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "198.18.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "::1",
+            "::ffff:127.0.0.1",
+            "fe80::1",
+            "fc00::1",
+            "fd00:ec2::254",
+            "ff02::1",
+            "64:ff9b::7f00:1",
+            "2001::1",
+            "2001:db8::1",
+            "2002:7f00:1::",
+        ] {
+            assert!(!is_public(address.parse().unwrap()), "{address}");
+        }
+        for address in ["1.1.1.1", "172.32.0.1", "192.0.1.1", "2606:4700:4700::1111"] {
+            assert!(is_public(address.parse().unwrap()), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_leads_to_this_computer_is_not_reached() {
+        let (mut url, _server) = server(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n".to_vec());
+        url.set_host(Some("localhost")).unwrap();
+        let network = Network::new().unwrap();
+        let request = reqwest::Request::new(Method::GET, url);
+        assert_eq!(block(network.send(request)), Err("failed"));
+    }
+
+    /// The only test that needs the internet, so it runs by hand.
+    #[test]
+    #[ignore = "needs the internet"]
+    fn a_real_https_site_answers() {
+        let hosts = ["example.com".to_owned()];
+        let network = Network::new().unwrap();
+        let response = block(network.fetch(request("https://example.com/"), &hosts)).unwrap();
+        assert_eq!(response.status, 200);
+        assert!(response.body.contains("Example Domain"));
+    }
+
+    // From here on the server is addressed by number, which `check` never allows and which is not
+    // looked up.
+
+    #[test]
+    fn an_answer_comes_back_without_cookies_and_redirects_are_not_followed() {
+        let answer = b"HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:1/\r\nset-cookie: a=b\r\ncontent-length: 2\r\n\r\nhi";
+        let (url, server) = server(answer.to_vec());
+        let request = reqwest::Request::new(Method::GET, url);
+        let response = block(Network::new().unwrap().send(request)).unwrap();
+        assert_eq!((response.status, response.body.as_str()), (302, "hi"));
+        assert_eq!(response.headers["location"], "http://127.0.0.1:1/");
+        assert!(!response.headers.contains_key("set-cookie"));
+        let received = server.join().unwrap();
+        assert!(received.contains("user-agent: qne\r\n"), "{received}");
+        assert!(!received.contains("cookie") && !received.contains("referer"));
+    }
+
+    #[test]
+    fn an_answer_that_is_too_long_is_cut_off() {
+        for length in [MAX_BODY, MAX_BODY + 1] {
+            let mut answer = b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n".to_vec();
+            answer.resize(answer.len() + length, b'x');
+            let (url, _server) = server(answer);
+            let request = reqwest::Request::new(Method::GET, url);
+            let result = block(Network::new().unwrap().send(request));
+            if length == MAX_BODY {
+                assert_eq!(result.unwrap().body.len(), length);
+            } else {
+                assert_eq!(result, Err("too-long"));
+            }
+        }
+    }
+}

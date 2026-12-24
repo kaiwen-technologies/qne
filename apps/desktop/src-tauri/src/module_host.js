@@ -54,11 +54,11 @@ if (location.hostname.startsWith("qne-module.")) {
     connected(context);
     for (const listener of listeners) listener(context);
   };
-  const settle = ({ id, error }) => {
+  const settle = ({ id, error, result }) => {
     const call = pending.get(id);
     pending.delete(id);
     if (error) call?.reject(failure(error));
-    else call?.resolve();
+    else call?.resolve(result);
   };
 
   addEventListener("message", (event) => {
@@ -83,6 +83,18 @@ if (location.hostname.startsWith("qne-module.")) {
     onContext(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    /** Like the browser's fetch, for text, and only to the hosts in the manifest. */
+    async fetch(url, { method = "GET", headers = {}, body } = {}) {
+      const { status, ...answer } = await call("network.fetch", {
+        url: String(url).toWellFormed(),
+        method: String(method).toUpperCase().toWellFormed(),
+        headers: Object.fromEntries(new Headers(headers)),
+        body: body == null ? undefined : String(body).toWellFormed(),
+      });
+      // These must not have a body, not even an empty one.
+      const empty = [204, 205, 304].includes(status);
+      return new Response(empty ? null : answer.body, { status, headers: answer.headers });
     },
     clipboard: Object.freeze({
       async writeText(text) {

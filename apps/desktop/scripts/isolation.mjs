@@ -281,6 +281,27 @@ const scenarios = {
     });
   },
 
+  async network(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      const reach = (url) => `qne.fetch("${url}").then((r) => r.status, (e) => e.code)`;
+      const without = await open(shell, port, "test.counter");
+      assert.equal(await without.evaluate(reach("https://qne-test.invalid/")), "denied");
+      await click(shell, "Back to home");
+      const granted = await open(shell, port, "test.network");
+      for (const [url, result] of Object.entries({
+        "https://qne-test.invalid/": "failed", // Allowed, but the host does not exist.
+        "https://other.invalid/": "denied",
+        "http://qne-test.invalid/": "denied",
+        [`http://127.0.0.1:${ports.tcp}/`]: "denied",
+        [`https://qne-test.invalid@127.0.0.1:${ports.tcp}/`]: "denied",
+      })) {
+        assert.equal(await granted.evaluate(reach(url)), result, url);
+      }
+      assert.equal(reached, 0, "nothing reached this computer");
+      assert.equal(await alert(shell), undefined);
+    });
+  },
+
   async stalled(port) {
     await run(exe, port, isolated(), async (shell) => {
       await open(shell, port, "test.counter");

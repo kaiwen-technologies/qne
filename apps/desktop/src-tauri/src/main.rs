@@ -5,6 +5,7 @@ mod library;
 mod memory_guard;
 mod module_api;
 mod modules;
+mod network;
 mod preferences;
 mod shell_window;
 mod single_instance;
@@ -84,6 +85,7 @@ fn main() {
             app.manage(preferences::Directory(directory));
             app.manage(modules);
             app.manage(library);
+            app.manage(network::Network::new()?);
             app.manage(memory_guard::Guard::default());
             shell_window::open(app, data)?;
             // Only now, so that a call that came earlier finds a window.

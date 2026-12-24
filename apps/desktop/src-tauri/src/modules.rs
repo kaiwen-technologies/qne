@@ -13,7 +13,7 @@ use std::{
 
 use qne_core::{
     ModuleId,
-    manifest::{self, Capability, Manifest, is_safe_relative_path},
+    manifest::{self, Manifest, PermissionRequest, is_safe_relative_path},
 };
 use tauri::{
     AppHandle, Manager as _, Runtime, State, UriSchemeContext, UriSchemeResponder, WebviewWindow,
@@ -142,17 +142,13 @@ impl Modules {
         self.lock().modules.contains_key(&instance)
     }
 
-    /// Whether the module of this opening asked for `capability` in its manifest, which the user saw
-    /// before installing it.
-    pub fn permits(&self, instance: u64, capability: Capability) -> bool {
+    /// What the module of this opening asked for in its manifest, which the user saw before
+    /// installing it. Nothing once it is closed.
+    pub fn permissions(&self, instance: u64) -> Vec<PermissionRequest> {
         let packages = self.packages();
         let id = (self.lock().modules.get(&instance)).map(|instance| instance.id.clone());
-        (id.and_then(|id| packages.get(&id))).is_some_and(|p| {
-            p.manifest
-                .permissions
-                .iter()
-                .any(|p| p.capability == capability)
-        })
+        (id.and_then(|id| packages.get(&id)))
+            .map_or_else(Vec::new, |package| package.manifest.permissions.clone())
     }
 
     pub fn close_all(&self) {
