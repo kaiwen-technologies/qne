@@ -1,0 +1,5 @@
+{
+  "identifier": "shell",
+  "windows": ["main"],
+  "permissions": ["allow-privileged", "allow-module-message", "allow-open-module-webview", "allow-close-module-webviews", "allow-record", "allow-finish"]
+}

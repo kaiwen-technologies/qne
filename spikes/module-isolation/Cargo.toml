@@ -1,0 +1,19 @@
+[package]
+name = "module-isolation-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Kept out of the main workspace: this is an experiment, not product code.
+[workspace]
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[profile.release]
+debug = false
+incremental = true

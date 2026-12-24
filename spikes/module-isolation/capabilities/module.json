@@ -1,0 +1,7 @@
+{
+  "identifier": "module",
+  "windows": ["module-*"],
+  "local": false,
+  "remote": { "urls": ["http://qne-module.*.localhost"] },
+  "permissions": ["allow-module-message"]
+}
