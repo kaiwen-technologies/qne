@@ -14,10 +14,18 @@ Create a crate or package when it has real code, not in advance.
 ## Commands
 
 ```
+pnpm install --frozen-lockfile
+pnpm check
+pnpm test
+pnpm build                # required before compiling the desktop crate
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+cargo build --release --locked -p qne-desktop --features custom-protocol
+node apps/desktop/scripts/smoke.mjs target/release/qne-desktop.exe
 ```
+
+Format only with `pnpm biome check --write apps`. Contract files, fixtures and the specification are byte-sensitive.
 
 ## Rules that always apply
 
