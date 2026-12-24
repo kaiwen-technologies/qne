@@ -282,21 +282,24 @@ fn replacing_the_catalog_keys_recovers_from_a_stolen_key() {
     );
 }
 
+/// The keys and threshold of a role.
+type Role<'a> = (&'a [&'a Key], u64);
+
 #[test]
-fn the_floor_follows_the_catalog_role() {
+fn the_floor_is_forgotten_only_when_every_catalog_key_is_replaced() {
     let [root, next_root, first, second] = [Key::new(), Key::new(), Key::new(), Key::new()];
     let signed = |payload: &Value| sign(ROOT, payload, &[&root, &next_root]);
-    let start = |catalog: (&[&Key], u64)| signed(&root_payload(1, (&[&root], 1), catalog));
-    let base: (&[&Key], u64) = (&[&first, &second], 1);
-    // (new catalog role, whether version 5 is still the floor)
-    let cases: [((&[&Key], u64), bool); 5] = [
-        ((&[&first, &second], 1), true),
-        ((&[&second, &first], 1), true),
-        ((&[&first, &second], 2), false),
-        ((&[&first], 1), false),
-        ((&[&first, &second, &next_root], 1), false),
+    let start = |catalog: Role| signed(&root_payload(1, (&[&root], 1), catalog));
+    let base: Role = (&[&first], 1);
+    // (new catalog role, floor kept, the old catalog still offered)
+    let cases: [(Role, bool, bool); 5] = [
+        ((&[&first], 1), true, true),
+        ((&[&first, &second], 1), true, true),
+        ((&[&first, &second], 2), true, false),
+        ((&[&second], 1), false, false),
+        ((&[&second, &next_root], 1), false, false),
     ];
-    for (role, kept) in cases {
+    for (role, kept, offered) in cases {
         let next = signed(&root_payload(2, (&[&next_root], 1), role));
         // Through an online rotation, and through an app update that embeds
         // the newer root.
@@ -305,7 +308,7 @@ fn the_floor_follows_the_catalog_role() {
             let embedded = start(base);
             let mut trust = TrustStore::open(dir.path(), &embedded).unwrap();
             trust
-                .update_catalog(&sign(CATALOG, &empty(5), &[&first, &second]), now())
+                .update_catalog(&sign(CATALOG, &empty(5), &[&first]), now())
                 .unwrap();
             if online {
                 trust.update_root(&next).unwrap();
@@ -314,12 +317,69 @@ fn the_floor_follows_the_catalog_role() {
             let embedded = if online { &embedded } else { &next };
             let mut trust = TrustStore::open(dir.path(), embedded).unwrap();
             assert_eq!(trust.root_version(), 2);
-            assert_eq!(trust.catalog().is_some(), kept, "{online}");
-            let lower = sign(CATALOG, &empty(4), &[&first, &second]);
+            assert_eq!(trust.catalog().is_some(), offered, "{online}");
+            let lower = sign(CATALOG, &empty(4), role.0);
             let expected = if kept { "rollback" } else { "accepted" };
             assert_eq!(code(trust.update_catalog(&lower, now())), expected);
         }
     }
+}
+
+/// Replacing one of two keys keeps the floor, so the other key cannot be used
+/// to bring back a catalog from before a revocation.
+#[test]
+fn a_surviving_key_cannot_replay_an_older_catalog() {
+    let [root, kept, stolen, fresh] = [Key::new(), Key::new(), Key::new(), Key::new()];
+    let one = root_payload(1, (&[&root], 1), (&[&kept, &stolen], 1));
+    let two = root_payload(2, (&[&root], 1), (&[&kept, &fresh], 1));
+    let dir = tempfile::tempdir().unwrap();
+    let mut trust = TrustStore::open(dir.path(), &sign(ROOT, &one, &[&root])).unwrap();
+    let old = sign(CATALOG, &empty(5), &[&kept]);
+    trust.update_catalog(&old, now()).unwrap();
+    trust
+        .update_catalog(&sign(CATALOG, &empty(6), &[&kept]), now())
+        .unwrap();
+    trust.update_root(&sign(ROOT, &two, &[&root])).unwrap();
+    assert_eq!(code(trust.update_catalog(&old, now())), "rollback");
+}
+
+/// What is known to be revoked stays so when the catalog that said it goes.
+#[test]
+fn revocations_outlive_the_catalog_that_listed_them() {
+    let [root, stolen, fresh] = [Key::new(), Key::new(), Key::new()];
+    let one = root_payload(1, (&[&root], 1), (&[&stolen], 1));
+    let one = sign(ROOT, &one, &[&root]);
+    let two = root_payload(2, (&[&root], 1), (&[&fresh], 1));
+    let two = sign(ROOT, &two, &[&root]);
+    let dir = tempfile::tempdir().unwrap();
+    let module = id("official.alpha");
+    let version = "1.0.0".parse().unwrap();
+    let revoked = |trust: &TrustStore| trust.revocation(&module, &version).is_some();
+
+    let listed = catalog_payload(1, vec![], vec![revocation("official.alpha", "<2.0.0")]);
+    let mut trust = TrustStore::open(dir.path(), &one).unwrap();
+    trust
+        .update_catalog(&sign(CATALOG, &listed, &[&stolen]), now())
+        .unwrap();
+    // A cached catalog that cannot be read.
+    drop(trust);
+    let state_path = dir.path().join("state.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    state["catalog"] = json!("unreadable");
+    fs::write(&state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut trust = TrustStore::open(dir.path(), &one).unwrap();
+    assert!(trust.catalog().is_none() && revoked(&trust));
+    // A replaced catalog key, online and after a restart.
+    trust.update_root(&two).unwrap();
+    assert!(revoked(&trust));
+    drop(trust);
+    let mut trust = TrustStore::open(dir.path(), &one).unwrap();
+    assert!(trust.catalog().is_none() && revoked(&trust));
+    // The next catalog decides again.
+    trust
+        .update_catalog(&sign(CATALOG, &empty(1), &[&fresh]), now())
+        .unwrap();
+    assert!(!revoked(&trust));
 }
 
 const ROTATE: &str = "QNE_ROTATE";

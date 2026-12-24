@@ -22,7 +22,7 @@ pub use metadata::{Catalog, Module, Publisher, Release, Revocation, Timestamp};
 pub use resolve::{
     DependencyLookup, PermissionDiff, ResolveError, UpdateCheck, permission_diff, plan,
 };
-pub use store::{Active, Installed, Migration, MigrationStep, PackageStore, StoreError};
+pub use store::{Active, Installed, Migration, MigrationStep, PackageStore, Recovery, StoreError};
 pub use trust::{
     Authorized, Environment, MAX_CATALOG_BYTES, MAX_ROOT_BYTES, TrustError, TrustStore,
 };

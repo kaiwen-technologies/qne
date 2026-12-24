@@ -29,9 +29,16 @@ enum Op {
     Uninstall,
     DeleteData,
     Recover,
+    /// A newer release replaces a pending one that has been revoked.
+    Supersede,
+    /// Install over a module with a damaged record and a pending snapshot.
+    Repair,
+    UninstallDamaged,
+    /// Recovery of a damaged journal.
+    Quarantine,
 }
 
-const OPS: [Op; 8] = [
+const OPS: [Op; 12] = [
     Op::FirstInstall,
     Op::Update,
     Op::Confirm,
@@ -40,6 +47,10 @@ const OPS: [Op; 8] = [
     Op::Uninstall,
     Op::DeleteData,
     Op::Recover,
+    Op::Supersede,
+    Op::Repair,
+    Op::UninstallDamaged,
+    Op::Quarantine,
 ];
 
 fn spec(version: &str, schema: u32) -> Spec {
@@ -97,10 +108,14 @@ fn run(op: Op, dir: &Path) -> Result<(), StoreError> {
             let trust = inputs(dir, "1.0.0").trust;
             store.rollback(&id, &trust, &mut Data)
         }
-        Op::Uninstall => store.uninstall(&id, &mut Data),
+        Op::Uninstall | Op::UninstallDamaged => store.uninstall(&id, &mut Data),
+        Op::Supersede => install(&mut store, dir, "3.0.0"),
+        Op::Repair => install(&mut store, dir, "2.0.0"),
+        Op::Quarantine => store.recover(&mut Data).map(drop),
         Op::DeleteData => store.delete_data(&id, &mut Data),
         Op::Recover => {
-            assert!(store.recover(&mut Data)?.is_empty());
+            let failed = store.recover(&mut Data)?.failed;
+            assert!((failed.iter()).all(|(_, e)| matches!(e, StoreError::Corrupted(_))));
             Ok(())
         }
     }
@@ -117,6 +132,18 @@ fn prepare(op: Op) -> tempfile::TempDir {
         fs::write(path.join(format!("{version}.wmod")), &package.bytes).unwrap();
         drop(registry.trust(&path.join(format!("trust-{version}")), 1, &[&package]));
     }
+    // 3.0.0 is offered by a catalog that revokes 2.0.0.
+    let package = spec("3.0.0", 3).package();
+    fs::write(path.join("3.0.0.wmod"), &package.bytes).unwrap();
+    let catalog = catalog_payload(
+        1,
+        vec![module(MODULE, "qne-official", vec![package.release()])],
+        vec![revocation(MODULE, "=2.0.0")],
+    );
+    TrustStore::open(&path.join("trust-3.0.0"), &registry.root())
+        .unwrap()
+        .update_catalog(&registry.catalog(&catalog), now())
+        .unwrap();
     let mut store = store(path);
     let id = id(MODULE);
     if op != Op::FirstInstall {
@@ -125,11 +152,27 @@ fn prepare(op: Op) -> tempfile::TempDir {
     if !matches!(op, Op::FirstInstall | Op::RollbackFirst) {
         store.confirm(&id, &mut Data).unwrap();
     }
-    if matches!(op, Op::Confirm | Op::Rollback | Op::Recover) {
+    if matches!(
+        op,
+        Op::Confirm
+            | Op::Rollback
+            | Op::Recover
+            | Op::Supersede
+            | Op::Repair
+            | Op::UninstallDamaged
+            | Op::Quarantine
+    ) {
         install(&mut store, path, "2.0.0").unwrap();
     }
     if op == Op::Recover {
         store.confirm(&id, &mut Data).unwrap();
+    }
+    let module_dir = path.join("store/modules").join(MODULE);
+    if matches!(op, Op::Repair | Op::UninstallDamaged) {
+        fs::write(module_dir.join("active.json"), "damaged").unwrap();
+    }
+    if op == Op::Quarantine {
+        fs::write(module_dir.join("journal.json"), "damaged").unwrap();
     }
     if op == Op::DeleteData {
         store.uninstall(&id, &mut Data).unwrap();
@@ -162,7 +205,11 @@ fn observe(dir: &Path) -> String {
     let store = store(dir);
     let id = id(MODULE);
     let module: PathBuf = dir.join("store/modules").join(MODULE);
-    let active = store.active(&id).unwrap();
+    let (active, damaged) = match store.active(&id) {
+        Ok(active) => (active, false),
+        Err(StoreError::Corrupted(_)) => (None, true),
+        Err(error) => panic!("{error}"),
+    };
     assert!(!module.join("staging").exists(), "staging left behind");
     let versions: BTreeSet<PathBuf> = fs::read_dir(module.join("versions"))
         .map(|d| d.map(|e| e.unwrap().path()).collect())
@@ -184,13 +231,22 @@ fn observe(dir: &Path) -> String {
             active.current.version, active.confirmed
         );
     }
-    assert_eq!(versions, referenced, "version folders do not match");
+    // A damaged module's folders are left alone.
+    if damaged {
+        out = "damaged".into();
+    } else {
+        assert_eq!(versions, referenced, "version folders do not match");
+    }
     let data = store.data_dir(&id);
+    let record = |name: &str| fs::read_to_string(module.join(name)).ok();
     format!(
-        "{out} | data={:?} state={:?} snapshot={:?}",
+        "{out} | journal={} data={:?} state={:?} snapshots={:?} held={} owner={:?}",
+        module.join("journal.json").exists(),
         data.exists(),
         fs::read_to_string(data.join(STATE)).ok(),
-        fs::read_to_string(data.join(SNAPSHOT)).ok(),
+        snapshots(&data),
+        record("snapshots.json").unwrap_or_else(|| "[]".into()),
+        record("retained.json"),
     )
 }
 
@@ -234,8 +290,12 @@ fn crash(op: Op, step: &str, nth: usize, dir: &Path) -> bool {
 }
 
 fn recover(dir: &Path) {
-    let failed = store(dir).recover(&mut Data).unwrap();
-    assert!(failed.is_empty(), "{failed:?}");
+    let failed = store(dir).recover(&mut Data).unwrap().failed;
+    // Damage that was there before stays reported; nothing else may fail.
+    assert!(
+        (failed.iter()).all(|(_, e)| matches!(e, StoreError::Corrupted(_))),
+        "{failed:?}"
+    );
 }
 
 /// Crashes `op` everywhere it can and returns the steps that were reached.
@@ -352,20 +412,52 @@ fn delete_data() {
     assert_eq!(reached, BTreeSet::from(expected));
 }
 
-/// A second crash while undoing a half-finished update.
+#[test]
+fn superseding_a_revoked_pending_version() {
+    // The one write after the commit point forgets the superseding snapshot.
+    let committed = |step: &str, nth| {
+        install_committed(step, nth) || (step == "write.before-rename" && nth == 6)
+    };
+    let reached = every_crash(Op::Supersede, committed);
+    assert_eq!(reached, BTreeSet::from(INSTALL_STEPS));
+}
+
+#[test]
+fn repair_of_a_damaged_module() {
+    let reached = every_crash(Op::Repair, install_committed);
+    assert_eq!(reached, BTreeSet::from(INSTALL_STEPS));
+}
+
+#[test]
+fn uninstall_of_a_damaged_module() {
+    let reached = every_crash(Op::UninstallDamaged, journalled);
+    let expected = [
+        "write.before-rename",
+        "uninstall.journal",
+        "uninstall.deactivated",
+    ];
+    assert_eq!(reached, BTreeSet::from(expected));
+}
+
+#[test]
+fn recovery_of_a_damaged_journal() {
+    // The next recovery finishes the quarantine wherever it stopped.
+    let reached = every_crash(Op::Quarantine, |_, _| true);
+    assert_eq!(reached, BTreeSet::from(["write.before-rename"]));
+}
+
+/// A second crash while undoing a half-finished install.
 #[test]
 fn crash_during_recovery() {
-    let template = prepare(Op::Update);
-    let interrupted = || {
-        let dir = duplicate(&template);
-        assert!(crash(Op::Update, "install.migrated", 1, dir.path()));
-        dir
-    };
-    let old = observe(duplicate(&template).path());
-    for step in ["abort.restored", "abort.discarded"] {
-        let dir = interrupted();
-        assert!(crash(Op::Recover, step, 1, dir.path()), "{step}");
-        recover(dir.path());
-        assert_eq!(observe(dir.path()), old, "{step}");
+    for op in [Op::Update, Op::Supersede, Op::Repair] {
+        let template = prepare(op);
+        let old = observe(duplicate(&template).path());
+        for step in ["abort.restored", "abort.discarded"] {
+            let dir = duplicate(&template);
+            assert!(crash(op, "install.migrated", 1, dir.path()));
+            assert!(crash(Op::Recover, step, 1, dir.path()), "{op:?} {step}");
+            recover(dir.path());
+            assert_eq!(observe(dir.path()), old, "{op:?} {step}");
+        }
     }
 }
