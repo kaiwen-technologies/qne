@@ -8,9 +8,9 @@ Date: 2026-12-24. Crate: `crates/package-manager`. Machine: Windows 11, Rust 1.9
 |---|---|
 | `cargo fmt --all --check` | clean |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
-| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 69 |
+| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 70 |
 
-`qne-package-manager`: 69 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
+`qne-package-manager`: 70 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
 
 ## Required evidence
 
