@@ -105,6 +105,7 @@ struct RoleWire {
     threshold: usize,
 }
 
+#[derive(PartialEq)]
 pub(crate) struct Role {
     pub key_ids: BTreeSet<String>,
     pub threshold: usize,

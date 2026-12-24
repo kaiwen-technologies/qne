@@ -38,6 +38,7 @@ pub(crate) mod failpoints {
         "uninstall.deactivated",
         "delete.journal",
         "delete.data",
+        "trust.saved",
     ];
 
     #[derive(Clone, Copy, PartialEq)]

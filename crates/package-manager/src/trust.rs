@@ -10,6 +10,7 @@ use std::{
 
 use qne_core::{ModuleId, manifest::Platform};
 use semver::Version;
+use serde::{Deserialize, Serialize};
 
 use crate::{Catalog, Publisher, Release, Timestamp, envelope::Envelope, fsutil, metadata::Root};
 
@@ -124,57 +125,81 @@ impl Authorized {
     }
 }
 
+/// The newest accepted catalog. Its version and bytes are the floor that later
+/// catalogs are compared with.
 struct Cached {
     catalog: Catalog,
-    envelope: Envelope,
+    payload: Vec<u8>,
+    envelope: String,
 }
 
-/// The newest catalog ever accepted, kept even if it can no longer be trusted,
-/// so that a key rotation cannot be used to roll the version back.
-struct Floor {
-    version: u64,
-    payload: Vec<u8>,
+/// Everything persisted, in one file replaced at once. A catalog is only ever
+/// stored next to the root it was accepted under, so a crash cannot separate a
+/// change of the catalog role from the reset of the version floor.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct State {
+    root: String,
+    catalog: Option<String>,
 }
+
+const STATE_FILE: &str = "state.json";
+/// Both envelopes, each at most doubled by JSON string escaping.
+const MAX_STATE_BYTES: usize = 2 * (MAX_ROOT_BYTES + MAX_CATALOG_BYTES) + 1024;
 
 pub struct TrustStore {
     dir: PathBuf,
     root: Root,
+    root_envelope: String,
     cached: Option<Cached>,
-    floor: Option<Floor>,
     _lock: File,
 }
 
 impl TrustStore {
     /// Opens the store. `embedded_root` ships inside the app and is the anchor;
-    /// a stored root replaces it only if it has a higher version.
+    /// a stored root replaces it only if it has a higher version. A stored
+    /// catalog is dropped if the two disagree about the catalog role.
     pub fn open(dir: &Path, embedded_root: &[u8]) -> Result<Self, TrustError> {
         let lock = fsutil::lock(dir)?.ok_or(TrustError::Locked)?;
-        let mut root = self_signed_root(embedded_root)?.1;
-        if let Some(bytes) = fsutil::read_optional(&dir.join("root.json"), MAX_ROOT_BYTES)? {
-            let stored = self_signed_root(&bytes)?.1;
-            if stored.version > root.version {
-                root = stored;
-            }
-        }
         let mut store = Self {
             dir: dir.to_owned(),
-            root,
+            root: self_signed_root(embedded_root)?.1,
+            root_envelope: text(embedded_root)?,
             cached: None,
-            floor: None,
             _lock: lock,
         };
-        if let Some(bytes) = fsutil::read_optional(&dir.join("catalog.json"), MAX_CATALOG_BYTES)? {
-            let envelope = Envelope::decode(&bytes, MAX_CATALOG_BYTES, CATALOG_TYPE)?;
-            let catalog = Catalog::parse(&envelope.payload)?;
-            store.floor = Some(Floor {
-                version: catalog.version,
-                payload: envelope.payload.clone(),
+        let Some(bytes) = fsutil::read_optional(&dir.join(STATE_FILE), MAX_STATE_BYTES)? else {
+            return Ok(store);
+        };
+        let state: State = serde_json::from_slice(&bytes).map_err(TrustError::malformed)?;
+        let stored = self_signed_root(state.root.as_bytes())?.1;
+        let same_role = if stored.version > store.root.version {
+            store.root = stored;
+            store.root_envelope = state.root;
+            true
+        } else {
+            stored.catalog == store.root.catalog
+        };
+        if let Some(text) = state.catalog.filter(|_| same_role) {
+            let envelope = Envelope::decode(text.as_bytes(), MAX_CATALOG_BYTES, CATALOG_TYPE)?;
+            store.verify_catalog(&envelope)?;
+            store.cached = Some(Cached {
+                catalog: Catalog::parse(&envelope.payload)?,
+                payload: envelope.payload,
+                envelope: text,
             });
-            if store.verify_catalog(&envelope).is_ok() {
-                store.cached = Some(Cached { catalog, envelope });
-            }
         }
         Ok(store)
+    }
+
+    fn save(&self, root: &str, catalog: Option<&str>) -> Result<(), TrustError> {
+        let state = State {
+            root: root.to_owned(),
+            catalog: catalog.map(str::to_owned),
+        };
+        let bytes = serde_json::to_vec(&state).map_err(TrustError::malformed)?;
+        fsutil::write_atomic(&self.dir.join(STATE_FILE), &bytes)?;
+        Ok(())
     }
 
     pub fn root_version(&self) -> u64 {
@@ -184,6 +209,10 @@ impl TrustStore {
     /// Applies the next root. It must be one version higher and signed by a
     /// threshold of both the current and its own root keys. An expired current
     /// root may still be rotated; an expired result only blocks later steps.
+    ///
+    /// If the catalog role's keys or threshold change, the cached catalog and
+    /// with it the version floor are forgotten, as TUF does. This is how
+    /// clients recover after a stolen key published a very high version.
     pub fn update_root(&mut self, bytes: &[u8]) -> Result<(), TrustError> {
         let (envelope, next) = self_signed_root(bytes)?;
         envelope.verify(
@@ -198,14 +227,16 @@ impl TrustStore {
                 got: next.version,
             });
         }
-        fsutil::write_atomic(&self.dir.join("root.json"), bytes)?;
+        let root_envelope = text(bytes)?;
+        let keep = next.catalog == self.root.catalog;
+        let catalog = self.cached.as_ref().filter(|_| keep);
+        self.save(&root_envelope, catalog.map(|c| c.envelope.as_str()))?;
         self.root = next;
-        // A catalog signed only by retired keys stops being trusted at once.
-        if let Some(cached) = &self.cached
-            && self.verify_catalog(&cached.envelope).is_err()
-        {
+        self.root_envelope = root_envelope;
+        if !keep {
             self.cached = None;
         }
+        fsutil::failpoint("trust.saved")?;
         Ok(())
     }
 
@@ -218,26 +249,28 @@ impl TrustStore {
         }
         self.verify_catalog(&envelope)?;
         let catalog = Catalog::parse(&envelope.payload)?;
-        if let Some(floor) = &self.floor {
-            if catalog.version < floor.version {
+        if let Some(current) = &self.cached {
+            let floor = current.catalog.version;
+            if catalog.version < floor {
                 return Err(TrustError::Rollback {
-                    current: floor.version,
+                    current: floor,
                     got: catalog.version,
                 });
             }
-            if catalog.version == floor.version && envelope.payload != floor.payload {
+            if catalog.version == floor && envelope.payload != current.payload {
                 return Err(TrustError::VersionReused(catalog.version));
             }
         }
         if catalog.expires_at.is_reached(now) {
             return Err(TrustError::CatalogExpired);
         }
-        fsutil::write_atomic(&self.dir.join("catalog.json"), bytes)?;
-        self.floor = Some(Floor {
-            version: catalog.version,
-            payload: envelope.payload.clone(),
+        let text = text(bytes)?;
+        self.save(&self.root_envelope, Some(&text))?;
+        self.cached = Some(Cached {
+            catalog,
+            payload: envelope.payload,
+            envelope: text,
         });
-        self.cached = Some(Cached { catalog, envelope });
         Ok(())
     }
 
@@ -294,6 +327,10 @@ impl TrustStore {
             expires_at: catalog.expires_at.min(self.root.expires_at),
         })
     }
+}
+
+fn text(bytes: &[u8]) -> Result<String, TrustError> {
+    String::from_utf8(bytes.to_vec()).map_err(TrustError::malformed)
 }
 
 /// Decodes a root and checks that it is signed by its own root keys.

@@ -44,7 +44,7 @@ fn outcome(case: &Value) -> String {
 fn vectors_hold() {
     let file: Value = serde_json::from_slice(&fs::read(path()).unwrap()).unwrap();
     let cases = file["cases"].as_array().unwrap();
-    assert!(cases.len() >= 15);
+    assert!(cases.len() >= 22);
     for case in cases {
         assert_eq!(outcome(case), case["expect"], "{}", case["name"]);
     }
@@ -61,6 +61,8 @@ fn regenerate() {
     let one = root_payload(1, (&[&root], 1), (&[&catalog], 1));
     let pair = root_payload(1, (&[&root], 1), (&[&catalog, &second], 2));
     let two = root_payload(2, (&[&new_root], 1), (&[&new_catalog], 1));
+    let same_role = root_payload(2, (&[&new_root], 1), (&[&catalog], 1));
+    let stricter = root_payload(2, (&[&root], 1), (&[&catalog, &second], 2));
     let package = Spec::new("official.alpha", "1.0.0").package();
     let listed = |version| {
         catalog_payload(
@@ -186,6 +188,43 @@ fn regenerate() {
             "threshold",
         ),
         case(
+            "rotation resets the version floor",
+            &trusted,
+            vec![
+                good(100),
+                rot(&two, &[&root, &new_root]),
+                cat(&listed(2), &[&new_catalog]),
+            ],
+            "accept",
+        ),
+        case(
+            "floor holds again after a reset",
+            &trusted,
+            vec![
+                good(100),
+                rot(&two, &[&root, &new_root]),
+                cat(&listed(3), &[&new_catalog]),
+                cat(&listed(2), &[&new_catalog]),
+            ],
+            "rollback",
+        ),
+        case(
+            "unchanged catalog role keeps the floor",
+            &trusted,
+            vec![good(3), rot(&same_role, &[&root, &new_root]), good(2)],
+            "rollback",
+        ),
+        case(
+            "threshold change resets the floor",
+            &trusted,
+            vec![
+                good(3),
+                rot(&stricter, &[&root]),
+                cat(&listed(2), &[&catalog, &second]),
+            ],
+            "accept",
+        ),
+        case(
             "replayed root",
             &trusted,
             vec![rot(&one, &[&root])],
@@ -193,7 +232,7 @@ fn regenerate() {
         ),
     ];
     let file = json!({
-        "description": "Trust vectors (ADR-0003). Start from trustedRoot, apply steps in order at time now. Every step but the last is accepted; expect is the result of the last. No private keys: they were discarded.",
+        "description": "Trust vectors (ADR-0003). Start from trustedRoot, apply steps in order at time now. Every step but the last is accepted; expect is the result of the last. A root that changes the catalog role's keys or threshold forgets the accepted catalog and its version. No private keys: they were discarded.",
         "cases": cases,
     });
     fs::create_dir_all(path().parent().unwrap()).unwrap();

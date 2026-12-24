@@ -23,6 +23,7 @@ fn a_bad_catalog_never_replaces_the_last_good_one() {
     let mut trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
     let good = registry.catalog(&empty(5));
     trust.update_catalog(&good, now()).unwrap();
+    let state = fs::read(dir.path().join("state.json")).unwrap();
 
     let mut extra = empty(6);
     extra["surprise"] = json!(1);
@@ -72,7 +73,7 @@ fn a_bad_catalog_never_replaces_the_last_good_one() {
     for (expected, bytes) in cases {
         assert_eq!(code(trust.update_catalog(&bytes, now())), expected);
         assert_eq!(trust.catalog().unwrap().version, 5);
-        assert_eq!(fs::read(dir.path().join("catalog.json")).unwrap(), good);
+        assert_eq!(fs::read(dir.path().join("state.json")).unwrap(), state);
     }
     // The same bytes again are fine.
     trust.update_catalog(&good, now()).unwrap();
@@ -181,6 +182,13 @@ fn a_malformed_or_undersigned_root_is_refused() {
         edit(&|p| p["keys"][a.id()]["algorithm"] = json!("rsa")),
         "invalid"
     );
+    let text = serde_json::to_string(&good).unwrap();
+    let entry = format!("\"{}\":{}", a.id(), good["keys"][a.id()]);
+    let twice = text.replacen(&entry, &format!("{entry},{entry}"), 1);
+    assert_ne!(twice, text);
+    let signatures = [&a, &b].map(|k| k.signature(ROOT, twice.as_bytes()));
+    let bytes = envelope(ROOT, twice.as_bytes(), signatures.to_vec());
+    assert_eq!(code(open(bytes)), "malformed");
     // A second id for the same key would let one signer count twice.
     assert_eq!(
         edit(&|p| {
@@ -219,13 +227,11 @@ fn root_rotation() {
     assert!(trust.catalog().is_some());
 
     trust.update_root(&sign(ROOT, &two, &both)).unwrap();
-    // The catalog signed by the retired key is gone, its version is not.
+    // The catalog signed by the retired key is gone.
     assert!(trust.catalog().is_none());
     let check = |trust: &mut TrustStore| {
         let old = sign(CATALOG, &empty(9), &[&old_catalog]);
         assert_eq!(code(trust.update_catalog(&old, now())), "threshold");
-        let low = sign(CATALOG, &empty(7), &[&new_catalog]);
-        assert_eq!(code(trust.update_catalog(&low, now())), "rollback");
     };
     check(&mut trust);
     drop(trust);
@@ -242,6 +248,129 @@ fn root_rotation() {
         .update_root(&sign(ROOT, &three, &[&new_root]))
         .unwrap();
     assert_eq!(trust.catalog().unwrap().version, 9);
+}
+
+const HUGE: u64 = (1 << 53) - 1;
+
+#[test]
+fn replacing_the_catalog_keys_recovers_from_a_stolen_key() {
+    let [root, stolen, fresh] = [Key::new(), Key::new(), Key::new()];
+    let one = root_payload(1, (&[&root], 1), (&[&stolen], 1));
+    let embedded = sign(ROOT, &one, &[&root]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut trust = TrustStore::open(dir.path(), &embedded).unwrap();
+    let poisoned = sign(CATALOG, &empty(HUGE), &[&stolen]);
+    trust.update_catalog(&poisoned, now()).unwrap();
+
+    let two = root_payload(2, (&[&root], 1), (&[&fresh], 1));
+    trust.update_root(&sign(ROOT, &two, &[&root])).unwrap();
+    assert!(trust.catalog().is_none());
+    drop(trust);
+    let mut trust = TrustStore::open(dir.path(), &embedded).unwrap();
+    assert!(trust.catalog().is_none());
+    assert_eq!(code(trust.update_catalog(&poisoned, now())), "threshold");
+    trust
+        .update_catalog(&sign(CATALOG, &empty(2), &[&fresh]), now())
+        .unwrap();
+    // The floor is back in force.
+    let lower = sign(CATALOG, &empty(1), &[&fresh]);
+    assert_eq!(code(trust.update_catalog(&lower, now())), "rollback");
+    // The root version has no such reset.
+    assert_eq!(
+        code(trust.update_root(&sign(ROOT, &two, &[&root]))),
+        "root-version"
+    );
+}
+
+#[test]
+fn the_floor_follows_the_catalog_role() {
+    let [root, next_root, first, second] = [Key::new(), Key::new(), Key::new(), Key::new()];
+    let signed = |payload: &Value| sign(ROOT, payload, &[&root, &next_root]);
+    let start = |catalog: (&[&Key], u64)| signed(&root_payload(1, (&[&root], 1), catalog));
+    let base: (&[&Key], u64) = (&[&first, &second], 1);
+    // (new catalog role, whether version 5 is still the floor)
+    let cases: [((&[&Key], u64), bool); 5] = [
+        ((&[&first, &second], 1), true),
+        ((&[&second, &first], 1), true),
+        ((&[&first, &second], 2), false),
+        ((&[&first], 1), false),
+        ((&[&first, &second, &next_root], 1), false),
+    ];
+    for (role, kept) in cases {
+        let next = signed(&root_payload(2, (&[&next_root], 1), role));
+        // Through an online rotation, and through an app update that embeds
+        // the newer root.
+        for online in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let embedded = start(base);
+            let mut trust = TrustStore::open(dir.path(), &embedded).unwrap();
+            trust
+                .update_catalog(&sign(CATALOG, &empty(5), &[&first, &second]), now())
+                .unwrap();
+            if online {
+                trust.update_root(&next).unwrap();
+            }
+            drop(trust);
+            let embedded = if online { &embedded } else { &next };
+            let mut trust = TrustStore::open(dir.path(), embedded).unwrap();
+            assert_eq!(trust.root_version(), 2);
+            assert_eq!(trust.catalog().is_some(), kept, "{online}");
+            let lower = sign(CATALOG, &empty(4), &[&first, &second]);
+            let expected = if kept { "rollback" } else { "accepted" };
+            assert_eq!(code(trust.update_catalog(&lower, now())), expected);
+        }
+    }
+}
+
+const ROTATE: &str = "QNE_ROTATE";
+
+/// The child's side of the test below. Does nothing in a normal run.
+#[test]
+fn rotating_child() {
+    let Ok(request) = std::env::var(ROTATE) else {
+        return;
+    };
+    let (step, dir) = request.split_once('|').unwrap();
+    let dir = std::path::Path::new(dir);
+    let mut trust = TrustStore::open(dir, &fs::read(dir.join("one")).unwrap()).unwrap();
+    failpoints::arm(step, 1, Action::Abort);
+    trust
+        .update_root(&fs::read(dir.join("two")).unwrap())
+        .unwrap();
+}
+
+/// The new root and the floor reset are one write: a process killed on either
+/// side of it sees both or neither.
+#[test]
+fn a_crash_during_rotation_keeps_root_and_floor_together() {
+    let [root, stolen, fresh] = [Key::new(), Key::new(), Key::new()];
+    let one = root_payload(1, (&[&root], 1), (&[&stolen], 1));
+    let one = sign(ROOT, &one, &[&root]);
+    let two = root_payload(2, (&[&root], 1), (&[&fresh], 1));
+    let two = sign(ROOT, &two, &[&root]);
+    for (step, rotated) in [("write.before-rename", false), ("trust.saved", true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut trust = TrustStore::open(dir.path(), &one).unwrap();
+        trust
+            .update_catalog(&sign(CATALOG, &empty(HUGE), &[&stolen]), now())
+            .unwrap();
+        drop(trust);
+        fs::write(dir.path().join("one"), &one).unwrap();
+        fs::write(dir.path().join("two"), &two).unwrap();
+
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::trust::rotating_child", "--nocapture"])
+            .env(ROTATE, format!("{step}|{}", dir.path().display()))
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{step} was not reached");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+
+        let trust = TrustStore::open(dir.path(), &one).unwrap();
+        let version = trust.catalog().map(|c| c.version);
+        let expected = if rotated { (2, None) } else { (1, Some(HUGE)) };
+        assert_eq!((trust.root_version(), version), expected, "{step}");
+    }
 }
 
 #[test]
