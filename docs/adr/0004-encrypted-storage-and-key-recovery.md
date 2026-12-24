@@ -30,10 +30,11 @@ Specification sections 12, 57 and 59 require SQLCipher through `rusqlite` on Win
 - Migrations are versioned per table owner and applied in one transaction. A database with a newer or unknown owner version is refused before anything changes. Foreign keys are off while migrating, so that rebuilding a parent table does not cascade into its children; `foreign_key_check` must pass before the commit.
 - Daily key: the database key protected by DPAPI for the current Windows user.
 - Recovery: the same key sealed with XChaCha20-Poly1305 under an Argon2id key (64 MiB, 3 passes, 1 lane) from a passphrase. The JSON envelope records its version, algorithms and parameters.
-- A profile is a directory holding generations and a `CURRENT` pointer. Creation and restore build a complete generation and then replace the pointer with one rename. Replaced generations are kept.
+- A profile is a directory holding generations and a `CURRENT` pointer. Creation and restore build a generation in `new-<random>`, sync and close it, replace `CURRENT` with `gen-<random>`, then rename the directory. Replacing `CURRENT` is the only step that publishes, and it happens only for a complete generation, so a process killed before the rename is finished by the next open. Publishing before the rename leaves no window in which a finished `gen-*` exists without a pointer. Replaced generations are kept.
 - The database keeps a copy of the recovery envelope. The copy is used instead of a hash: it needs no further dependency, and it allows repair. If `key.recovery` is missing or differs, the profile still opens with DPAPI, `recovery_intact` returns false and `backup` fails with `RecoveryDamaged` until `repair_recovery` rewrites the file. With DPAPI also lost, a damaged file cannot be recovered from, because the copy is inside the database it would unlock.
-- `create` refuses a directory that has generations but no `CURRENT` (`OrphanedData`). A process killed during the first creation leaves such a directory, which needs a deliberate cleanup.
+- `create` refuses a directory that has generations but no `CURRENT` (`OrphanedData`). A `new-*` left by a killed process does not count as data: `CURRENT` never named it, and it is left in place.
 - Restore refuses a source that has a non-empty write-ahead log or journal: copying only the database file would drop the data in it.
+- The recovery envelope is not part of the public API. Sealing a new one outside a profile would make the file and its copy disagree, and repair would restore the old passphrase. A passphrase change must update both crash-safely before it is exposed.
 - A backup is a directory: a snapshot made with the SQLite online backup API, and the recovery envelope. Restoring it needs the passphrase, not the original machine. It is staged, checked (`cipher_integrity_check`, `integrity_check`, `foreign_key_check`, schema versions) and only then activated.
 
 ## Turkish full-text search
@@ -54,7 +55,7 @@ FTS5 `unicode61` folds case and diacritics, so `cicekci` finds `çiçekçi` and 
 - Keys and Argon2 memory are zeroed in Rust, but the `PRAGMA key` text is copied by `rusqlite`, SQLCipher's memory wiping is left off, and pages can be swapped to disk.
 - DPAPI does not protect against code running as the same user.
 - Superseded generations accumulate until a cleanup with user confirmation exists.
-- `CURRENT` is flushed before the rename, but Windows gives no directory flush; power loss during creation or restore was not tested.
+- `CURRENT` is flushed before the rename, but Windows gives no directory flush; power loss during creation or restore was not tested. A rename that fails, for example because another program holds a file open, makes creation or activation return an error and puts the previous pointer back.
 - Module-owned schemas will need their own rule: today an unknown owner blocks opening, which is wrong after a module is uninstalled.
 - Licenses to attribute at distribution: OpenSSL (Apache-2.0), SQLCipher (BSD-3-Clause).
 
