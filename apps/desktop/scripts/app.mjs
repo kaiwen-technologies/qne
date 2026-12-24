@@ -83,7 +83,10 @@ export async function attach(url) {
     const reply = new Promise((resolve) => pending.set(request, resolve));
     socket.send(JSON.stringify({ id: request, method, params }));
     const message = await Promise.race([reply, sleep(15_000)]);
-    if (!message?.result) throw new Error(`${method}: ${JSON.stringify(message ?? "timed out")}`);
+    if (!message?.result) {
+      const what = params.expression?.slice(0, 200) ?? "";
+      throw new Error(`${method} ${what}: ${JSON.stringify(message ?? "timed out")}`);
+    }
     return message.result;
   };
   const evaluate = async (expression) => {

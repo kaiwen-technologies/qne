@@ -2826,7 +2826,7 @@ dependencies = [
  "rcgen",
  "reqwest",
  "rustls",
- "rustls-native-certs",
+ "schannel",
  "serde",
  "serde_json",
  "tauri",

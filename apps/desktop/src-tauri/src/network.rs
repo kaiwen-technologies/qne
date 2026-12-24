@@ -16,7 +16,8 @@ use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
     redirect,
 };
-use rustls::{ClientConfig, RootCertStore};
+use rustls::{ClientConfig, RootCertStore, pki_types::CertificateDer};
+use schannel::{cert_context::ValidUses, cert_store::CertStore};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
@@ -108,12 +109,32 @@ impl Network {
     }
 }
 
+/// The authorities that Windows trusts for servers. Not with `rustls-native-certs`, which reads a file
+/// instead if an environment variable names one, and panics at a certificate that it cannot read.
+fn windows_roots() -> io::Result<Vec<CertificateDer<'static>>> {
+    let for_servers = |uses| match uses {
+        ValidUses::All => true,
+        ValidUses::Oids(oids) => oids.iter().any(|oid| oid == "1.3.6.1.5.5.7.3.1"),
+    };
+    Ok(CertStore::open_current_user("ROOT")?
+        .certs()
+        .filter(|root| root.valid_uses().is_ok_and(for_servers))
+        .filter(|root| root.is_time_valid().unwrap_or(false))
+        .map(|root| root.to_der().to_vec().into())
+        .collect())
+}
+
 fn client() -> Result<Client, Box<dyn Error>> {
     // Windows' own TLS fetches whatever address a certificate names for its issuer, also on the
     // user's network and before it trusts the certificate. This one fetches nothing.
     let mut roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    // Also what the user or a company added to Windows. A bad one among them is skipped.
-    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    // Also what the user or a company added to Windows.
+    match windows_roots() {
+        Ok(certificates) => {
+            roots.add_parsable_certificates(certificates);
+        }
+        Err(error) => eprintln!("the certificates in Windows were not read: {error}"),
+    }
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let tls = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
@@ -378,6 +399,14 @@ mod tests {
         let network = Network::default();
         let request = reqwest::Request::new(Method::GET, url);
         assert_eq!(block(network.send(request)), Err("failed"));
+    }
+
+    #[test]
+    fn what_windows_trusts_is_trusted() {
+        let found = windows_roots().unwrap();
+        let count = found.len();
+        let (added, _) = RootCertStore::empty().add_parsable_certificates(found);
+        assert!(added > 0, "{added} of {count}");
     }
 
     /// The certificate names the address of its issuer. Whoever fetched that would call any address

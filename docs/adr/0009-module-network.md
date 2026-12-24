@@ -28,7 +28,7 @@ HTTP is done by `reqwest`, which the specification names, with `rustls`. It trus
 
 - A module with this permission can send whatever it knows to its hosts at any time, without a click. That is what the permission means. Today a module knows only what the user enters in it, the theme and the language.
 - The hosts learn the user's IP address, as with any website.
-- Revoked certificates are not recognised, and servers that leave out an intermediate certificate do not work, because both would need such a fetch. Mozilla's list is only as new as Qne.
+- Revoked certificates are not recognised, and servers that leave out an intermediate certificate do not work, because both would need such a fetch. Mozilla's list is only as new as Qne, and an authority on it stays trusted even if Windows or the user has distrusted it.
 - System proxies are not used, because a proxy would look the host up itself, past the check. Networks that allow only a proxy do not work yet.
 - Text only. Bytes that are not UTF-8 are replaced.
 - Requests are not shown to the user yet.

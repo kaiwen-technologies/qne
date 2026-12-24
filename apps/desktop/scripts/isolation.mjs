@@ -71,7 +71,8 @@ const running = (pid) => {
   }
 };
 
-/** Not at once, because the answer to the call that starts it would be lost with the page. */
+/** Not at once, because the answer to the call that starts it would be lost with the page. The same
+    holds for whatever makes Qne close a module. */
 const leaveTo = (url) => `void setTimeout(() => { location.href = "${url}"; }, 200)`;
 
 async function open(shell, port, id) {
@@ -279,7 +280,7 @@ const scenarios = {
       // A module that takes the port for itself, to send what module_host.js never would.
       await granted.evaluate(`{ const { postMessage } = MessagePort.prototype;
         MessagePort.prototype.postMessage = function () { postMessage.call(this, "{}"); };
-        void qne.clipboard.writeText("x"); }`);
+        void setTimeout(() => qne.clipboard.writeText("x"), 200); }`);
       await until("the module is closed", () => alert(shell));
     });
   },
