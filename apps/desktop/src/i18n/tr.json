@@ -8,7 +8,7 @@
   "module": {
     "hidden": "Modül gizlendi ama hâlâ çalışıyor.",
     "show": "Modülü göster",
-    "backHint": "Modüldeyken buraya gelmek için F6'ya basın",
+    "leaveHint": "Modülden çıkmak için F6",
     "label": "Modül: {{id}}",
     "back": "Ana ekrana dön",
     "retry": "Yeniden dene",

@@ -28,12 +28,14 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
     return () => window.removeEventListener("qne:leave", leave);
   }, []);
   // A focus request that was already on its way still arrives after the frame is hidden, and then
-  // the focus is on the frame or on nothing.
+  // the focus is on the frame or on nothing. Later, nothing is where a screen reader may be.
   useEffect(() => {
     if (!hidden) return;
+    let checks = 0;
     const timer = setInterval(() => {
       const holder = document.activeElement;
-      if (holder === document.body || holder?.tagName === "IFRAME") back.current?.focus();
+      const lost = ++checks <= 20 && holder === document.body;
+      if (lost || holder?.tagName === "IFRAME") back.current?.focus();
     }, 100);
     return () => clearInterval(timer);
   }, [hidden]);
@@ -49,12 +51,12 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
           ref={back}
           type="button"
           aria-keyshortcuts="F6"
-          title={t("module.backHint")}
           className="rounded-md px-3 py-1.5 hover:bg-surface"
           onClick={onClose}
         >
           {t("module.back")}
         </button>
+        <p className="shrink-0 text-muted text-sm">{t("module.leaveHint")}</p>
         <h1 ref={heading} tabIndex={-1} className="truncate font-semibold text-lg outline-none">
           {name}
         </h1>
@@ -87,7 +89,11 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
               <button
                 type="button"
                 className="rounded-md border border-border px-3 py-1.5 hover:bg-surface"
-                onClick={() => setHidden(false)}
+                onClick={() => {
+                  setHidden(false);
+                  // This button disappears; the module is next after the heading.
+                  heading.current?.focus();
+                }}
               >
                 {t("module.show")}
               </button>

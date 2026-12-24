@@ -8,7 +8,7 @@
   "module": {
     "hidden": "The module is hidden but still running.",
     "show": "Show module",
-    "backHint": "Press F6 to leave the module and get here",
+    "leaveHint": "F6 leaves the module",
     "label": "Module: {{id}}",
     "back": "Back to home",
     "retry": "Try again",
