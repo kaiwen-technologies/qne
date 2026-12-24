@@ -1,0 +1,13 @@
+{
+  "identifier": "dev.qne.spike.isolation",
+  "productName": "module-isolation-spike",
+  "version": "0.0.0",
+  "build": { "frontendDist": "shell" },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; connect-src ipc: http://ipc.localhost; frame-src http://*.localhost; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": { "active": false }
+}
