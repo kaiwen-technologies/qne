@@ -1320,3 +1320,22 @@ fn an_update_that_cannot_be_checked_can_wait_or_be_confirmed_safely() {
         }
     }
 }
+
+/// The mark is on disk before anything is discarded, so even losing the
+/// journal mid-deletion does not bring the data back.
+#[test]
+fn a_deletion_whose_journal_is_damaged_still_refuses_restoring() {
+    let (mut w, mut hook) = kept_private();
+    failpoints::arm("delete.marked", 1, Action::Fail);
+    assert!(w.store.delete_data(&id(A), &mut hook).is_err());
+    fs::write(w.record(A, "journal.json"), "{").unwrap();
+    w.store.recover(&mut hook).unwrap();
+    w.store.uninstall(&id(A), &mut hook).unwrap();
+    assert!(matches!(
+        w.store.restore_preserved(&id(A), 2, &mut hook),
+        Err(StoreError::DeletionRequested)
+    ));
+    hook.discard = false;
+    assert!(w.store.recover(&mut hook).unwrap().failed.is_empty());
+    assert!(!hook.dir.join("2").exists());
+}
