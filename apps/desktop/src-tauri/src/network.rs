@@ -20,7 +20,7 @@ use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
     redirect,
 };
-use rustls::{ClientConfig, RootCertStore};
+use rustls::{ClientConfig, RootCertStore, client::Resumption};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use tokio::sync::Semaphore;
@@ -95,8 +95,8 @@ pub struct Record {
     /// Milliseconds since 1970.
     started: u64,
     milliseconds: u64,
-    /// Bytes of the bodies. The request counts from when it got a connection, even if it did not
-    /// leave completely.
+    /// Bytes of the bodies. The request counts from when its turn came, even if it then failed before
+    /// it was sent.
     sent: usize,
     received: usize,
     /// The status of the answer, or why there was none.
@@ -276,11 +276,13 @@ fn client(
 ) -> Result<Client, Box<dyn Error>> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = server_trust::Verifier::new(roots, Arc::clone(&provider))?;
-    let tls = ClientConfig::builder_with_provider(provider)
+    let mut tls = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
         .dangerous() // Only because the verifier is our own. It is stricter than the usual one.
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
+    // A resumed session would skip the verifier, and tell the server that two modules are one user.
+    tls.resumption = Resumption::disabled();
     Ok(Client::builder()
         .tls_backend_preconfigured(tls)
         .user_agent("Qne")
@@ -451,7 +453,7 @@ pub mod tests {
     use rcgen::{
         BasicConstraints, CertificateParams, CustomExtension, DnType, IsCa, Issuer, KeyPair,
     };
-    use rustls::pki_types::CertificateDer;
+    use rustls::{HandshakeKind, pki_types::CertificateDer};
     use tokio_util::sync::CancellationToken;
 
     use super::*;
@@ -493,6 +495,12 @@ pub mod tests {
             let mut params = self.2.clone();
             params.serial_number = Some(42.into());
             params.self_signed(self.1.key()).unwrap().der().clone()
+        }
+
+        /// A certificate for `other` with this authority as its issuer.
+        pub fn sign(&self, other: &Self) -> CertificateDer<'static> {
+            let certificate = other.2.signed_by(other.1.key(), &self.1).unwrap();
+            certificate.der().clone()
         }
 
         pub fn certificate(&self) -> CertificateDer<'static> {
@@ -541,6 +549,8 @@ pub mod tests {
         address: SocketAddr,
         network: Arc<Network>,
         seen: Receiver<Seen>,
+        /// Connections that continued an earlier TLS session.
+        resumed: Arc<AtomicUsize>,
         answers: Sender<Vec<u8>>,
     }
 
@@ -559,11 +569,14 @@ pub mod tests {
         let address = listener.local_addr().unwrap();
         let network = Arc::new(Network::at(address, &authority.certificate()).unwrap());
         let (saw, seen) = mpsc::channel();
+        let resumed = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&resumed);
         let (answers, next) = mpsc::channel::<Vec<u8>>();
         let next = Arc::new(Mutex::new(next));
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let (saw, next) = (saw.clone(), Arc::clone(&next));
+                let counter = Arc::clone(&counter);
                 let tls = rustls::ServerConnection::new(Arc::clone(&config)).unwrap();
                 let mut stream = rustls::StreamOwned::new(tls, stream.unwrap());
                 thread::spawn(move || {
@@ -571,6 +584,9 @@ pub mod tests {
                     let count = stream.read(&mut bytes).unwrap_or(0);
                     if count == 0 {
                         return;
+                    }
+                    if stream.conn.handshake_kind() == Some(HandshakeKind::Resumed) {
+                        counter.fetch_add(1, Ordering::Relaxed);
                     }
                     let text = String::from_utf8_lossy(&bytes[..count]).into_owned();
                     let _ = saw.send(Seen::Request(text));
@@ -600,6 +616,7 @@ pub mod tests {
             address,
             network,
             seen,
+            resumed,
             answers,
         }
     }
@@ -960,6 +977,16 @@ pub mod tests {
         let records = server.network.records(&"test.one".parse().unwrap());
         assert_eq!(records.iter().map(|r| r.sent).collect::<Vec<_>>(), [2, 0]);
         assert_eq!(Failure::TimedOut.code(), "failed");
+    }
+
+    #[test]
+    fn every_connection_is_checked_anew() {
+        let server = server(None);
+        for module in ["test.one", "test.one", "test.two"] {
+            server.answers.send(OK.to_vec()).unwrap();
+            block(server.network.fetch(request(URL), &grant(module))).unwrap();
+        }
+        assert_eq!(server.resumed.load(Ordering::Relaxed), 0);
     }
 
     #[test]
