@@ -81,7 +81,7 @@
     "hosts": "Where it may connect",
     "meaning": "When this is allowed, the module can send anything it knows to these addresses at any time while it is open, also without a click. What it has already sent cannot be taken back.",
     "history": "Requests since Qne started",
-    "historyLimits": "Only the last 100 are kept, without their path and content. A module can push older ones out by making many requests, so this list is not proof of everything it did. It is empty again after a restart. If a request failed, the sent size says how much it wanted to send.",
+    "historyLimits": "Only the last 100 are kept, without their path and content. A module can push older ones out by making many requests, so this list is not proof of everything it did. It is empty again after a restart. If there was no answer, the sent size may include data that never left.",
     "historyEmpty": "No requests yet.",
     "columns": {
       "time": "Time",

@@ -81,7 +81,7 @@
     "hosts": "Bağlanabileceği adresler",
     "meaning": "İzin verildiğinde modül, açık olduğu sürece bildiği her şeyi bu adreslere istediği an, siz tıklamadan da gönderebilir. Gönderdikleri geri alınamaz.",
     "history": "Qne açıldığından beri yapılan istekler",
-    "historyLimits": "Yalnızca son 100 istek, yolu ve içeriği olmadan tutulur. Bir modül çok sayıda istek yaparak eskileri listeden düşürebilir, bu yüzden liste yaptığı her şeyin kanıtı değildir. Qne yeniden başlayınca boşalır. Başarısız isteklerde gönderilen boyut, gönderilmek istenen miktardır.",
+    "historyLimits": "Yalnızca son 100 istek, yolu ve içeriği olmadan tutulur. Bir modül çok sayıda istek yaparak eskileri listeden düşürebilir, bu yüzden liste yaptığı her şeyin kanıtı değildir. Qne yeniden başlayınca boşalır. Yanıt gelmediyse gönderilen boyut, hiç gönderilmemiş veriyi de içerebilir.",
     "historyEmpty": "Henüz istek yok.",
     "columns": {
       "time": "Zaman",
