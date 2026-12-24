@@ -226,3 +226,120 @@ fn a_damaged_backup_or_wrong_passphrase_leaves_the_original_live() {
     assert_eq!(totals(&Profile::open(&dir, &[SCHEMA]).unwrap()), (100, 100));
     assert!(live.join("qne.db").exists(), "the replaced data is kept");
 }
+
+#[test]
+fn a_damaged_envelope_is_reported_blocks_backup_and_can_be_repaired() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    let profile = Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap();
+    book(&profile);
+    assert!(profile.recovery_intact().unwrap());
+    let envelope = live_generation(&dir).join("key.recovery");
+    let original = fs::read(&envelope).unwrap();
+    drop(profile);
+
+    for damaged in [Some(&b""[..]), Some(&original[..original.len() - 1]), None] {
+        match damaged {
+            Some(bytes) => fs::write(&envelope, bytes).unwrap(),
+            None => fs::remove_file(&envelope).unwrap(),
+        }
+        // The DPAPI key still works, so the user is not locked out.
+        let profile = Profile::open(&dir, &[SCHEMA]).unwrap();
+        assert!(!profile.recovery_intact().unwrap());
+        let backup = root.path().join("refused");
+        assert!(matches!(
+            profile.backup(&backup),
+            Err(Error::RecoveryDamaged)
+        ));
+        assert!(!backup.exists());
+
+        profile.repair_recovery().unwrap();
+        assert!(profile.recovery_intact().unwrap());
+        assert_eq!(fs::read(&envelope).unwrap(), original);
+    }
+    let backup = root.path().join("backup");
+    Profile::open(&dir, &[SCHEMA])
+        .unwrap()
+        .backup(&backup)
+        .unwrap();
+    Profile::stage_restore(&dir, &backup, PASSPHRASE, &[SCHEMA])
+        .unwrap()
+        .activate()
+        .unwrap();
+    assert!(
+        Profile::open(&dir, &[SCHEMA])
+            .unwrap()
+            .recovery_intact()
+            .unwrap()
+    );
+}
+
+#[test]
+fn create_refuses_a_directory_whose_pointer_was_lost() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    book(&Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap());
+    let pointer = fs::read(dir.join("CURRENT")).unwrap();
+    fs::remove_file(dir.join("CURRENT")).unwrap();
+
+    assert!(matches!(
+        Profile::create(&dir, PASSPHRASE, &[SCHEMA]),
+        Err(Error::OrphanedData)
+    ));
+    assert!(!dir.join("CURRENT").exists());
+    fs::write(dir.join("CURRENT"), pointer).unwrap();
+    assert_eq!(totals(&Profile::open(&dir, &[SCHEMA]).unwrap()), (1, 1));
+}
+
+#[test]
+fn a_failed_create_leaves_nothing_that_blocks_the_next() {
+    const BROKEN: Schema = Schema {
+        owner: "ledger",
+        migrations: &["NOT SQL"],
+    };
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    assert!(Profile::create(&dir, PASSPHRASE, &[BROKEN]).is_err());
+    Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap();
+}
+
+#[test]
+fn restore_refuses_a_copy_whose_data_is_still_in_the_log() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    let profile = Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap();
+    book(&profile);
+    // The files of a running profile, copied by hand.
+    let copy = root.path().join("copy");
+    fs::create_dir(&copy).unwrap();
+    for file in ["qne.db", "qne.db-wal", "key.recovery"] {
+        fs::copy(live_generation(&dir).join(file), copy.join(file)).unwrap();
+    }
+    let target = root.path().join("target");
+    assert!(matches!(
+        Profile::stage_restore(&target, &copy, PASSPHRASE, &[SCHEMA]),
+        Err(Error::SourceNotSelfContained)
+    ));
+}
+
+#[test]
+fn restore_refuses_a_backup_from_a_newer_build() {
+    const NEWER: Schema = Schema {
+        owner: "ledger",
+        migrations: &[
+            SCHEMA.migrations[0],
+            "CREATE TABLE audit (note TEXT) STRICT;",
+        ],
+    };
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    let backup = root.path().join("backup");
+    Profile::create(&dir, PASSPHRASE, &[NEWER])
+        .unwrap()
+        .backup(&backup)
+        .unwrap();
+    assert!(matches!(
+        Profile::stage_restore(&root.path().join("older"), &backup, PASSPHRASE, &[SCHEMA]),
+        Err(Error::NewerSchema { .. })
+    ));
+}

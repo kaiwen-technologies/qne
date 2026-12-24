@@ -6,6 +6,9 @@
 //! gen-<random>/      qne.db, key.dpapi, key.recovery
 //! ```
 //!
+//! The database keeps a copy of the recovery envelope, so that a damaged `key.recovery` is
+//! detected and can be rewritten.
+//!
 //! A generation is complete and verified before `CURRENT` is replaced to point at it, so creation
 //! and restore switch with a single rename. Superseded generations are kept.
 
@@ -29,6 +32,13 @@ const CURRENT: &str = "CURRENT";
 const DATABASE: &str = "qne.db";
 const OS_KEY: &str = "key.dpapi";
 const RECOVERY: &str = "key.recovery";
+const PROFILE_SCHEMA: Schema = Schema {
+    owner: "qne.profile",
+    migrations: &["CREATE TABLE recovery_envelope (
+             id INTEGER PRIMARY KEY CHECK (id = 1),
+             envelope BLOB NOT NULL
+         ) STRICT;"],
+};
 
 pub struct Profile {
     database: Database,
@@ -46,18 +56,46 @@ impl Profile {
         if dir.join(CURRENT).try_exists()? {
             return Err(Error::AlreadyExists);
         }
+        if holds_generations(dir)? {
+            return Err(Error::OrphanedData);
+        }
         let key = DatabaseKey::generate()?;
         let envelope = RecoveryEnvelope::seal(&key, passphrase)?.to_bytes()?;
         let generation = new_generation(dir)?;
+        match Self::fill(dir, &generation, &key, envelope, schemas) {
+            Ok(database) => Ok(Self {
+                database,
+                generation,
+                _lock: lock,
+            }),
+            Err(error) => {
+                // Only what this call made; left behind it would block the next attempt.
+                let _ = fs::remove_dir_all(&generation);
+                Err(error)
+            }
+        }
+    }
+
+    /// Writes a new generation and makes it live.
+    fn fill(
+        dir: &Path,
+        generation: &Path,
+        key: &DatabaseKey,
+        envelope: Vec<u8>,
+        schemas: &[Schema],
+    ) -> Result<Database, Error> {
         write_durably(&generation.join(RECOVERY), &envelope)?;
         write_durably(&generation.join(OS_KEY), &dpapi::protect(key.as_bytes())?)?;
-        let database = Database::create(&generation.join(DATABASE), &key, schemas)?;
-        publish(dir, &generation)?;
-        Ok(Self {
-            database,
-            generation,
-            _lock: lock,
-        })
+        let database = Database::create(&generation.join(DATABASE), key, &with_profile(schemas))?;
+        database.write(move |tx| {
+            tx.execute(
+                "INSERT INTO recovery_envelope (id, envelope) VALUES (1, ?1)",
+                [envelope],
+            )?;
+            Ok::<_, Error>(())
+        })?;
+        publish(dir, generation)?;
+        Ok(database)
     }
 
     /// Opens with the key protected by Windows. [`Error::OsKeyUnavailable`] means that
@@ -67,7 +105,7 @@ impl Profile {
         let protected = fs::read(generation.join(OS_KEY)).map_err(|_| Error::OsKeyUnavailable)?;
         let key = DatabaseKey::from_slice(&dpapi::unprotect(&protected)?)
             .ok_or(Error::OsKeyUnavailable)?;
-        let database = Database::open(&generation.join(DATABASE), &key, schemas)?;
+        let database = Database::open(&generation.join(DATABASE), &key, &with_profile(schemas))?;
         Ok(Self {
             database,
             generation,
@@ -78,8 +116,8 @@ impl Profile {
     /// Opens with the recovery passphrase and protects the key for this Windows user again.
     pub fn recover(dir: &Path, passphrase: &str, schemas: &[Schema]) -> Result<Self, Error> {
         let (lock, generation) = lock_existing(dir)?;
-        let key = open_envelope(&generation, passphrase)?;
-        let database = Database::open(&generation.join(DATABASE), &key, schemas)?;
+        let (key, _) = open_envelope(&generation, passphrase)?;
+        let database = Database::open(&generation.join(DATABASE), &key, &with_profile(schemas))?;
         let temporary = generation.join("key.dpapi.new");
         write_durably(&temporary, &dpapi::protect(key.as_bytes())?)?;
         fs::rename(temporary, generation.join(OS_KEY))?;
@@ -94,14 +132,46 @@ impl Profile {
         &self.database
     }
 
+    /// Whether `key.recovery` is what was written when the profile was made. When it is not,
+    /// the passphrase can no longer be relied on: call [`Profile::repair_recovery`].
+    pub fn recovery_intact(&self) -> Result<bool, Error> {
+        Ok(self.intact_envelope()?.is_some())
+    }
+
+    /// Rewrites `key.recovery` from the copy in the database. The passphrase stays the same.
+    pub fn repair_recovery(&self) -> Result<(), Error> {
+        let temporary = self.generation.join("key.recovery.new");
+        write_durably(&temporary, &self.envelope_copy()?)?;
+        fs::rename(temporary, self.generation.join(RECOVERY))?;
+        Ok(())
+    }
+
     /// Writes a backup into a new directory: an encrypted snapshot and the recovery envelope.
     /// Restoring it needs the passphrase, not this machine. A directory without the envelope is
-    /// an unfinished backup.
+    /// an unfinished backup. Fails with [`Error::RecoveryDamaged`], writing nothing, if the
+    /// envelope is damaged: such a backup could not be restored.
     pub fn backup(&self, destination: &Path) -> Result<(), Error> {
+        let envelope = self.intact_envelope()?.ok_or(Error::RecoveryDamaged)?;
         fs::create_dir(destination)?;
         self.database.snapshot(&destination.join(DATABASE))?;
-        let envelope = fs::read(self.generation.join(RECOVERY))?;
         write_durably(&destination.join(RECOVERY), &envelope)
+    }
+
+    fn intact_envelope(&self) -> Result<Option<Vec<u8>>, Error> {
+        let copy = self.envelope_copy()?;
+        // An unreadable file is as useless as a damaged one.
+        let file = fs::read(self.generation.join(RECOVERY)).ok();
+        Ok(file.filter(|file| *file == copy))
+    }
+
+    fn envelope_copy(&self) -> Result<Vec<u8>, Error> {
+        self.database.read(|connection| {
+            Ok(
+                connection.query_row("SELECT envelope FROM recovery_envelope", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
     }
 
     /// Copies a backup beside the live data and verifies it. Nothing changes until
@@ -114,7 +184,13 @@ impl Profile {
     ) -> Result<StagedRestore, Error> {
         fs::create_dir_all(dir)?;
         let lock = lock(dir)?;
-        let key = open_envelope(backup, passphrase)?;
+        // Pages still in a log would be left behind by copying the database file.
+        for sidecar in ["qne.db-wal", "qne.db-journal"] {
+            if fs::metadata(backup.join(sidecar)).is_ok_and(|metadata| metadata.len() > 0) {
+                return Err(Error::SourceNotSelfContained);
+            }
+        }
+        let (key, envelope) = open_envelope(backup, passphrase)?;
         let generation = new_generation(dir)?;
         let staged = StagedRestore {
             dir: dir.to_owned(),
@@ -124,10 +200,10 @@ impl Profile {
         };
         let database = staged.generation.join(DATABASE);
         fs::copy(backup.join(DATABASE), &database)?;
-        fs::copy(backup.join(RECOVERY), staged.generation.join(RECOVERY))?;
+        write_durably(&staged.generation.join(RECOVERY), &envelope)?;
         {
             let connection = connect(&database, &key, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-            check_versions(&connection, schemas)?;
+            check_versions(&connection, &with_profile(schemas))?;
             verify(&connection)?;
         }
         File::options().write(true).open(&database)?.sync_all()?;
@@ -187,9 +263,24 @@ fn lock_existing(dir: &Path) -> Result<(File, PathBuf), Error> {
     Ok((lock, dir.join(name)))
 }
 
-fn open_envelope(dir: &Path, passphrase: &str) -> Result<DatabaseKey, Error> {
+/// Returns the key and the very bytes that yielded it.
+fn open_envelope(dir: &Path, passphrase: &str) -> Result<(DatabaseKey, Vec<u8>), Error> {
     let bytes = fs::read(dir.join(RECOVERY)).map_err(|_| Error::NotFound)?;
-    RecoveryEnvelope::from_bytes(&bytes)?.open(passphrase)
+    let key = RecoveryEnvelope::from_bytes(&bytes)?.open(passphrase)?;
+    Ok((key, bytes))
+}
+
+fn with_profile(schemas: &[Schema]) -> Vec<Schema> {
+    [&[PROFILE_SCHEMA], schemas].concat()
+}
+
+fn holds_generations(dir: &Path) -> Result<bool, Error> {
+    for entry in fs::read_dir(dir)? {
+        if entry?.file_name().to_string_lossy().starts_with("gen-") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn new_generation(dir: &Path) -> Result<PathBuf, Error> {
