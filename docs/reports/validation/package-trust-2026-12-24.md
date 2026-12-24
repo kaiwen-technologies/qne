@@ -1,0 +1,100 @@
+# G03 validation: signed catalog and package installation
+
+Date: 2026-12-24. Crate: `crates/package-manager`. Machine: Windows 11, Rust 1.99.1. Design and TUF comparison: [ADR-0006](../../adr/0006-package-trust-and-install.md). This records evidence; it does not close the gate.
+
+## Commands and results
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check` | clean |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
+| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 60 |
+
+`qne-package-manager`: 60 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
+
+## Required evidence
+
+| WP-00 item | Where |
+|---|---|
+| Bad signature, thresholds, duplicate signatures and keys | `tests/trust.rs` |
+| Key rotation: old and new threshold, version step, restart | `root_rotation` |
+| Expiry, rollback, same version with other bytes | `tests/trust.rs` |
+| Stolen catalog key: floor reset on a new catalog role, kept otherwise, online and by app update | `replacing_the_catalog_keys_recovers_from_a_stolen_key`, `the_floor_follows_the_catalog_role` |
+| Process killed before and after the single write of a root rotation | `a_crash_during_rotation_keeps_root_and_floor_together` |
+| Revocation | `revoked_prerelease_and_unknown_releases_are_not_authorized` |
+| Hostile archives, built in the test | `tests/archive.rs`, `tests/store.rs` |
+| Crash injection | `tests/crash.rs` |
+| Failed writes | `disk_full_at_any_install_step`, `a_write_that_fails_keeps_the_old_version`, `a_failed_write_keeps_the_old_metadata` |
+| Shared vectors | `fixtures/trust/vectors.json`, 22 cases |
+
+## Review of 53e23fa
+
+The independent review found no P0 or P1. Its P2 and P3 findings are fixed, each with a regression in `tests/review.rs`. With each of eleven fix lines reverted in turn, those tests failed.
+
+| Finding | Fix |
+|---|---|
+| Rollback could restore a version with missing dependencies | checked at rollback; pending previous versions count as dependents |
+| Revocation enforced only at authorization | rechecked at install and rollback; shown by update check, plan and `health` |
+| One damaged `active.json` blocked the store, silently | that module is `Corrupted` and reported; repair and uninstall keep data |
+| Same digest under two versions reported success | version compared too |
+| Directory entry could carry compressed bytes | rejected |
+| Unreadable cached catalog failed `open` | treated as absent, floor kept |
+
+## Crash injection
+
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data, snapshot) with the complete old or complete new state. 52 injected crashes in package operations (the two of root rotation are listed above):
+
+| Operation | Crashes | Expected result |
+|---|---|---|
+| First install | 13 | old before `active.json` is replaced, new from then on |
+| Update with data migration | 13 | same |
+| Confirm | 5 | old only if the journal was not written, else new |
+| Rollback of an update | 6 | same |
+| Rollback of a first install | 5 | same |
+| Uninstall | 5 | same |
+| Delete data | 3 | same |
+| Second crash while undoing an update | 2 | old |
+
+Steps: every temporary-file rename, staging, copy, each extracted file, journal, directory move, half-way through the migration hook, activation, cleanup, and each recovery stage.
+
+Failpoints exist only in the test build (`cfg(test)`).
+
+## Registry pipeline to client
+
+qne at `b75933b` (branch `feat/wp-00-package-trust`), qne-registry at `5f2a00c` (branch `feat/wp-00-pipeline`, clean tree), Node 22.16.0.
+
+```
+node <qne-registry>/tests/make-interop.js <empty-dir>
+cargo run -q --locked -p qne-package-manager --example verify_registry -- <empty-dir>
+```
+
+Both a freshly generated set and the set already in `%TEMP%\qne-interop` (registry commit not recorded for that one) exited 0 and printed:
+
+```
+official.counter 1.0.0 active
+official.notes-lite 1.0.0 active
+```
+
+The same fresh set with one byte appended to a package exited 1 (`package size or digest does not match the catalog`). No deviation from ADR-0003 appeared on either side. The example uses the public API only and passes the whole `root.dsse.json` envelope as the embedded root: the client's anchor is a self-signed envelope, not the bare payload. One sample module requests `storage.module`; neither has dependencies, several releases, revocations or a root rotation.
+
+## Not proven
+
+- **Power loss.** An aborted process leaves the OS cache intact. Files are flushed (`FlushFileBuffers`), but directories are not, so the order of renames after a power cut rests on NTFS metadata journaling.
+- **A real full disk.** Failures are injected at the named steps, plus one real failure from a blocked file name. A failure in the middle of a single write was not produced.
+- **Antivirus and open files.** The rename retry and best-effort deletion were not exercised against a process holding files open.
+- **Second process.** Locking was tested with two handles in one process.
+- **Symlinks on disk.** The store does not check for links or junctions planted in its own directory; that attacker runs as the same user (outside the threat model).
+- **Archive parser.** Single-byte corruption and truncation of one small archive produced no panic. No fuzzing was done.
+- **Registry interoperability beyond the two sample modules.** The vectors were run by this crate only, and the run below covers a first install of two small packages.
+- **No independent security review.**
+
+## Contract questions for the registry
+
+The catalog shape leaves these open. This crate chose the strict reading.
+
+1. `releases[].permissions` uses the manifest's objects (`capability`, `reasonKey`, `hosts`) and must equal the manifest's list, in order.
+2. `sdkRange`, `coreRange`, `platforms` must equal the manifest's.
+3. Ranges use Rust `semver` syntax: comparators separated by commas, no `||`, and a bare `1.2.3` means `^1.2.3`. In a revocation write `=1.2.3` for one version.
+4. Releases carry no `dependencies`. The resolver therefore needs each candidate's verified manifest (`DependenciesUnknown`). Adding the field to the catalog would let one resolution pass plan everything.
+5. Prereleases are never offered or authorized. Two releases that differ only in build metadata are rejected.
+6. Unknown fields are rejected in envelopes too.
