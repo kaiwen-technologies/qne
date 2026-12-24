@@ -1291,14 +1291,16 @@ fn abandon_passes_on_an_incomplete_deletion() {
 
 #[test]
 fn a_damaged_record_is_kept_aside_when_data_is_deleted() {
-    let mut w = set_aside();
-    for name in ["snapshots.json", "retained.json"] {
-        fs::write(w.record(A, name), "{").unwrap();
-    }
-    w.store.delete_data(&id(A), &mut Data).unwrap();
-    for name in ["snapshots.json", "retained.json"] {
-        let aside = w.record(A, &format!("{name}.damaged-1"));
-        assert_eq!(fs::read_to_string(aside).unwrap(), "{");
+    // With and without a snapshot: rebuilding an index reads the data record.
+    for mut w in [set_aside(), uninstalled()] {
+        for name in ["snapshots.json", "retained.json"] {
+            fs::write(w.record(A, name), "{").unwrap();
+        }
+        w.store.delete_data(&id(A), &mut Data).unwrap();
+        for name in ["snapshots.json", "retained.json"] {
+            let aside = w.record(A, &format!("{name}.damaged-1"));
+            assert_eq!(fs::read_to_string(aside).unwrap(), "{");
+        }
     }
 }
 
