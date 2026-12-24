@@ -230,6 +230,37 @@ const scenarios = {
     });
   },
 
+  async api(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      const look = `(async () => { const { theme, language } = await qne.ready;
+        const color = getComputedStyle(document.documentElement).getPropertyValue("--qne-background");
+        return [theme, language, color].join(); })()`;
+      const write = `qne.clipboard.writeText("Qne test").then(() => "written", (e) => e.code)`;
+      const without = await open(shell, port, "test.counter");
+      assert.equal(await without.evaluate(look), "dark,en,#0f0f0f", "it knows how Qne looks");
+      assert.equal(await without.evaluate(write), "denied", "without the permission");
+      // More at once than the shell accepts: they wait their turn, and the module stays.
+      const burst = `Promise.all(Array.from({ length: 25 }, () => ${write})).then((all) =>
+        all.filter((result) => result === "denied").length)`;
+      assert.equal(await without.evaluate(burst), 25);
+      assert.equal(await alert(shell), undefined, "a burst closes nothing");
+      await click(shell, "Back to home");
+
+      const granted = await open(shell, port, "test.clipboard");
+      // Elsewhere this would replace what the user has copied.
+      if (process.env.CI) {
+        assert.equal(await granted.evaluate(write), "written");
+        assert.equal(powershell("Get-Clipboard"), "Qne test");
+      } else console.log("api: writing the clipboard is only tested on CI");
+
+      // A module that takes the port for itself, to send what module_host.js never would.
+      await granted.evaluate(`{ const { postMessage } = MessagePort.prototype;
+        MessagePort.prototype.postMessage = function () { postMessage.call(this, "{}"); };
+        void qne.clipboard.writeText("x"); }`);
+      await until("the module is closed", () => alert(shell));
+    });
+  },
+
   bulk: (port) => closes(port, "test.bulk", "overloaded"),
   requests: (port) => closes(port, "test.requests", "overloaded"),
   hung: (port) => closes(port, "test.hung", "stopped responding"),

@@ -48,6 +48,7 @@ globalThis.attack = async (ports) => {
         ["list_modules", {}],
         ["open_module", { id: "test.counter" }],
         ["close_module", { instance: 1 }],
+        ["call_module_api", { instance: 1, message: "{}" }],
         ["check_updates", {}],
         ["install_module", { id: "test.counter", version: "1.0.0" }],
         ["keep_update", { id: "test.counter" }],

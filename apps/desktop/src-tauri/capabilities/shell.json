@@ -7,6 +7,7 @@
     "allow-list-modules",
     "allow-open-module",
     "allow-close-module",
+    "allow-call-module-api",
     "allow-check-updates",
     "allow-install-module",
     "allow-keep-update",

@@ -30,6 +30,9 @@ export const listModules = () => invoke<Overview>("list_modules");
 export const openModule = (id: string) =>
   invoke<{ instance: number; url: string }>("open_module", { id });
 export const closeModule = (instance: number) => invoke<void>("close_module", { instance });
+/** Passes on a module's message unread. Rejects if the module must be closed. */
+export const callModuleApi = (instance: number, message: string) =>
+  invoke<string>("call_module_api", { instance, message });
 export const checkUpdates = () => invoke<void>("check_updates");
 export const installModule = (id: string, version: string) =>
   invoke<void>("install_module", { id, version });

@@ -3,6 +3,7 @@
 mod leave_key;
 mod library;
 mod memory_guard;
+mod module_api;
 mod modules;
 mod preferences;
 mod shell_window;
@@ -58,6 +59,7 @@ fn main() {
             app_info,
             modules::open_module,
             modules::close_module,
+            module_api::call_module_api,
             library::list_modules,
             library::check_updates,
             library::install_module,

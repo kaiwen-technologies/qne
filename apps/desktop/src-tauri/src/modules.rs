@@ -13,7 +13,7 @@ use std::{
 
 use qne_core::{
     ModuleId,
-    manifest::{self, Manifest, is_safe_relative_path},
+    manifest::{self, Capability, Manifest, is_safe_relative_path},
 };
 use tauri::{
     AppHandle, Manager as _, Runtime, State, UriSchemeContext, UriSchemeResponder, WebviewWindow,
@@ -140,6 +140,19 @@ impl Modules {
 
     pub fn is_current(&self, instance: u64) -> bool {
         self.lock().modules.contains_key(&instance)
+    }
+
+    /// Whether the module of this opening asked for `capability` in its manifest, which the user saw
+    /// before installing it.
+    pub fn permits(&self, instance: u64, capability: Capability) -> bool {
+        let packages = self.packages();
+        let id = (self.lock().modules.get(&instance)).map(|instance| instance.id.clone());
+        (id.and_then(|id| packages.get(&id))).is_some_and(|p| {
+            p.manifest
+                .permissions
+                .iter()
+                .any(|p| p.capability == capability)
+        })
     }
 
     pub fn close_all(&self) {

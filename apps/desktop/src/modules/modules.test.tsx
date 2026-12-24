@@ -30,6 +30,7 @@ beforeEach(async () => {
       return { store: true, modules: [{ ...module, undoable: false, offer: null, ...listed }] };
     }
     if (refuse) throw "rejected";
+    if (command === "call_module_api") return "answer";
     if (command !== "open_module") return;
     return { instance: ++instance, url: URL };
   });
@@ -81,7 +82,7 @@ test("a module opens in a frame with scripts and nothing else, and closing it un
 
 test("a module that answers keeps running", async () => {
   const { port } = await open();
-  port.onmessage = () => port.postMessage("pong");
+  port.onmessage = ({ data }) => data === "ping" && port.postMessage("pong");
   await tick(8);
   expect(screen.getByTitle("One")).toBeInTheDocument();
 });
@@ -115,7 +116,7 @@ test("a module that stops answering is closed, and can be started again", async 
 
 test.each(["port", "window"])("a flood through the %s closes the module", async (way) => {
   const { frame, port } = await open();
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 30; i++) {
     if (way === "port") port.postMessage("x");
     else
       window.dispatchEvent(new MessageEvent("message", { data: "x", source: frame.contentWindow }));
@@ -124,7 +125,7 @@ test.each(["port", "window"])("a flood through the %s closes the module", async 
   expect(screen.getByRole("alert")).toHaveTextContent("overloaded");
 });
 
-test.each([["x".repeat(1001)], [{}]])(
+test.each([["x".repeat(65_537)], [{}]])(
   "one oversized or structured message closes it",
   async (data) => {
     const { port } = await open();
@@ -133,6 +134,36 @@ test.each([["x".repeat(1001)], [{}]])(
     expect(screen.getByRole("alert")).toHaveTextContent("overloaded");
   },
 );
+
+test("a module learns how Qne looks, also when that changes", async () => {
+  const { port } = await open();
+  const seen: { theme: string; language: string }[] = [];
+  port.onmessage = ({ data }) => data !== "ping" && seen.push(JSON.parse(data).context);
+  await settle();
+  expect(seen).toEqual([expect.objectContaining({ theme: "light", language: "en" })]);
+  document.documentElement.dataset.theme = "dark";
+  await settle();
+  expect(seen[1]).toMatchObject({ theme: "dark" });
+});
+
+test("a call goes to the host with the number of the opening, unread", async () => {
+  const { port } = await open();
+  const answers: unknown[] = [];
+  port.onmessage = ({ data }) => answers.push(data);
+  port.postMessage("anything");
+  await settle();
+  expect(calls).toContainEqual(["call_module_api", { instance: 1, message: "anything" }]);
+  expect(answers).toContain("answer");
+  expect(screen.getByTitle("One")).toBeInTheDocument();
+});
+
+test("a call that the host refuses to read closes the module", async () => {
+  const { port } = await open();
+  refuse = true;
+  port.postMessage("nonsense");
+  await settle();
+  expect(screen.getByRole("alert")).toHaveTextContent("overloaded");
+});
 
 test("F6 hides the module without closing it, and it can be shown again", async () => {
   const { frame } = await open();
@@ -235,7 +266,7 @@ test("a module that must not run cannot be opened", async () => {
 test("only the user keeps an update, however well the module answers", async () => {
   listed = { undoable: true };
   const { port } = await open();
-  port.onmessage = () => port.postMessage("pong");
+  port.onmessage = ({ data }) => data === "ping" && port.postMessage("pong");
   await tick(5);
   fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
   await settle();

@@ -5,6 +5,7 @@ fn main() {
         "list_modules",
         "open_module",
         "close_module",
+        "call_module_api",
         "check_updates",
         "install_module",
         "keep_update",
