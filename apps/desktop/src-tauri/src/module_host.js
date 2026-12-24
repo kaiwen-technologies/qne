@@ -2,8 +2,10 @@
 // The module can change all of this. It then only breaks itself: the shell and the host check
 // everything that arrives.
 if (location.hostname.startsWith("qne-module.")) {
-  // The shell closes a module that sends more, so calls wait here.
+  // The shell closes a module that sends more or longer messages. So calls wait here, and a call that
+  // is too long fails.
   const MAX_CALLS = 10;
+  const MAX_LENGTH = 64 * 1024;
   const WINDOW_MS = 2000;
 
   const listeners = new Set();
@@ -29,11 +31,14 @@ if (location.hostname.startsWith("qne-module.")) {
     }
     if (port && queue.length > 0) timer = setTimeout(flush, WINDOW_MS - (now - sent[0]));
   };
+  const failure = (code) => Object.assign(new Error(`Qne: ${code}`), { code });
   const call = (name, args) =>
     new Promise((resolve, reject) => {
       const id = ++last;
+      const message = JSON.stringify({ id, name, args });
+      if (message.length > MAX_LENGTH) return reject(failure("too-long"));
       pending.set(id, { resolve, reject });
-      queue.push(JSON.stringify({ id, name, args }));
+      queue.push(message);
       if (!timer) flush();
     });
 
@@ -52,7 +57,7 @@ if (location.hostname.startsWith("qne-module.")) {
   const settle = ({ id, error }) => {
     const call = pending.get(id);
     pending.delete(id);
-    if (error) call?.reject(Object.assign(new Error(`Qne: ${error}`), { code: error }));
+    if (error) call?.reject(failure(error));
     else call?.resolve();
   };
 
@@ -80,7 +85,7 @@ if (location.hostname.startsWith("qne-module.")) {
       return () => listeners.delete(listener);
     },
     clipboard: Object.freeze({
-      writeText: (text) => call("clipboard.writeText", { text: String(text) }),
+      writeText: (text) => call("clipboard.writeText", { text: String(text).toWellFormed() }),
     }),
   });
 }

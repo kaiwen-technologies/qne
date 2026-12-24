@@ -1,11 +1,13 @@
 //! What modules may ask Qne for (ADR-0008). The shell passes a module's message on unread, with the
 //! number of the opening it came from, and the answer depends on that module's manifest.
+#![allow(unsafe_code)]
 
 use qne_core::manifest::Capability;
 use serde_json::{Value, json};
 use tauri::{State, WebviewWindow};
 use windows::{
     ApplicationModel::DataTransfer::{Clipboard, DataPackage},
+    Win32::UI::WindowsAndMessaging::GetForegroundWindow,
     core::HSTRING,
 };
 
@@ -40,7 +42,7 @@ pub fn call_module_api(
         |capability| modules.permits(instance, capability),
         |text| {
             // Otherwise a module could replace what the user copies in another program.
-            if window.is_focused().unwrap_or(false) {
+            if is_active(&window) {
                 write_clipboard(text).map_err(|error| {
                     eprintln!("the clipboard was not written: {error}");
                     "failed"
@@ -75,6 +77,13 @@ fn answer(
         Err(error) => json!({ "id": id, "error": error }),
     }
     .to_string())
+}
+
+/// Tauri's `is_focused` is false while WebView2 inside the window has the focus, so always.
+fn is_active(window: &WebviewWindow) -> bool {
+    // SAFETY: has no requirements.
+    let active = unsafe { GetForegroundWindow() };
+    window.hwnd().is_ok_and(|own| own == active)
 }
 
 fn write_clipboard(text: &str) -> windows::core::Result<()> {

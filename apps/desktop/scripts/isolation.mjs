@@ -250,7 +250,11 @@ const scenarios = {
       const burst = `Promise.all(Array.from({ length: 25 }, () => ${write})).then((all) =>
         all.filter((result) => result === "denied").length)`;
       assert.equal(await without.evaluate(burst), 25);
-      assert.equal(await alert(shell), undefined, "a burst closes nothing");
+      const mistakes = ["x".repeat(70_000), "\ud83d"].map((text) =>
+        without.evaluate(`qne.clipboard.writeText(${JSON.stringify(text)}).catch((e) => e.code)`),
+      );
+      assert.deepEqual(await Promise.all(mistakes), ["too-long", "denied"]);
+      assert.equal(await alert(shell), undefined, "neither a burst nor a mistake closes it");
       await click(shell, "Back to home");
 
       const granted = await open(shell, port, "test.clipboard");
