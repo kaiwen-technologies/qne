@@ -1361,6 +1361,12 @@ impl PackageStore {
         self.run(id, &Journal::Rollback { step }, migration)
     }
 
+    /// Fails if another installed module needs this one. For asking before a
+    /// change that cannot be taken back, such as [`Self::confirm`].
+    pub fn ensure_unused(&self, id: &ModuleId) -> Result<(), StoreError> {
+        check_unused(&self.records()?, id)
+    }
+
     /// Removes the package. Data stays. Works on a damaged module too.
     pub fn uninstall(
         &mut self,

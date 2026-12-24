@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod leave_key;
+mod library;
 mod memory_guard;
 mod modules;
 mod preferences;
@@ -30,19 +31,38 @@ fn modules() -> std::io::Result<modules::Modules> {
     }
 }
 
-/// Empty until the package store is connected, which needs the owner's root key (ADR-0003).
 #[cfg(not(feature = "dev-modules"))]
 fn modules() -> std::io::Result<modules::Modules> {
     Ok(modules::Modules::default())
+}
+
+#[cfg(feature = "dev-modules")]
+fn registry() -> std::io::Result<Option<library::Registry>> {
+    let Some(directory) = std::env::var_os("QNE_DEV_STORE").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    let root = std::fs::read(directory.join("root.dsse.json"))?;
+    Ok(Some(library::Registry { root, directory }))
+}
+
+/// None until the owner has created the root key (ADR-0003).
+#[cfg(not(feature = "dev-modules"))]
+fn registry() -> std::io::Result<Option<library::Registry>> {
+    Ok(None)
 }
 
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             app_info,
-            modules::list_modules,
             modules::open_module,
             modules::close_module,
+            library::list_modules,
+            library::check_updates,
+            library::install_module,
+            library::keep_update,
+            library::undo_update,
+            library::uninstall_module,
             preferences::load_preferences,
             preferences::change_preferences
         ])
@@ -54,8 +74,11 @@ fn main() {
                 Some(_) => return Err("QNE_DATA_DIR must be an absolute path".into()),
                 None => app.path().app_local_data_dir()?,
             };
+            let modules = modules()?;
+            let library = library::Library::open(registry()?, &directory.join("modules"), &modules);
             app.manage(preferences::Directory(directory));
-            app.manage(modules()?);
+            app.manage(modules);
+            app.manage(library);
             app.manage(memory_guard::Guard::default());
             shell_window::open(app)?;
             Ok(())

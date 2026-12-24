@@ -14,7 +14,7 @@ let notifySystem = () => {};
 /** What the host answers when a test does not care. */
 function answer(command: string): unknown {
   if (command === "app_info") return { version: "1.2.3" };
-  if (command === "list_modules") return [];
+  if (command === "list_modules") return { store: false, modules: [] };
 }
 
 beforeEach(async () => {

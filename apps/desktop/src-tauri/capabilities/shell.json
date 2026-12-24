@@ -7,6 +7,11 @@
     "allow-list-modules",
     "allow-open-module",
     "allow-close-module",
+    "allow-check-updates",
+    "allow-install-module",
+    "allow-keep-update",
+    "allow-undo-update",
+    "allow-uninstall-module",
     "allow-load-preferences",
     "allow-change-preferences"
   ]

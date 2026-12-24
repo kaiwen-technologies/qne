@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { closeModule, type Module, moduleName, openModule } from "./api";
+import { closeModule, type Module, moduleName, openModule, undoUpdate } from "./api";
 import { type Stop, supervise } from "./supervise";
 
 /** Shows one module. The header belongs to Qne, so a module cannot hide whose content this is. */
@@ -12,6 +12,7 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
   const heading = useRef<HTMLHeadingElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
+  const [undoFailed, setUndoFailed] = useState(false);
   const [hidden, setHidden] = useState(false);
   const name = moduleName(module, i18n.language);
 
@@ -80,6 +81,16 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
           >
             {t("module.retry")}
           </button>
+          {module.undoable && (
+            <button
+              type="button"
+              className="rounded-md border border-border px-3 py-1.5 hover:bg-surface"
+              onClick={() => undoUpdate(module.id).then(onClose, () => setUndoFailed(true))}
+            >
+              {t("module.undo")}
+            </button>
+          )}
+          {undoFailed && <p role="alert">{t("module.undoFailed")}</p>}
         </main>
       ) : (
         <main className="flex flex-1">

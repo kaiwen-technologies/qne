@@ -13,7 +13,7 @@ use std::{
 
 use qne_core::{
     ModuleId,
-    manifest::{Manifest, is_safe_relative_path},
+    manifest::{self, Manifest, is_safe_relative_path},
 };
 use tauri::{
     AppHandle, Manager as _, Runtime, State, UriSchemeContext, UriSchemeResponder, WebviewWindow,
@@ -37,11 +37,12 @@ const MODULE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self
 const MAX_REQUESTS: u32 = 2000;
 const REQUEST_WINDOW: Duration = Duration::from_secs(10);
 
-struct Package {
+/// A module that may run.
+pub struct Package {
     directory: PathBuf,
-    manifest: Manifest,
+    pub manifest: Manifest,
     /// Language to display name.
-    names: BTreeMap<String, String>,
+    pub names: BTreeMap<String, String>,
 }
 
 struct Instance {
@@ -67,15 +68,8 @@ struct Open {
 
 #[derive(Default)]
 pub struct Modules {
-    packages: BTreeMap<ModuleId, Package>,
+    packages: Mutex<BTreeMap<ModuleId, Package>>,
     open: Mutex<Open>,
-}
-
-#[derive(serde::Serialize)]
-pub struct Listed {
-    id: ModuleId,
-    version: String,
-    names: BTreeMap<String, String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -83,11 +77,6 @@ pub struct Opened {
     /// Names this one opening, so that a late close cannot affect a newer one.
     instance: u64,
     url: String,
-}
-
-#[tauri::command]
-pub fn list_modules(modules: State<'_, Modules>) -> Vec<Listed> {
-    modules.list()
 }
 
 #[tauri::command]
@@ -111,19 +100,20 @@ pub fn close_module(modules: State<'_, Modules>, instance: u64) {
 }
 
 impl Modules {
-    fn list(&self) -> Vec<Listed> {
-        self.packages
-            .iter()
-            .map(|(id, package)| Listed {
-                id: id.clone(),
-                version: package.manifest.version.to_string(),
-                names: package.names.clone(),
-            })
-            .collect()
+    pub fn packages(&self) -> MutexGuard<'_, BTreeMap<ModuleId, Package>> {
+        lock(&self.packages)
+    }
+
+    pub fn is_open(&self, id: &ModuleId) -> bool {
+        self.lock()
+            .modules
+            .values()
+            .any(|instance| instance.id == *id)
     }
 
     fn open(&self, id: &ModuleId) -> Option<Opened> {
-        let package = self.packages.get(id)?;
+        let packages = self.packages();
+        let package = packages.get(id)?;
         let mut open = self.lock();
         open.last += 1;
         let instance = open.last;
@@ -161,9 +151,10 @@ impl Modules {
         let Some((id, number)) = parse_host(host) else {
             return Access::Closed;
         };
+        let packages = self.packages();
         let mut open = self.lock();
         let instance = open.modules.get_mut(&number).filter(|i| i.id == id);
-        let (Some(instance), Some(package)) = (instance, self.packages.get(&id)) else {
+        let (Some(instance), Some(package)) = (instance, packages.get(&id)) else {
             return Access::Closed;
         };
         if now.duration_since(instance.window) >= REQUEST_WINDOW {
@@ -179,9 +170,13 @@ impl Modules {
     }
 
     fn lock(&self) -> MutexGuard<'_, Open> {
-        // The map stays consistent even if a holder panicked.
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.open)
     }
+}
+
+/// These maps stay consistent even if a holder panicked.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn parse_host(host: &str) -> Option<(ModuleId, u64)> {
@@ -277,14 +272,14 @@ fn read(directory: &Path, path: &str) -> Option<(&'static str, Vec<u8>)> {
 }
 
 /// Loads unpacked, UNSIGNED modules for tests and module development. Release builds do not
-/// contain this; installed modules come from the package store once it is connected.
+/// contain this.
 #[cfg(any(test, feature = "dev-modules"))]
 impl Modules {
     pub fn from_directory(root: &Path) -> std::io::Result<Self> {
         let mut packages = BTreeMap::new();
         for entry in fs::read_dir(root)? {
-            let directory = entry?.path().canonicalize()?;
-            match Package::unpacked(&directory) {
+            let directory = entry?.path();
+            match Package::read(&directory) {
                 Ok(package) => {
                     packages.insert(package.manifest.id.clone(), package);
                 }
@@ -292,19 +287,19 @@ impl Modules {
             }
         }
         Ok(Self {
-            packages,
+            packages: Mutex::new(packages),
             ..Self::default()
         })
     }
 }
 
-#[cfg(any(test, feature = "dev-modules"))]
 impl Package {
-    fn unpacked(directory: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        use qne_core::manifest::Runtime;
-
+    /// Reads an extracted package. The caller has verified it, if it needs to be.
+    pub fn read(directory: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        // Files are compared with this path after links are resolved.
+        let directory = directory.canonicalize()?;
         let manifest = Manifest::from_json(&fs::read(directory.join("manifest.json"))?)?;
-        if !matches!(manifest.runtime, Runtime::Isolated { .. }) {
+        if !matches!(manifest.runtime, manifest::Runtime::Isolated { .. }) {
             return Err("only the isolated tier can run".into());
         }
         let mut names = BTreeMap::new();
@@ -317,7 +312,7 @@ impl Package {
             }
         }
         Ok(Self {
-            directory: directory.to_owned(),
+            directory,
             manifest,
             names,
         })
@@ -470,10 +465,12 @@ mod tests {
         write(root.path(), "test.declared", "declarative");
         fs::create_dir(root.path().join("empty")).unwrap();
         let modules = Modules::from_directory(root.path()).unwrap();
-        let listed = modules.list();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id.as_str(), "test.one");
-        assert_eq!(listed[0].names["en"], "One");
+        {
+            let packages = modules.packages();
+            let (id, package) = packages.first_key_value().unwrap();
+            assert_eq!((packages.len(), id.as_str()), (1, "test.one"));
+            assert_eq!(package.names["en"], "One");
+        }
         assert!(modules.open(&"test.trusted".parse().unwrap()).is_none());
     }
 }

@@ -5,7 +5,53 @@
     "emptyBody": "Modules you install will appear here.",
     "listFailed": "The module list could not be loaded."
   },
+  "library": {
+    "installed": "Installed modules",
+    "available": "Available modules",
+    "check": "Check for updates",
+    "checked": "The module list is up to date.",
+    "install": "Install",
+    "installLabel": "Install {{name}}",
+    "added": "{{name}} was installed.",
+    "update": "Update to {{version}}",
+    "updateLabel": "Update {{name}} to {{version}}",
+    "updated": "{{name}} was updated.",
+    "pending": "Updated. Try it, then keep or undo the update.",
+    "keep": "Keep update",
+    "keepLabel": "Keep the update of {{name}}",
+    "kept": "The update of {{name}} was kept.",
+    "undo": "Undo update",
+    "undoLabel": "Undo the update of {{name}}",
+    "undone": "{{name}} is back on its previous version.",
+    "uninstall": "Uninstall",
+    "uninstallLabel": "Uninstall {{name}}",
+    "uninstalled": "{{name}} was uninstalled. Its data was kept.",
+    "asksFor": "Asks for: {{list}}",
+    "alsoAsksFor": "Now also asks for: {{list}}",
+    "capabilities": {
+      "storage-module": "storing its own data",
+      "notifications-show": "showing notifications",
+      "clipboard-read": "reading the clipboard",
+      "clipboard-write": "changing the clipboard",
+      "network-fetch": "connecting to the internet",
+      "jobs-enqueue": "working in the background"
+    },
+    "status": {
+      "damaged": "Damaged",
+      "revoked": "Withdrawn for safety reasons",
+      "missing-dependency": "Needs another module"
+    },
+    "problems": {
+      "open": "Close the module first.",
+      "required": "Another installed module needs this one.",
+      "rejected": "Nothing was changed: the module or the module list did not pass Qne's safety checks.",
+      "stuck": "The new version cannot run, and Qne could not go back to the previous one. Uninstall the module. Its data stays.",
+      "failed": "This did not work. Try again."
+    }
+  },
   "module": {
+    "undo": "Go back to the previous version",
+    "undoFailed": "The previous version could not be restored.",
     "hidden": "The module is hidden but still running.",
     "show": "Show module",
     "leaveHint": "F6 leaves the module",

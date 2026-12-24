@@ -50,5 +50,6 @@ jobs:
       - run: cargo clippy --locked -p qne-desktop --features dev-modules -- -D warnings
       - run: cargo build --release --locked -p qne-desktop --features custom-protocol,dev-modules
       - run: node apps/desktop/scripts/isolation.mjs target/release/qne-desktop.exe
+      - run: node apps/desktop/scripts/packages.mjs target/release/qne-desktop.exe
       - run: cargo build --release --locked -p qne-desktop --features custom-protocol
       - run: node apps/desktop/scripts/smoke.mjs target/release/qne-desktop.exe

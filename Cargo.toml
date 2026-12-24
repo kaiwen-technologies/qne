@@ -26,6 +26,7 @@ ed25519-dalek = "3"
 flate2 = "1"
 getrandom = "0.4"
 qne-core = { path = "crates/core" }
+qne-package-manager = { path = "crates/package-manager" }
 qne-storage = { path = "crates/storage" }
 rusqlite = { version = "0.44", features = ["backup", "bundled-sqlcipher-vendored-openssl"] }
 semver = { version = "1", features = ["serde"] }
