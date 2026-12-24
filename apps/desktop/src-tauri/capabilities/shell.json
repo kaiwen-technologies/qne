@@ -2,5 +2,12 @@
   "identifier": "shell",
   "description": "What the main window may call.",
   "windows": ["main"],
-  "permissions": ["allow-app-info", "allow-load-preferences", "allow-change-preferences"]
+  "permissions": [
+    "allow-app-info",
+    "allow-list-modules",
+    "allow-open-module",
+    "allow-close-module",
+    "allow-load-preferences",
+    "allow-change-preferences"
+  ]
 }

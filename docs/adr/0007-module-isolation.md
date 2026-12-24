@@ -1,6 +1,6 @@
 # ADR-0007: Module isolation
 
-Status: Proposed. Date: 2026-12-24. Evidence: [module isolation report](../reports/validation/module-isolation-2026-12-24.md).
+Status: Accepted. Accepted by the owner on 2026-12-24. Evidence: [module isolation report](../reports/validation/module-isolation-2026-12-24.md).
 
 ## Context
 
@@ -20,12 +20,14 @@ Third-party code must not run in the main React context, and Tauri capabilities 
 The `isolated` tier uses a **sandboxed iframe**, and every one of these layers is required:
 
 1. `sandbox="allow-scripts"` only, so the module has an opaque origin.
-2. One host name per module, `<scheme>.<module>.localhost`. Tauri treats exactly `<scheme>.localhost` as local, so modules must never be served from it.
+2. One host name per opening of a module, `<scheme>.<module>.i<number>.localhost`. Chromium shares a process between hosts whose last two labels are equal, so without the number a hung module blocked its own next opening, and modules such as `a.notes` and `b.notes` could have shared a process. (Changed on 2026-12-24; it was one host per module.) Tauri treats exactly `<scheme>.localhost` as local, so modules must never be served from it.
 3. A strict response CSP: no network, no inline script, no eval, no forms, no frames.
 4. WebRTC removed by an initialization script in all frames.
 5. No network for the whole WebView, through a dead proxy. Rust performs all network access. Remote images reach the UI only through a host-served, validated cache.
 6. Every app command declared in the build manifest and granted per window label. Modules are granted none.
 7. Module traffic uses a `MessagePort` that the shell binds to an identity when it creates the frame. Window messages and claimed IDs are ignored.
+
+8. Limits enforced by the host, outside WebView2. While a module is open, the host ends its process if it uses more than 1 GB, if WebView2's browser process grows by more than 256 MB within 30 seconds, or if the shell's page does not answer the host for four seconds. It also ends a process that outlives its module by two seconds. (Added on 2026-12-24.) A module's messages queue up in the browser process, and so does the shell's request to remove the frame. On a slow machine a flood therefore kept its own frame alive and froze the window for more than a minute while the queue grew to 4.4 GB.
 
 The shell unmounts a module that misses its heartbeat. The `trusted` tier stays reserved for packages marked official in signed metadata.
 
@@ -34,6 +36,10 @@ The shell unmounts a module that misses its heartbeat. The `trusted` tier stays 
 - The boundary depends on Chromium behaviour and flags that can change with the Evergreen runtime. The attack suite must become an automated regression test in WP-03 and run against new WebView2 versions.
 - The shell's own code is part of the boundary: an XSS in the shell defeats it.
 - Each live module costs memory, so lazy activation and unloading are requirements, not optimizations.
+
+- The host learns the renderer processes from WebView2 (`ICoreWebView2Environment8`) and holds a handle to each. One that appears while a module is open belongs to the newest opening. If WebView2 does not tell its processes, no module opens. The more detailed `GetProcessExtendedInfos` is not used, because Qne crashed with it on WebView2 131.
+- After a reload of the shell, no process that already exists is ended, because the shell may have moved to any of them.
+- WebView2 can share its processes between two Qne windows that use the same data folder. A flood in one of them could then end the other's page. Qne must allow only one instance per data folder before modules are released.
 
 ## Reversal
 

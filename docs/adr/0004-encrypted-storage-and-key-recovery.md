@@ -1,6 +1,6 @@
 # ADR-0004: Encrypted storage and key recovery
 
-Status: Proposed (awaiting review of the G02 evidence; the recovery passphrase is a product question). Date: 2026-12-24.
+Status: Accepted. Accepted by the owner on 2026-12-24, except the recovery passphrase rule, which stays open.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0003: Signed metadata and package trust
 
-Status: Proposed. Becomes Accepted when gate G03 has crash-injection and key-rotation evidence and a security review.
+Status: Accepted. Accepted by the owner on 2026-12-24. A human security review is still required before the first public release.
 
 ## Context
 

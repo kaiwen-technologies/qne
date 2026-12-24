@@ -11,6 +11,12 @@ import { DEFAULTS, loadPreferences } from "./preferences";
 let systemDark = false;
 let notifySystem = () => {};
 
+/** What the host answers when a test does not care. */
+function answer(command: string): unknown {
+  if (command === "app_info") return { version: "1.2.3" };
+  if (command === "list_modules") return [];
+}
+
 beforeEach(async () => {
   systemDark = false;
   vi.stubGlobal("matchMedia", () => ({
@@ -22,7 +28,7 @@ beforeEach(async () => {
     },
     removeEventListener: () => {},
   }));
-  mockIPC((command) => (command === "app_info" ? { version: "1.2.3" } : undefined));
+  mockIPC(answer);
   await act(() => i18n.changeLanguage("en"));
 });
 
@@ -76,8 +82,8 @@ test("a failed version lookup is shown, not hidden", async () => {
 test("a saved theme applies at start, and a change saves only what changed", async () => {
   const saved: unknown[] = [];
   mockIPC((command, args) => {
-    if (command === "app_info") return { version: "1.2.3" };
     if (command === "change_preferences") saved.push(args);
+    return answer(command);
   });
   render(<App initial={{ theme: "dark", language: null }} />);
   expect(document.documentElement.dataset.theme).toBe("dark");
@@ -106,7 +112,7 @@ test("a change that could not be saved is announced each time and sent with the 
   const sent: unknown[] = [];
   let diskFull = true;
   mockIPC((command, args) => {
-    if (command === "app_info") return { version: "1.2.3" };
+    if (command !== "change_preferences") return answer(command);
     sent.push(args);
     if (diskFull) throw new Error("disk full");
   });

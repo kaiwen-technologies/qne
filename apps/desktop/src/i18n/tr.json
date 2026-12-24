@@ -2,7 +2,21 @@
   "home": {
     "title": "Ana ekran",
     "emptyTitle": "Yüklü modül yok",
-    "emptyBody": "Yüklediğiniz modüller burada görünür."
+    "emptyBody": "Yüklediğiniz modüller burada görünür.",
+    "listFailed": "Modül listesi yüklenemedi."
+  },
+  "module": {
+    "hidden": "Modül gizlendi ama hâlâ çalışıyor.",
+    "show": "Modülü göster",
+    "leaveHint": "Modülden çıkmak için F6",
+    "label": "Modül: {{id}}",
+    "back": "Ana ekrana dön",
+    "retry": "Yeniden dene",
+    "problems": {
+      "unavailable": "Bu modül açılamadı.",
+      "unresponsive": "Bu modül yanıt vermediği için Qne tarafından kapatıldı.",
+      "misbehaved": "Bu modül Qne'yi aşırı yüklediği veya kabul edilmeyen bir ileti gönderdiği için kapatıldı."
+    }
   },
   "settings": {
     "title": "Ayarlar",

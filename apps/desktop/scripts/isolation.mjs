@@ -1,0 +1,327 @@
+// Attacks the module boundary of ADR-0007 from inside real modules, in the real window.
+// Usage: node scripts/isolation.mjs <qne-desktop.exe built with the dev-modules feature> [scenario...]
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createSocket } from "node:dgram";
+import { readFileSync, writeFileSync } from "node:fs";
+import { connect as connectTcp, createServer } from "node:net";
+import { availableParallelism } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { attach, connect, HEADING, run, targets, temporaryDirectory, until } from "./app.mjs";
+
+const [exe, ...chosen] = process.argv.slice(2);
+const modules = join(import.meta.dirname, "../tests/modules");
+
+// Counts connections and packets, not requests: a bare connection is already a leak.
+let reached = 0;
+const tcp = createServer((socket) => {
+  reached++;
+  socket.on("error", () => {});
+  socket.destroy();
+});
+await new Promise((resolve) => tcp.listen(0, "127.0.0.1", resolve));
+const udp = createSocket("udp4", () => reached++);
+await new Promise((resolve) => udp.bind(0, "127.0.0.1", resolve));
+const ports = { tcp: tcp.address().port, udp: udp.address().port };
+// The canaries must work, or silence would mean nothing.
+connectTcp(ports.tcp, "127.0.0.1").on("error", () => {});
+udp.send("x", ports.udp, "127.0.0.1");
+await until("both canaries answer", () => reached === 2);
+reached = 0;
+
+const click = (shell, name) =>
+  shell.evaluate(`[...document.querySelectorAll("button")]
+    .find((button) => button.textContent === "${name}").click()`);
+const alert = (shell) => shell.evaluate("document.querySelector('[role=alert]')?.textContent");
+const frames = async (port) => (await targets(port)).filter((t) => t.type === "iframe");
+
+/** The process IDs of all renderers. */
+async function renderers(port) {
+  const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+  const browser = await attach(version.webSocketDebuggerUrl);
+  const { processInfo } = await browser.send("SystemInfo.getProcessInfo");
+  return processInfo.filter((p) => p.type === "renderer").map((p) => p.id);
+}
+
+const running = (pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+async function open(shell, port, id) {
+  await until("the module list", () =>
+    shell.evaluate(`document.body.textContent.includes("${id}")`),
+  );
+  await click(shell, id);
+  const frame = await connect(port, "iframe", `qne-module.${id}.i`);
+  await until(`${id} loaded`, () => frame.evaluate("document.readyState === 'complete'"));
+  return frame;
+}
+
+/**
+ * What the frame shows after test.hostile has navigated it. A blocked page may leave no frame that
+ * DevTools can see, and then there is nothing to show.
+ */
+async function contentAfterLeaving(port) {
+  await until("the module has left", async () =>
+    (await frames(port)).every((t) => !t.url.includes("test.hostile")),
+  );
+  await sleep(1000);
+  const [left] = await frames(port);
+  if (!left) return "";
+  const page = await connect(port, "iframe", left.url);
+  return page.evaluate("document.documentElement.outerHTML");
+}
+
+async function counterWorks(shell, port) {
+  const frame = await open(shell, port, "test.counter");
+  const count = await frame.evaluate("document.querySelector('#add').click(), add.textContent");
+  assert.equal(count, "1", "an ordinary module runs");
+  await sleep(9000); // Longer than the time after which a silent module is closed.
+  assert.equal(await frame.evaluate("add.textContent"), "1", "and keeps running");
+}
+
+const scenarios = {
+  async attacks(port) {
+    const env = isolated();
+    await run(exe, port, env, async (shell) => {
+      const pages = (await targets(port)).filter((t) => t.type === "page").length;
+
+      const frame = await open(shell, port, "test.hostile");
+      assert.equal(await frame.evaluate("self.origin"), "null", "the module has its own origin");
+      const { expected, observed } = await frame.evaluate(`attack(${JSON.stringify(ports)})`);
+      await sleep(1500);
+      console.log(observed);
+      assert.deepEqual(Object.keys(observed).sort(), expected.sort(), "every attack ran");
+      for (const [name, result] of Object.entries(observed)) {
+        assert.ok(!result.startsWith("ALLOWED"), `${name}: ${result}`);
+        // A command sent from a frame is never answered. Elsewhere a timeout proves nothing.
+        const silent = name.startsWith("invoke ") || ["camera", "preconnect"].includes(name);
+        assert.ok(silent || result !== "timeout", `${name} is inconclusive`);
+      }
+      const preferences = JSON.parse(
+        readFileSync(join(env.QNE_DATA_DIR, "preferences.json"), "utf8"),
+      );
+      assert.equal(preferences.theme, "dark", "no command got through");
+      assert.equal((await targets(port)).filter((t) => t.type === "page").length, pages);
+      // Had the module's own open_module worked, this would be a higher number.
+      const next = await shell.evaluate(
+        `window.__TAURI_INTERNALS__.invoke("open_module", { id: "test.hostile" })`,
+      );
+      assert.equal(next.instance, 2, "the module opened nothing");
+      assert.equal(await shell.evaluate(HEADING), "test.hostile", "Qne still names the module");
+      assert.equal(await alert(shell), undefined);
+
+      // Last, because each destroys the page.
+      const address = `http://127.0.0.1:${ports.tcp}/x`;
+      const leave = [
+        `void (location.href = "${address}")`,
+        `void Object.assign(document.createElement("a"), { href: "${address}", download: "x" }).click()`,
+      ];
+      for (const [index, expression] of leave.entries()) {
+        if (index > 0) {
+          await click(shell, "Back to home");
+          await until("the frame is gone", async () => (await frames(port)).length === 0);
+        }
+        await (index === 0 ? frame : await open(shell, port, "test.hostile")).evaluate(expression);
+        await sleep(1500);
+      }
+      assert.equal(reached, 0, "nothing reached the network");
+    });
+  },
+
+  async shellInsideModule(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      const frame = await open(shell, port, "test.hostile");
+      await frame.evaluate(`void (location.href = "http://tauri.localhost/")`);
+      await sleep(1500);
+      assert.ok(!(await contentAfterLeaving(port)).includes('id="root"'), "Qne is not framed");
+      assert.equal(await shell.evaluate(HEADING), "test.hostile");
+    });
+  },
+
+  async ordinary(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      await counterWorks(shell, port);
+      await click(shell, "Back to home");
+      await until("the frame is gone", async () => (await frames(port)).length === 0);
+    });
+  },
+
+  async keyboard(port) {
+    await run(exe, port, isolated(), async (shell, app) => {
+      const back = () => shell.evaluate("document.activeElement.textContent === 'Back to home'");
+      const inModule = () => shell.evaluate("document.activeElement.tagName === 'IFRAME'");
+      const swallow = `addEventListener("keydown", (event) => {
+        event.stopImmediatePropagation(); event.preventDefault(); }, true);`;
+      const traps = {
+        swallow,
+        redefine: `${swallow} for (const name of ["key", "code", "keyCode", "isTrusted"])
+          Object.defineProperty(KeyboardEvent.prototype, name, { get: () => 0 });`,
+        reopen: "document.open(); document.write('<button id=add>x</button>'); document.close();",
+        nested: "document.body.append(document.createElement('iframe')); frames[0].focus();",
+        refocus: "setInterval(() => { document.querySelector('#add').focus(); focus(); }, 10);",
+        hang: "setTimeout(() => { for (;;); }, 100);",
+      };
+      for (const [name, trap] of Object.entries(traps)) {
+        const frame = await open(shell, port, "test.hostile");
+        // A real click, because a frame may take the focus by itself only after one. Repeated,
+        // because a frame that has just appeared may not receive input yet.
+        await until("the click arrives", async () => {
+          const { x, y } = await shell.evaluate(
+            "(({ x, y }) => ({ x: x + 20, y: y + 20 }))(document.querySelector('iframe').getBoundingClientRect())",
+          );
+          const at = { x, y, button: "left", clickCount: 1 };
+          await shell.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
+          await shell.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+          return frame.evaluate("navigator.userActivation.hasBeenActive");
+        });
+        await frame.evaluate(`document.querySelector("#add").focus(); ${trap}; 0`);
+        await sleep(300);
+        assert.ok(await inModule(), `${name}: the focus starts in the module`);
+        pressF6(app.pid);
+        await until(`F6 leaves the module: ${name}`, back, 3000);
+        await sleep(500);
+        assert.ok(await back(), `${name}: the focus stays with Qne`);
+        await click(shell, "Back to home");
+        await until("the frame is gone", async () => (await frames(port)).length === 0);
+      }
+    });
+  },
+
+  async reload(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      await open(shell, port, "test.counter");
+      await shell.send("Page.reload");
+      await until("the frame is gone", async () => (await frames(port)).length === 0);
+      const frame = await open(shell, port, "test.hostile");
+      const other = "http://qne-module.test.counter.i1.localhost/ui/index.html";
+      await frame.evaluate(`void (location.href = "${other}")`);
+      await sleep(1500);
+      assert.ok(!(await contentAfterLeaving(port)).includes('id="add"'), "it is not served");
+      // The shell may have moved to a new process, which must not be ended with a module's.
+      await click(shell, "Back to home");
+      await sleep(3000);
+      assert.equal(await shell.evaluate(HEADING), "Home", "Qne survives");
+    });
+  },
+
+  bulk: (port) => closes(port, "test.bulk", "overloaded"),
+  requests: (port) => closes(port, "test.requests", "overloaded"),
+  hung: (port) => closes(port, "test.hung", "stopped responding"),
+  flood: (port) => closes(port, "test.flood", "overloaded"),
+  messages: (port) => closes(port, "test.messages", "overloaded"),
+  memory: (port) => closes(port, "test.memory", "overloaded"),
+};
+
+/**
+ * Sends a real key message to the app's window. A key sent through DevTools would skip the host.
+ * It goes to that window only, so nothing is typed into whatever the user has open.
+ */
+function pressF6(pid) {
+  const script = `
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Keys {
+  delegate bool Each(IntPtr window, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Each each, IntPtr data);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr key, IntPtr data);
+  public static int Press(uint target) {
+    int sent = 0;
+    Each child = (window, _) => {
+      var name = new StringBuilder(100); GetClassName(window, name, 100);
+      if (name.ToString() == "Chrome_WidgetWin_1") {
+        PostMessage(window, 0x100, (IntPtr)0x75, (IntPtr)0x00400001);
+        PostMessage(window, 0x101, (IntPtr)0x75, unchecked((IntPtr)(int)0xC0400001));
+        sent++;
+      }
+      return true;
+    };
+    EnumWindows((window, _) => {
+      uint pid; GetWindowThreadProcessId(window, out pid);
+      if (pid == target) EnumChildWindows(window, child, IntPtr.Zero);
+      return true;
+    }, IntPtr.Zero);
+    return sent;
+  }
+}
+'@
+[Keys]::Press(${pid})`;
+  // Encoded, because PowerShell reads a multi-line string from standard input incorrectly.
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const sent = execFileSync("powershell", ["-NoProfile", "-EncodedCommand", encoded], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  assert.ok(Number(sent) > 0, "the app has a WebView window");
+}
+
+/** Its own data, with settings that the attacks would change. */
+function isolated() {
+  const data = temporaryDirectory("data");
+  writeFileSync(join(data, "preferences.json"), '{"theme":"dark","language":"en"}');
+  return { QNE_DEV_MODULES: modules, QNE_DATA_DIR: data };
+}
+
+/** A harmful module is closed, and the shell stays usable meanwhile and afterwards. */
+async function closes(port, id, message) {
+  await run(exe, port, isolated(), async (shell) => {
+    await until("the module list", () =>
+      shell.evaluate(`document.body.textContent.includes("${id}")`),
+    );
+    await shell.evaluate(`{ let last = performance.now(); window.longest = 0;
+      setInterval(() => { const now = performance.now();
+        window.longest = Math.max(window.longest, now - last); last = now; }, 10); }`);
+    const before = await renderers(port);
+    const started = Date.now();
+    await click(shell, id);
+    const hangs = id === "test.hung";
+    if (hangs) await connect(port, "iframe", `qne-module.${id}.i1.`);
+    const own = hangs ? (await renderers(port)).filter((pid) => !before.includes(pid)) : [];
+    const text = await until(`${id} is closed`, () => alert(shell));
+    const closed = Date.now();
+    assert.ok(text.includes(message), text);
+    await until("its frame is gone", async () => (await frames(port)).length === 0);
+    const longest = Math.round(await shell.evaluate("window.longest"));
+    console.log(
+      `${id}: closed after ${Date.now() - started} ms, longest shell pause ${longest} ms`,
+    );
+    assert.ok(longest < 1000, "the shell stayed responsive");
+    if (hangs) {
+      assert.ok(own.length > 0, "the module has a process");
+      const ended = () => !own.some(running) && Date.now();
+      const took = (await until("the process has ended", ended)) - closed;
+      console.log(`${id}: process ended ${took} ms after closing`);
+      assert.ok(took < 5000, "the process does not outlive its module for long");
+      await click(shell, "Try again");
+      await connect(port, "iframe", `qne-module.${id}.i2.`);
+    }
+    await click(shell, "Back to home");
+    await open(shell, port, "test.counter");
+  });
+}
+
+// Each scenario has its own app, so they can run side by side, as far as the machine allows.
+const names = chosen.length > 0 ? chosen : Object.keys(scenarios);
+const waiting = [...names.entries()];
+let failed = false;
+async function work() {
+  for (let next = waiting.shift(); next; next = waiting.shift()) {
+    const [index, name] = next;
+    try {
+      await scenarios[name](9340 + index);
+      console.log(`${name}: passed`);
+    } catch (error) {
+      failed = true;
+      console.error(`${name}: FAILED`, error);
+    }
+  }
+}
+await Promise.all(Array.from({ length: Math.max(2, availableParallelism() >> 1) }, work));
+process.exit(failed ? 1 : 0);

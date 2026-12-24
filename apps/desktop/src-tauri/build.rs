@@ -2,6 +2,9 @@ fn main() {
     // Declaring commands makes Tauri refuse any that a capability does not grant.
     let manifest = tauri_build::AppManifest::new().commands(&[
         "app_info",
+        "list_modules",
+        "open_module",
+        "close_module",
         "load_preferences",
         "change_preferences",
     ]);

@@ -2,7 +2,21 @@
   "home": {
     "title": "Home",
     "emptyTitle": "No modules installed",
-    "emptyBody": "Modules you install will appear here."
+    "emptyBody": "Modules you install will appear here.",
+    "listFailed": "The module list could not be loaded."
+  },
+  "module": {
+    "hidden": "The module is hidden but still running.",
+    "show": "Show module",
+    "leaveHint": "F6 leaves the module",
+    "label": "Module: {{id}}",
+    "back": "Back to home",
+    "retry": "Try again",
+    "problems": {
+      "unavailable": "This module could not be opened.",
+      "unresponsive": "This module stopped responding, so Qne closed it.",
+      "misbehaved": "This module overloaded Qne or sent it something it does not accept, so Qne closed it."
+    }
   },
   "settings": {
     "title": "Settings",

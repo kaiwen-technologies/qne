@@ -1,6 +1,6 @@
 # ADR-0006: Package verification, installation journal and the TUF question
 
-Status: Proposed. Becomes Accepted together with ADR-0003 after a security review. Date: 2026-12-24.
+Status: Accepted. Accepted by the owner on 2026-12-24. A human security review is still required before the first public release.
 
 ## Context
 

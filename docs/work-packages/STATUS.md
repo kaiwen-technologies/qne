@@ -6,10 +6,10 @@ Last updated: 2026-12-24. All evidence comes from draft pull requests; nothing i
 
 | WP | State | Notes |
 |---|---|---|
-| WP-00 | in progress | [WP-00](WP-00.md). Spikes built; the last package-trust fixes are under review |
+| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0007 accepted by the owner on 2026-12-24 |
 | WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; installer, signing, SBOM and dependency audit are not started |
 | WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved; encrypted profiles and jobs are not connected |
-| WP-03 | not started | Libraries exist from G01 and G03; the app has no module host |
+| WP-03 | in progress | [WP-03](WP-03.md). The app runs isolated modules; installing from the signed catalog, a module API and storage are missing |
 | WP-04 | not started | The resolver exists from G08; the SDK does not |
 | WP-05 | not started | |
 | WP-06 | blocked | Real models need the owner's download approval. Model-free interfaces are not started |
@@ -21,7 +21,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 | Gate | State | Evidence | Remaining |
 |---|---|---|---|
-| G01 | evidence recorded | [Isolation report](../reports/validation/module-isolation-2026-12-24.md), [ADR-0007](../adr/0007-module-isolation.md) | Memory exhaustion, clipboard, DNS and UI spoofing untested; independent review; owner accepts ADR-0007 |
+| G01 | evidence recorded | [Isolation report](../reports/validation/module-isolation-2026-12-24.md), [ADR-0007](../adr/0007-module-isolation.md), [WP-03](WP-03.md): automated attack suite | DNS and GPU abuse untested; hot update in the app |
 | G02 | in progress | [Storage report](../reports/validation/storage-2026-12-24.md), [ADR-0004](../adr/0004-encrypted-storage-and-key-recovery.md) | Two review rounds fixed; the final crash-safe publication change was read by the lead agent only. Power loss, full disk, kills during migration or mid-copy; passphrase policy and change |
 | G03 | in progress | [Package trust report](../reports/validation/package-trust-2026-12-24.md), [ADR-0006](../adr/0006-package-trust-and-install.md) | The final AI recheck found nothing that blocks merging; a module whose data hook keeps failing in `discard` or `list` has no way out; a signed way to lift a revocation; fuzzing, power loss, concurrent processes |
 | G04 | in progress | Registry pull request 2: validators and a separate signing step | Upload, SBOM and provenance; the plan may not enforce branch and environment protection |
@@ -47,8 +47,8 @@ All five Qne branches merged locally (`feat/wp-00-integration`, `29c279f`), Wind
 
 ## Owner decisions
 
-1. Accept ADR-0003 to ADR-0007, or ask for changes.
-2. Recovery passphrase: required at profile creation or optional, and its minimum length.
-3. The first registry publisher entry, which needs the owner's numeric GitHub ID.
-4. Branch and environment protection for private repositories (GitHub plan).
+1. Recovery passphrase: required at profile creation or optional, and its minimum length.
+2. The first registry publisher entry, which needs the owner's numeric GitHub ID.
+3. Branch and environment protection for private repositories (GitHub plan).
+4. The root signing key ceremony, before the app can install real modules.
 5. Later: license, model downloads.
