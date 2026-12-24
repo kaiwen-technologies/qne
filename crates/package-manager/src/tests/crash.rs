@@ -3,18 +3,21 @@
 
 use std::{
     collections::BTreeSet,
-    env, fs,
+    env, fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
 
+use qne_core::ModuleId;
 use serde_json::json;
 
 use super::{
     failpoints::{self, Action, STEPS},
     kit::*,
 };
-use crate::{Authorized, Limits, PackageStore, StoreError, TrustStore, UnknownData};
+use crate::{
+    Authorized, Limits, Migration, MigrationStep, PackageStore, StoreError, TrustStore, UnknownData,
+};
 
 const MODULE: &str = "official.alpha";
 const VAR: &str = "QNE_CRASH";
@@ -835,11 +838,59 @@ fn remains(store: &PackageStore, dir: &Path) -> bool {
         || fs::read_dir(dir.join("external")).unwrap().count() > 0
 }
 
+/// [`External`] with a migration that keeps the data it finds, so that an
+/// install taking over old data shows.
+struct Keeps(External);
+
+impl Migration for Keeps {
+    fn list(&mut self, module: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>> {
+        self.0.list(module, data_dir)
+    }
+    fn preserve(&mut self, step: &MigrationStep) -> io::Result<()> {
+        self.0.preserve(step)
+    }
+    fn migrate(&mut self, _: &MigrationStep) -> io::Result<()> {
+        Ok(())
+    }
+    fn restore(&mut self, step: &MigrationStep) -> io::Result<()> {
+        self.0.restore(step)
+    }
+    fn discard(&mut self, step: &MigrationStep) -> io::Result<()> {
+        self.0.discard(step)
+    }
+}
+
+/// An install, plain or adopting, is refused or does not get the old data.
+fn refused_or_fresh(dir: &tempfile::TempDir, discard: bool, list: bool) {
+    for unknown in [UnknownData::Refuse, UnknownData::Adopt] {
+        let copy = duplicate(dir);
+        let inputs = inputs(copy.path(), "1.0.0");
+        let mut installing = store(copy.path());
+        let installed = installing.install_with(
+            &inputs.release,
+            &inputs.trust,
+            &inputs.bytes[..],
+            now(),
+            unknown,
+            &mut Keeps(private(copy.path(), discard, list)),
+        );
+        if installed.is_ok() {
+            let state = installing.data_dir(&id(MODULE)).join(STATE);
+            let state = fs::read_to_string(state).unwrap_or_default();
+            assert_ne!(state, SECRET, "data came back");
+        }
+    }
+}
+
 /// `requested` says whether the deletion was on record when the process died.
 fn check_deletion(dir: &tempfile::TempDir, requested: bool, discard: bool, list: bool) {
     let path = dir.path();
     let id = id(MODULE);
     let mut hook = private(path, discard, list);
+    // Before recovery has had a chance to remove anything.
+    if requested && !discard && !list {
+        refused_or_fresh(dir, discard, list);
+    }
     let mut store = store(path);
     let failed = store.recover(&mut hook).unwrap().failed;
     if !requested {
@@ -856,23 +907,7 @@ fn check_deletion(dir: &tempfile::TempDir, requested: bool, discard: bool, list:
         assert!(restored.is_err(), "restored {}", snapshot.number);
     }
     // Nor handed to a new install, however it asks.
-    for unknown in [UnknownData::Refuse, UnknownData::Adopt] {
-        let copy = duplicate(dir);
-        let inputs = inputs(copy.path(), "1.0.0");
-        let mut installing = self::store(copy.path());
-        let installed = installing.install_with(
-            &inputs.release,
-            &inputs.trust,
-            &inputs.bytes[..],
-            now(),
-            unknown,
-            &mut private(copy.path(), discard, list),
-        );
-        if installed.is_ok() {
-            let state = fs::read_to_string(installing.data_dir(&id).join(STATE));
-            assert_ne!(state.unwrap_or_default(), SECRET, "data came back");
-        }
-    }
+    refused_or_fresh(dir, discard, list);
     // Deleting again, with a working hook, always gets there.
     let mut working = private(path, false, false);
     if store.active(&id).is_err() {
