@@ -36,6 +36,8 @@ pub enum Error {
     NotFound,
     #[error("the job is not in a state that allows this")]
     InvalidState,
+    #[error("the job with this key is still being cancelled; enqueue again when it has stopped")]
+    CancelPending(JobId),
     #[error("the lease is no longer held")]
     LeaseLost,
 }

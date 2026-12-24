@@ -29,7 +29,8 @@ pub struct NewJob {
     pub owner_module: String,
     pub workspace_id: String,
     pub payload_ref: String,
-    /// Enqueueing the same key again for this module and workspace returns the existing job.
+    /// Enqueueing the same key again for this module, workspace and job type returns the
+    /// existing job, unless that one was cancelled.
     pub idempotency_key: String,
     /// Higher runs first.
     pub priority: i32,
@@ -66,18 +67,30 @@ impl Lease {
     }
 }
 
-/// Adds a job, or returns the one already holding the idempotency key.
+/// Adds a job, or returns the one already holding the idempotency key, as it was first
+/// enqueued. While that one is still being cancelled, this fails with
+/// [`Error::CancelPending`]: it will not do the work, and it has not released the key.
 pub fn enqueue(tx: &Transaction<'_>, clock: &impl Clock, job: &NewJob) -> Result<JobId, Error> {
+    // So that a job doomed by a cancelled dependency no longer holds its key.
+    cancel_dependents(tx, clock.now_ms())?;
     let existing = tx
         .query_row(
-            "SELECT id FROM job
-             WHERE owner_module = ?1 AND workspace_id = ?2 AND idempotency_key = ?3",
-            [&job.owner_module, &job.workspace_id, &job.idempotency_key],
-            |row| row.get(0),
+            "SELECT id, state = 'running' AND cancel_requested FROM job
+             WHERE owner_module = ?1 AND workspace_id = ?2 AND job_type = ?3
+                 AND idempotency_key = ?4 AND state <> 'cancelled'",
+            [
+                &job.owner_module,
+                &job.workspace_id,
+                &job.job_type,
+                &job.idempotency_key,
+            ],
+            |row| Ok((JobId(row.get(0)?), row.get::<_, bool>(1)?)),
         )
         .optional()?;
-    if let Some(id) = existing {
-        return Ok(JobId(id));
+    match existing {
+        Some((id, true)) => return Err(Error::CancelPending(id)),
+        Some((id, false)) => return Ok(id),
+        None => {}
     }
     let now = clock.now_ms();
     tx.execute(
@@ -115,13 +128,7 @@ pub fn claim(
 ) -> Result<Option<(Lease, JobRecord)>, Error> {
     recover_expired(tx, clock, backoff)?;
     let now = clock.now_ms();
-    tx.execute(
-        "UPDATE job SET state = 'cancelled', error_class = 'dependency_cancelled', updated_at = ?1
-         WHERE state IN ('queued', 'retry_scheduled') AND EXISTS (
-             SELECT 1 FROM job_dependency d JOIN job p ON p.id = d.depends_on
-             WHERE d.job_id = job.id AND p.state = 'cancelled')",
-        [now],
-    )?;
+    cancel_dependents(tx, now)?;
     let due = tx
         .query_row(
             "SELECT id FROM job
@@ -151,6 +158,18 @@ pub fn claim(
         token,
     };
     Ok(Some((lease, get(tx, lease.job)?)))
+}
+
+/// Cancels every waiting job that depends, directly or through others, on a cancelled one.
+fn cancel_dependents(tx: &Transaction<'_>, now: i64) -> Result<(), Error> {
+    let cancel = "UPDATE job SET state = 'cancelled', error_class = 'dependency_cancelled',
+             updated_at = ?1
+         WHERE state NOT IN ('running', 'completed', 'cancelled') AND EXISTS (
+             SELECT 1 FROM job_dependency d JOIN job p ON p.id = d.depends_on
+             WHERE d.job_id = job.id AND p.state = 'cancelled')";
+    // One level of the chain per pass.
+    while tx.execute(cancel, [now])? > 0 {}
+    Ok(())
 }
 
 /// Extends the lease and records progress. Returns `true` when cancellation was requested, so

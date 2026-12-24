@@ -83,6 +83,11 @@ fn an_idempotency_key_enqueues_once() {
             ..job("a")
         };
         assert_ne!(add(tx, clock, elsewhere), first);
+        let other_type = NewJob {
+            job_type: "thumbnail".into(),
+            ..job("a")
+        };
+        assert_ne!(add(tx, clock, other_type), first);
     });
 }
 
@@ -325,5 +330,55 @@ fn oversized_references_are_refused() {
             ..job("a")
         };
         assert!(enqueue(tx, clock, &content).is_err());
+    });
+}
+
+#[test]
+fn a_cancelled_job_releases_its_idempotency_key_as_do_its_dependents() {
+    scenario(|tx, clock| {
+        let child = |parent| NewJob {
+            dependencies: vec![parent],
+            ..job("child")
+        };
+        let parent = add(tx, clock, job("parent"));
+        let first_child = add(tx, clock, child(parent));
+        let grandchild = |of| NewJob {
+            dependencies: vec![of],
+            ..job("grandchild")
+        };
+        let first_grandchild = add(tx, clock, grandchild(first_child));
+        cancel(tx, clock, parent).unwrap();
+
+        // Re-enqueued before anything was claimed.
+        let again = add(tx, clock, job("parent"));
+        let child_again = add(tx, clock, child(again));
+        let grandchild_again = add(tx, clock, grandchild(child_again));
+        assert_ne!(again, parent);
+        assert_ne!(child_again, first_child);
+        assert_ne!(grandchild_again, first_grandchild);
+        assert_eq!(state(tx, first_grandchild), JobState::Cancelled);
+
+        let lease = next(tx, clock).unwrap();
+        complete(tx, clock, &lease).unwrap();
+        assert_eq!(
+            add(tx, clock, job("parent")),
+            again,
+            "completed keeps its key"
+        );
+    });
+}
+
+#[test]
+fn a_key_whose_job_is_being_cancelled_is_refused_until_it_stops() {
+    scenario(|tx, clock| {
+        let id = add(tx, clock, job("a"));
+        let lease = next(tx, clock).unwrap();
+        cancel(tx, clock, id).unwrap();
+        assert!(matches!(
+            enqueue(tx, clock, &job("a")),
+            Err(Error::CancelPending(pending)) if pending == id
+        ));
+        acknowledge_cancel(tx, clock, &lease).unwrap();
+        assert_ne!(add(tx, clock, job("a")), id);
     });
 }

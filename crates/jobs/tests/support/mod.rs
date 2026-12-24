@@ -1,13 +1,11 @@
 //! A stand-in for module tables: each consumer's effect is one row, with no uniqueness
 //! constraint, so a repeated effect would show up in the count.
 
-use std::path::Path;
-
 use qne_jobs::{
-    Backoff, Clock, Error, ErrorClass, SCHEMA,
+    Backoff, Clock, Error, ErrorClass,
     outbox::{Delivery, Event, deliver_next},
 };
-use qne_storage::{Database, DatabaseKey, Schema};
+use qne_storage::{Database, Schema};
 
 pub const EFFECTS: Schema = Schema {
     owner: "effects",
@@ -20,10 +18,6 @@ impl Clock for FixedClock {
     fn now_ms(&self) -> i64 {
         self.0
     }
-}
-
-pub fn create(path: &Path, key: &DatabaseKey) -> Database {
-    Database::create(path, key, &[SCHEMA, EFFECTS]).unwrap()
 }
 
 pub fn event(id: &str) -> Event {

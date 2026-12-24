@@ -13,8 +13,8 @@ const MAX_ATTEMPTS: u32 = 10;
 /// The versioned event envelope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
-    /// Unique, chosen by the publisher. Deriving it from what happened, for example
-    /// `workout:42:completed`, makes publishing idempotent.
+    /// Chosen by the publisher, unique within its module and workspace. Deriving it from what
+    /// happened, for example `workout:42:completed`, makes publishing idempotent.
     pub event_id: String,
     pub event_type: String,
     /// Version of the payload that `payload_ref` points to.
@@ -23,6 +23,14 @@ pub struct Event {
     pub workspace_id: String,
     pub payload_ref: String,
     pub occurred_at: i64,
+}
+
+/// What identifies an event. A consumer that records what it has seen must use all of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventKey {
+    pub workspace_id: String,
+    pub source_module: String,
+    pub event_id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,18 +46,23 @@ pub enum Delivery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeadLetter {
     pub consumer: String,
-    pub event_id: String,
+    pub key: EventKey,
     pub error_class: String,
 }
 
-/// Records the event for the consumers subscribed now. Returns `false`, changing nothing, if
-/// the event id was already published.
-pub fn publish(tx: &Transaction<'_>, event: &Event, consumers: &[&str]) -> Result<bool, Error> {
+/// Records the event for the consumers subscribed now, due at once by the host's clock.
+/// Returns `false`, changing nothing, if this publisher already used the event id.
+pub fn publish(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    event: &Event,
+    consumers: &[&str],
+) -> Result<bool, Error> {
     let inserted = tx.execute(
         "INSERT INTO outbox (event_id, event_type, version, source_module, workspace_id,
              payload_ref, occurred_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT (event_id) DO NOTHING",
+         ON CONFLICT (workspace_id, source_module, event_id) DO NOTHING",
         params![
             event.event_id,
             event.event_type,
@@ -65,9 +78,16 @@ pub fn publish(tx: &Transaction<'_>, event: &Event, consumers: &[&str]) -> Resul
     }
     for consumer in consumers {
         tx.execute(
-            "INSERT INTO inbox (consumer, event_id, state, next_attempt_at)
-             VALUES (?1, ?2, 'pending', ?3)",
-            params![consumer, event.event_id, event.occurred_at],
+            "INSERT INTO inbox (consumer, workspace_id, source_module, event_id, state,
+                 next_attempt_at)
+             VALUES (?1, ?2, ?3, ?4, 'pending', ?5)",
+            params![
+                consumer,
+                event.workspace_id,
+                event.source_module,
+                event.event_id,
+                clock.now_ms()
+            ],
         )?;
     }
     Ok(true)
@@ -84,13 +104,13 @@ pub fn deliver_next(
     backoff: Backoff,
     consumer: &str,
     handler: impl FnOnce(&Connection, &Event) -> Result<(), ErrorClass>,
-) -> Result<Option<(String, Delivery)>, Error> {
+) -> Result<Option<(EventKey, Delivery)>, Error> {
     let now = clock.now_ms();
     let due = tx
         .query_row(
             "SELECT o.event_id, o.event_type, o.version, o.source_module, o.workspace_id,
                  o.payload_ref, o.occurred_at, i.attempts
-             FROM inbox i JOIN outbox o USING (event_id)
+             FROM inbox i JOIN outbox o USING (workspace_id, source_module, event_id)
              WHERE i.consumer = ?1 AND i.state = 'pending' AND i.next_attempt_at <= ?2
              ORDER BY o.rowid
              LIMIT 1",
@@ -133,7 +153,7 @@ pub fn deliver_next(
     };
     tx.execute(
         "UPDATE inbox SET state = ?3, attempts = ?4, next_attempt_at = ?5, error_class = ?6
-         WHERE consumer = ?1 AND event_id = ?2",
+         WHERE consumer = ?1 AND event_id = ?2 AND workspace_id = ?7 AND source_module = ?8",
         params![
             consumer,
             event.event_id,
@@ -141,22 +161,33 @@ pub fn deliver_next(
             attempts,
             next_attempt_at,
             outcome.err().map(ErrorClass::as_str),
+            event.workspace_id,
+            event.source_module,
         ],
     )?;
-    Ok(Some((event.event_id, delivery)))
+    let key = EventKey {
+        workspace_id: event.workspace_id,
+        source_module: event.source_module,
+        event_id: event.event_id,
+    };
+    Ok(Some((key, delivery)))
 }
 
 pub fn dead_letters(connection: &Connection) -> Result<Vec<DeadLetter>, Error> {
     let letters = connection
         .prepare(
-            "SELECT consumer, event_id, error_class FROM inbox
-             WHERE state = 'dead' ORDER BY consumer, event_id",
+            "SELECT consumer, workspace_id, source_module, event_id, error_class FROM inbox
+             WHERE state = 'dead' ORDER BY consumer, workspace_id, source_module, event_id",
         )?
         .query_map([], |row| {
             Ok(DeadLetter {
                 consumer: row.get(0)?,
-                event_id: row.get(1)?,
-                error_class: row.get(2)?,
+                key: EventKey {
+                    workspace_id: row.get(1)?,
+                    source_module: row.get(2)?,
+                    event_id: row.get(3)?,
+                },
+                error_class: row.get(4)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -168,13 +199,20 @@ pub fn redeliver(
     tx: &Transaction<'_>,
     clock: &impl Clock,
     consumer: &str,
-    event_id: &str,
+    key: &EventKey,
 ) -> Result<(), Error> {
     let changed = tx.execute(
         "UPDATE inbox SET state = 'pending', attempts = 0, next_attempt_at = ?3,
              error_class = NULL
-         WHERE consumer = ?1 AND event_id = ?2 AND state = 'dead'",
-        params![consumer, event_id, clock.now_ms()],
+         WHERE consumer = ?1 AND event_id = ?2 AND state = 'dead'
+             AND workspace_id = ?4 AND source_module = ?5",
+        params![
+            consumer,
+            key.event_id,
+            clock.now_ms(),
+            key.workspace_id,
+            key.source_module
+        ],
     )?;
     if changed == 1 {
         Ok(())
