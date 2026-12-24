@@ -21,6 +21,8 @@ use std::{
     fs::{self, File, TryLockError},
     io::{ErrorKind, Write as _},
     path::{Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 use rusqlite::OpenFlags;
@@ -39,6 +41,8 @@ const OS_KEY: &str = "key.dpapi";
 const RECOVERY: &str = "key.recovery";
 const LIVE: &str = "gen-";
 const STAGING: &str = "new-";
+/// Waits between attempts at a rename that Windows refuses for the moment, about 1.3 s in all.
+const RENAME_RETRIES_MS: [u64; 7] = [10, 20, 40, 80, 160, 320, 640];
 #[cfg(test)]
 mod crash_tests;
 #[cfg(test)]
@@ -64,7 +68,8 @@ pub struct Profile {
 
 impl Profile {
     /// Creates a profile with a new random key, protected for the current Windows user and
-    /// recoverable with `passphrase`.
+    /// recoverable with `passphrase`. [`Error::PublicationPending`] means the profile exists and
+    /// the next open completes it.
     pub fn create(dir: &Path, passphrase: &str, schemas: &[Schema]) -> Result<Self, Error> {
         fs::create_dir_all(dir)?;
         let lock = lock(dir)?;
@@ -132,7 +137,7 @@ impl Profile {
         let database = Database::open(&generation.join(DATABASE), &key, &with_profile(schemas))?;
         let temporary = generation.join("key.dpapi.new");
         write_durably(&temporary, &dpapi::protect(key.as_bytes())?)?;
-        fs::rename(temporary, generation.join(OS_KEY))?;
+        rename(&temporary, &generation.join(OS_KEY))?;
         Ok(Self {
             database,
             generation,
@@ -154,7 +159,7 @@ impl Profile {
     pub fn repair_recovery(&self) -> Result<(), Error> {
         let temporary = self.generation.join("key.recovery.new");
         write_durably(&temporary, &self.envelope_copy()?)?;
-        fs::rename(temporary, self.generation.join(RECOVERY))?;
+        rename(&temporary, &self.generation.join(RECOVERY))?;
         Ok(())
     }
 
@@ -232,8 +237,10 @@ pub struct StagedRestore {
 }
 
 impl StagedRestore {
-    /// Makes the restored data live. The replaced generation stays on disk. On an error the
-    /// previous data stays live.
+    /// Makes the restored data live. The replaced generation stays on disk.
+    ///
+    /// On [`Error::PublicationPending`] the restored data takes effect at the next open. On any
+    /// other error the previous data stays live.
     pub fn activate(self) -> Result<(), Error> {
         self.staging.publish()?;
         Ok(())
@@ -269,8 +276,9 @@ impl Staging {
     /// Makes this the live generation and returns where it now is. Everything in it must have
     /// been written, synced and closed.
     fn publish(&self) -> Result<PathBuf, Error> {
+        // Raw bytes: a damaged pointer must not stand in the way of a restore.
         let previous = read_current(&self.dir)?;
-        write_current(&self.dir, &self.live_name)?;
+        write_current(&self.dir, self.live_name.as_bytes())?;
         reach("pointer-written");
         match finish(&self.dir, &self.live_name) {
             Ok(path) => {
@@ -279,12 +287,15 @@ impl Staging {
             }
             Err(error) => {
                 // A failed call must not take effect later. If undoing fails too, the next
-                // open finishes the publication, which is still consistent.
-                let _ = match previous {
+                // open finishes the publication, and the caller has to be told so.
+                let undone = match previous {
                     Some(name) => write_current(&self.dir, &name),
                     None => fs::remove_file(self.dir.join(CURRENT)).map_err(Error::from),
                 };
-                Err(error)
+                Err(match undone {
+                    Ok(()) => error,
+                    Err(_) => Error::PublicationPending,
+                })
             }
         }
     }
@@ -294,7 +305,7 @@ impl Drop for Staging {
     fn drop(&mut self) {
         let unpublished = matches!(
             read_current(&self.dir),
-            Ok(current) if current.as_ref() != Some(&self.live_name)
+            Ok(current) if current.as_deref() != Some(self.live_name.as_bytes())
         );
         if unpublished {
             // Only what this value made. A leftover is harmless.
@@ -303,20 +314,45 @@ impl Drop for Staging {
     }
 }
 
-fn read_current(dir: &Path) -> Result<Option<String>, Error> {
-    match fs::read_to_string(dir.join(CURRENT)) {
-        Ok(name) => Ok(Some(name)),
+fn read_current(dir: &Path) -> Result<Option<Vec<u8>>, Error> {
+    match fs::read(dir.join(CURRENT)) {
+        Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
 
-fn write_current(dir: &Path, name: &str) -> Result<(), Error> {
+fn write_current(dir: &Path, bytes: &[u8]) -> Result<(), Error> {
     let temporary = dir.join("CURRENT.new");
-    write_durably(&temporary, name.as_bytes())?;
+    write_durably(&temporary, bytes)?;
     reach("pointer-temporary");
-    fs::rename(temporary, dir.join(CURRENT))?;
-    Ok(())
+    rename(&temporary, &dir.join(CURRENT))
+}
+
+/// The random part of a generation directory's name, if `name` is exactly `prefix` and that.
+fn suffix<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
+    name.strip_prefix(prefix).filter(|suffix| {
+        suffix.len() == 16
+            && suffix
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// `fs::rename`, retried while another program, such as an antivirus scanner, is in the way.
+fn rename(from: &Path, to: &Path) -> Result<(), Error> {
+    // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION.
+    const TRANSIENT: [i32; 3] = [5, 32, 33];
+    for wait in RENAME_RETRIES_MS {
+        match fs::rename(from, to) {
+            Err(error) if error.raw_os_error().is_some_and(|c| TRANSIENT.contains(&c)) => {
+                reach("rename-refused");
+                thread::sleep(Duration::from_millis(wait));
+            }
+            result => return Ok(result?),
+        }
+    }
+    Ok(fs::rename(from, to)?)
 }
 
 /// Gives the generation that `CURRENT` names its final directory name, if that is still to do.
@@ -324,7 +360,7 @@ fn finish(dir: &Path, live_name: &str) -> Result<PathBuf, Error> {
     let live = dir.join(live_name);
     let staging = dir.join(live_name.replacen(LIVE, STAGING, 1));
     if !live.try_exists()? && staging.try_exists()? {
-        fs::rename(staging, &live)?;
+        rename(&staging, &live)?;
     }
     Ok(live)
 }
@@ -347,8 +383,13 @@ fn lock_existing(dir: &Path) -> Result<(File, PathBuf), Error> {
         return Err(Error::NotFound);
     }
     let lock = lock(dir)?;
-    let name = fs::read_to_string(dir.join(CURRENT))?;
-    let generation = finish(dir, &name)?;
+    let pointer = fs::read(dir.join(CURRENT))?;
+    // The name becomes part of a path, so nothing but a generation name is accepted.
+    let name = std::str::from_utf8(&pointer)
+        .ok()
+        .filter(|name| suffix(name, LIVE).is_some())
+        .ok_or(Error::DamagedPointer)?;
+    let generation = finish(dir, name)?;
     Ok((lock, generation))
 }
 

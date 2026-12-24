@@ -17,6 +17,10 @@ pub enum Error {
     AlreadyExists,
     #[error("there is profile data here but no CURRENT file; nothing was changed")]
     OrphanedData,
+    #[error("CURRENT does not name a generation; restore from a backup")]
+    DamagedPointer,
+    #[error("the change could neither be finished nor undone; it takes effect at the next open")]
+    PublicationPending,
     #[error("the recovery file is damaged or missing; repair it before backing up")]
     RecoveryDamaged,
     #[error("the source has a write-ahead log or journal, so it is not a finished backup")]

@@ -1,12 +1,15 @@
-//! Kills a real process at each step of creation and restore. The worker is this test binary,
-//! re-executed to run `worker`, which parks at the named step until the parent kills it.
+//! Kills a real process at each step of creation and restore, and injects faults with
+//! real file handles. The worker is this test binary, re-executed to run `worker`, which parks
+//! at the named step until the parent kills it.
 #![allow(clippy::unwrap_used)]
 
 use std::{
+    cell::RefCell,
     env, fs,
     io::{BufRead, BufReader, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
+    rc::Rc,
     thread,
 };
 
@@ -21,7 +24,26 @@ const DIR_ENV: &str = "QNE_TEST_PROFILE_DIR";
 const STEP_ENV: &str = "QNE_TEST_STOP_AT";
 const READY: &str = "worker-ready";
 
+type Action = (&'static str, Box<dyn FnOnce()>);
+
+thread_local! {
+    static ACTIONS: RefCell<Vec<Action>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs `action` the next time this thread reaches `step`.
+fn at(step: &'static str, action: impl FnOnce() + 'static) {
+    ACTIONS.with_borrow_mut(|actions| actions.push((step, Box::new(action))));
+}
+
 pub(super) fn reach(step: &str) {
+    let (due, later): (Vec<Action>, Vec<Action>) = ACTIONS
+        .take()
+        .into_iter()
+        .partition(|(wanted, _)| *wanted == step);
+    ACTIONS.set(later);
+    for (_, action) in due {
+        action();
+    }
     if env::var(STEP_ENV).is_ok_and(|stop_at| stop_at == step) {
         println!("{READY}");
         std::io::stdout().flush().unwrap();
@@ -160,4 +182,76 @@ fn a_killed_restore_leaves_either_the_old_data_or_the_restored_data() {
         );
         assert!(original.join("qne.db").exists(), "{step}");
     }
+}
+
+fn unfinished(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.starts_with("new-")
+        })
+        .collect()
+}
+
+/// A profile with one entry backed up and two live, under `root`.
+fn profile_with_backup(root: &Path) -> PathBuf {
+    let dir = root.join("profile");
+    let profile = Profile::create(&dir, PASSPHRASE, SCHEMA).unwrap();
+    add_entry(&profile);
+    profile.backup(&root.join("backup")).unwrap();
+    add_entry(&profile);
+    dir
+}
+
+/// Holds a file of the staged generation open once `CURRENT` has been replaced, which makes
+/// Windows refuse to rename the directory.
+fn hold_staged_file(dir: &Path) -> Rc<RefCell<Option<fs::File>>> {
+    let held = Rc::new(RefCell::new(None));
+    let (slot, dir) = (Rc::clone(&held), dir.to_owned());
+    at("pointer-written", move || {
+        let file = fs::File::open(unfinished(&dir)[0].join("qne.db")).unwrap();
+        *slot.borrow_mut() = Some(file);
+    });
+    held
+}
+
+#[test]
+fn a_rename_refused_for_the_moment_is_retried() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = profile_with_backup(root.path());
+    let staged =
+        Profile::stage_restore(&dir, &root.path().join("backup"), PASSPHRASE, SCHEMA).unwrap();
+    let held = hold_staged_file(&dir);
+    let refused = Rc::new(RefCell::new(false));
+    let (release, seen) = (Rc::clone(&held), Rc::clone(&refused));
+    at("rename-refused", move || {
+        release.borrow_mut().take();
+        *seen.borrow_mut() = true;
+    });
+
+    staged.activate().unwrap();
+    assert!(*refused.borrow(), "Windows refused the first attempt");
+    assert_eq!(entries(&Profile::open(&dir, SCHEMA).unwrap()), 1);
+}
+
+#[test]
+fn a_restore_that_cannot_be_undone_says_it_is_pending() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = profile_with_backup(root.path());
+    let staged =
+        Profile::stage_restore(&dir, &root.path().join("backup"), PASSPHRASE, SCHEMA).unwrap();
+    let held = hold_staged_file(&dir);
+    // A directory where the pointer is written first, so that it cannot be written back.
+    let blocker = dir.join("CURRENT.new");
+    let in_the_way = blocker.clone();
+    at("pointer-written", move || {
+        fs::create_dir(in_the_way).unwrap();
+    });
+
+    assert!(matches!(staged.activate(), Err(Error::PublicationPending)));
+    held.borrow_mut().take();
+    fs::remove_dir(blocker).unwrap();
+    assert_eq!(entries(&Profile::open(&dir, SCHEMA).unwrap()), 1);
 }

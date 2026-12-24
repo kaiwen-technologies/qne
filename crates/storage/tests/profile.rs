@@ -369,3 +369,49 @@ fn an_activation_that_fails_does_not_take_effect_later() {
     drop(open);
     assert_eq!(totals(&Profile::open(&dir, &[SCHEMA]).unwrap()), (1, 1));
 }
+
+#[test]
+fn a_damaged_pointer_is_typed_never_followed_and_can_be_restored_over() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    let backup = root.path().join("backup");
+    book(&Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap());
+    Profile::open(&dir, &[SCHEMA])
+        .unwrap()
+        .backup(&backup)
+        .unwrap();
+    // A working generation outside the profile directory, which must not be reachable.
+    let outside = root.path().join("outside");
+    drop(Profile::create(&outside, PASSPHRASE, &[SCHEMA]).unwrap());
+    let escape = format!(
+        "../outside/{}",
+        live_generation(&outside)
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+
+    for damaged in [
+        escape.as_bytes(),
+        b"",
+        b"gen-",
+        b"gen-0123456789abcdeF",
+        b"gen-0123456789abcdef\n",
+        b"\xff\xfe not UTF-8",
+    ] {
+        fs::write(dir.join("CURRENT"), damaged).unwrap();
+        for outcome in [
+            Profile::open(&dir, &[SCHEMA]),
+            Profile::recover(&dir, PASSPHRASE, &[SCHEMA]),
+        ] {
+            assert!(matches!(outcome, Err(Error::DamagedPointer)), "{damaged:?}");
+        }
+    }
+
+    Profile::stage_restore(&dir, &backup, PASSPHRASE, &[SCHEMA])
+        .unwrap()
+        .activate()
+        .unwrap();
+    assert_eq!(totals(&Profile::open(&dir, &[SCHEMA]).unwrap()), (1, 1));
+}
