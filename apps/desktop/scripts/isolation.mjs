@@ -278,9 +278,11 @@ const scenarios = {
       else console.log("api: the clipboard itself is only tested on CI");
 
       // A module that takes the port for itself, to send what module_host.js never would.
-      await granted.evaluate(`{ const { postMessage } = MessagePort.prototype;
+      assert.equal(await alert(shell), undefined, "nothing has closed it before");
+      await granted.evaluate(`void setTimeout(() => {
+        const { postMessage } = MessagePort.prototype;
         MessagePort.prototype.postMessage = function () { postMessage.call(this, "{}"); };
-        void setTimeout(() => qne.clipboard.writeText("x"), 200); }`);
+        void qne.clipboard.writeText("x"); }, 200)`);
       await until("the module is closed", () => alert(shell));
     });
   },
