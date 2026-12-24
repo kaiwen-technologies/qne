@@ -1,15 +1,16 @@
 // Attacks the module boundary of ADR-0007 from inside real modules, in the real window.
-// Usage: node scripts/isolation.mjs <qne-desktop.exe built with the dev-modules feature>
+// Usage: node scripts/isolation.mjs <qne-desktop.exe built with the dev-modules feature> [scenario...]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { readFileSync, writeFileSync } from "node:fs";
 import { connect as connectTcp, createServer } from "node:net";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { connect, HEADING, run, targets, temporaryDirectory, until } from "./app.mjs";
 
-const exe = process.argv[2];
+const [exe, ...chosen] = process.argv.slice(2);
 const modules = join(import.meta.dirname, "../tests/modules");
 
 // Counts connections and packets, not requests: a bare connection is already a leak.
@@ -43,6 +44,21 @@ async function open(shell, port, id) {
   const frame = await connect(port, "iframe", `qne-module.${id}.localhost`);
   await until(`${id} loaded`, () => frame.evaluate("document.readyState === 'complete'"));
   return frame;
+}
+
+/**
+ * What the frame shows after test.hostile has navigated it. A blocked page may leave no frame that
+ * DevTools can see, and then there is nothing to show.
+ */
+async function contentAfterLeaving(port) {
+  await until("the module has left", async () =>
+    (await frames(port)).every((t) => !t.url.includes("test.hostile")),
+  );
+  await sleep(1000);
+  const [left] = await frames(port);
+  if (!left) return "";
+  const page = await connect(port, "iframe", left.url);
+  return page.evaluate("document.documentElement.outerHTML");
 }
 
 async function counterWorks(shell, port) {
@@ -107,12 +123,7 @@ const scenarios = {
       const frame = await open(shell, port, "test.hostile");
       await frame.evaluate(`void (location.href = "http://tauri.localhost/")`);
       await sleep(1500);
-      const inside = await until("the frame", async () => (await frames(port))[0]);
-      const page = await connect(port, "iframe", inside.url);
-      const content = await page.evaluate(
-        "location.href + ' ' + document.documentElement.innerHTML",
-      );
-      assert.ok(!content.includes('id="root"'), "the shell does not load inside a module");
+      assert.ok(!(await contentAfterLeaving(port)).includes('id="root"'), "Qne is not framed");
       assert.equal(await shell.evaluate(HEADING), "test.hostile");
     });
   },
@@ -175,9 +186,7 @@ const scenarios = {
       const other = "http://qne-module.test.counter.localhost/ui/index.html";
       await frame.evaluate(`void (location.href = "${other}")`);
       await sleep(1500);
-      const inside = await until("the frame", async () => (await frames(port))[0]);
-      const page = await connect(port, "iframe", inside.url);
-      assert.equal(await page.evaluate("document.querySelector('#add')"), null, "it is not served");
+      assert.ok(!(await contentAfterLeaving(port)).includes('id="add"'), "it is not served");
     });
   },
 
@@ -262,13 +271,21 @@ async function closes(port, id, message) {
   });
 }
 
-// Each scenario has its own app, so they can run side by side.
-const results = await Promise.allSettled(
-  Object.entries(scenarios).map(([, scenario], index) => scenario(9340 + index)),
-);
-for (const [index, name] of Object.keys(scenarios).entries()) {
-  const { status, reason } = results[index];
-  console.log(`${name}: ${status === "fulfilled" ? "passed" : "FAILED"}`);
-  if (reason) console.error(reason);
+// Each scenario has its own app, so they can run side by side, as far as the machine allows.
+const names = chosen.length > 0 ? chosen : Object.keys(scenarios);
+const waiting = [...names.entries()];
+let failed = false;
+async function work() {
+  for (let next = waiting.shift(); next; next = waiting.shift()) {
+    const [index, name] = next;
+    try {
+      await scenarios[name](9340 + index);
+      console.log(`${name}: passed`);
+    } catch (error) {
+      failed = true;
+      console.error(`${name}: FAILED`, error);
+    }
+  }
 }
-process.exit(results.some((r) => r.status === "rejected") ? 1 : 0);
+await Promise.all(Array.from({ length: Math.max(2, availableParallelism() >> 1) }, work));
+process.exit(failed ? 1 : 0);

@@ -140,7 +140,9 @@ function ModuleFrame({ id, title, onProblem, hidden }: FrameProps) {
 
   // A layout effect, so that it listens before the frame can finish loading.
   useLayoutEffect(() => {
-    if (url && frame.current) return supervise(frame.current, onProblem);
+    if (!url || !frame.current) return;
+    // At once: an ordinary update would wait in the same queue as the messages of a flood.
+    return supervise(frame.current, (reason) => flushSync(() => onProblem(reason)));
   }, [url, onProblem]);
 
   // The host has closed this opening because it asked for too many files.
