@@ -28,6 +28,7 @@ try {
   const env = { QNE_DATA_DIR: dataDirectory, QNE_DEV_MODULES: modules, QNE_DEV_STORE: modules };
   await run(exe, 9333, env, check);
   await run(exe, 9334, env, checkRestart);
+  await checkDoubleStart();
 } catch (error) {
   failed = true;
   console.error(error);
@@ -105,6 +106,29 @@ async function checkSecondStart(app) {
   assert.equal(code, 0, "the second Qne ends");
   assert.equal(window(`IsIconic(${main})`), "False", "the first one shows its window");
   console.log("second start passed");
+}
+
+/** Of two started at once, one stays. The other must not call it hung, which would open a message. */
+async function checkDoubleStart() {
+  const env = {
+    ...process.env,
+    QNE_DATA_DIR: temporaryDirectory("data"),
+    WEBVIEW2_USER_DATA_FOLDER: temporaryDirectory("webview"),
+  };
+  const both = [0, 100].map(async (delay) => {
+    await sleep(delay);
+    return spawn(exe, [], { stdio: "ignore", env });
+  });
+  const started = await Promise.all(both);
+  const code = await Promise.race([
+    ...started.map((app) => new Promise((resolve) => app.once("exit", resolve))),
+    sleep(20_000, "both still running"),
+  ]);
+  const running = started.filter((app) => app.exitCode === null);
+  for (const app of running) app.kill();
+  assert.equal(code, 0);
+  assert.equal(running.length, 1, "the other one stays");
+  console.log("double start passed");
 }
 
 async function checkRestart({ evaluate }) {
