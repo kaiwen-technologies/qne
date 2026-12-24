@@ -1,5 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "./app";
@@ -100,4 +100,28 @@ test("unreadable preferences do not stop the app", async () => {
   mockIPC(() => Promise.reject(new Error("locked")));
   vi.spyOn(console, "error").mockImplementationOnce(() => {});
   expect(await loadPreferences()).toEqual(DEFAULTS);
+});
+
+test("a change that could not be saved is announced each time and sent with the next one", async () => {
+  const sent: unknown[] = [];
+  let diskFull = true;
+  mockIPC((command, args) => {
+    if (command === "app_info") return { version: "1.2.3" };
+    sent.push(args);
+    if (diskFull) throw new Error("disk full");
+  });
+  render(<App initial={DEFAULTS} />);
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await userEvent.selectOptions(screen.getByLabelText("Theme"), "Light");
+  const first = await screen.findByRole("alert");
+  await userEvent.selectOptions(screen.getByLabelText("Theme"), "Dark");
+  // A new element, because screen readers do not repeat an unchanged alert.
+  await waitFor(() => expect(screen.getByRole("alert")).not.toBe(first));
+
+  diskFull = false;
+  await userEvent.selectOptions(screen.getByLabelText("Language"), "Türkçe");
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(sent.at(-1)).toEqual({ change: { theme: "dark", language: "tr" } });
+  await userEvent.selectOptions(screen.getByLabelText("Tema"), "Açık");
+  expect(sent.at(-1)).toEqual({ change: { theme: "light" } });
 });
