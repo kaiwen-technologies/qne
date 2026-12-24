@@ -15,11 +15,24 @@ concurrency:
 jobs:
   rust:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # SQLCipher needs OpenSSL, built from source with a native Perl and NASM (ADR-0004).
+      - name: Prepare the OpenSSL build tools
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\nasm.zip"
+          Invoke-WebRequest https://www.nasm.us/pub/nasm/releasebuilds/3.02/win64/nasm-3.02-win64.zip -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '161d0bfaff53c2f9e9f3e69fd0672323ebabafd1268976a5cec11be92a19aee7') { throw 'NASM checksum mismatch' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\nasm"
+          "$env:RUNNER_TEMP\nasm\nasm-3.02" >> $env:GITHUB_PATH
+          $perl = 'C:\Strawberry\perl\bin\perl.exe'
+          if (-not (Test-Path $perl)) { throw 'Native Perl is missing from the runner image' }
+          "OPENSSL_SRC_PERL=$perl" >> $env:GITHUB_ENV
+          "OPENSSL_RUST_USE_NASM=1" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
