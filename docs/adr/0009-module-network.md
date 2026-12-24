@@ -1,6 +1,11 @@
 # ADR-0009: Network access for modules
 
-Status: Proposed. The owner agrees with the architecture in principle (2026-12-24) and decides on the merge separately.
+Status: Accepted. Accepted by the owner on 2026-12-24, with the risks documented here and these conditions:
+
+- The interface for taking the permission away and for the access history is recorded in [WP-05](../work-packages/WP-05.md).
+- Neither is offered as a finished feature until the user's choice is stored.
+- The limits of revocation and trust stay documented, see "Which servers are trusted" and "Risks accepted with this decision".
+- **This does not approve the public distribution of third-party community modules.** That, like releases and other security decisions, needs its own decision.
 
 ## Context
 

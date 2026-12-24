@@ -2,16 +2,28 @@
 
 The single source of truth for progress. States: not started, in progress, blocked, evidence recorded, closed. Only the owner closes a work package or gate.
 
-Last updated: 2026-12-24. All evidence comes from draft pull requests; nothing is merged.
+Last updated: 2026-12-24.
+
+## Pull requests
+
+| Repository | In `main` | Open |
+|---|---|---|
+| qne | 1, 2, 4 and 6 to [15](https://github.com/kaiwen-technologies/qne/pull/15) | [3](https://github.com/kaiwen-technologies/qne/pull/3) and [5](https://github.com/kaiwen-technologies/qne/pull/5): drafts whose content reached `main` through 6 |
+| qore | none | [1](https://github.com/kaiwen-technologies/qore/pull/1), [2](https://github.com/kaiwen-technologies/qore/pull/2): drafts, not approved |
+| qne-registry | none | [1](https://github.com/kaiwen-technologies/qne-registry/pull/1), [2](https://github.com/kaiwen-technologies/qne-registry/pull/2): drafts, not approved |
+
+The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/qne/actions?query=branch%3Amain). Nothing is released.
+
+## Work packages
 
 | WP | State | Notes |
 |---|---|---|
-| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0007 accepted by the owner on 2026-12-24 |
+| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0009 accepted by the owner on 2026-12-24 |
 | WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; installer, signing, SBOM and dependency audit are not started |
 | WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved; encrypted profiles and jobs are not connected |
-| WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; real modules wait for the root key, and a module API, storage and downloads are missing |
+| WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Real modules wait for the root key; module storage and downloads are missing |
 | WP-04 | not started | The resolver exists from G08; the SDK does not |
-| WP-05 | not started | |
+| WP-05 | not started | [WP-05](WP-05.md) records the interface for network permission and access history |
 | WP-06 | blocked | Real models need the owner's download approval. Model-free interfaces are not started |
 | WP-07 to WP-09 | not started | |
 
@@ -35,7 +47,9 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
-All five Qne branches merged locally (`feat/wp-00-integration`, `29c279f`), Windows 11, 2026-12-24:
+CI on Windows for the code of pull request 15 (`c5fb20e`), 2026-12-24: format, lints, 225 Rust tests, 37 frontend tests, 14 isolation and 6 package scenarios, and the smoke test passed. Four Rust tests did not run: two crash-test child processes, a fixture generator, and one that reaches example.com and passed by hand at `7b28165`.
+
+Before the merges, all five Qne branches merged locally (`feat/wp-00-integration`, `29c279f`), Windows 11, 2026-12-24:
 
 | Command | Result |
 |---|---|
@@ -51,4 +65,5 @@ All five Qne branches merged locally (`feat/wp-00-integration`, `29c279f`), Wind
 2. The first registry publisher entry, which needs the owner's numeric GitHub ID.
 3. Branch and environment protection for private repositories (GitHub plan).
 4. The root signing key ceremony, before the app can install real modules.
-5. Later: license, model downloads.
+5. Public distribution of third-party community modules. Accepting ADR-0009 does not approve it.
+6. Later: license, model downloads.
