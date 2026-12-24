@@ -320,14 +320,14 @@ impl Migration for Data {
     fn migrate(&mut self, step: &MigrationStep) -> io::Result<()> {
         let state = step.data_dir.join(STATE);
         let old = fs::read_to_string(&state).unwrap_or_default();
-        replace(&step.data_dir.join(SNAPSHOT), old.as_bytes())?;
+        replace(&snapshot(step), old.as_bytes())?;
         fs::write(&state, "half-migrated")?;
         failpoint("hook.mid-migrate")?;
         replace(&state, format!("{} {}", step.to.0, step.to.1).as_bytes())
     }
 
     fn restore(&mut self, step: &MigrationStep) -> io::Result<()> {
-        match fs::read(step.data_dir.join(SNAPSHOT)) {
+        match fs::read(snapshot(step)) {
             // There was no state before.
             Ok(old) if old.is_empty() => crate::fsutil::remove_file(&step.data_dir.join(STATE)),
             Ok(old) => replace(&step.data_dir.join(STATE), &old),
@@ -337,8 +337,32 @@ impl Migration for Data {
     }
 
     fn discard(&mut self, step: &MigrationStep) -> io::Result<()> {
-        crate::fsutil::remove_file(&step.data_dir.join(SNAPSHOT))
+        crate::fsutil::remove_file(&snapshot(step))
     }
+}
+
+fn snapshot(step: &MigrationStep) -> std::path::PathBuf {
+    step.data_dir.join(format!("{SNAPSHOT}-{}", step.snapshot))
+}
+
+/// The content of every snapshot in a data folder, oldest number first.
+pub fn snapshots(data_dir: &Path) -> Vec<String> {
+    let mut found: Vec<(u64, String)> = fs::read_dir(data_dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            let number = name
+                .strip_prefix(SNAPSHOT)?
+                .strip_prefix('-')?
+                .parse()
+                .ok()?;
+            Some((number, fs::read_to_string(entry.path()).unwrap_or_default()))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, content)| content).collect()
 }
 
 /// One ZIP entry, with every header field open to abuse.

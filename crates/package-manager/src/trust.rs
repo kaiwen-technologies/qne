@@ -154,11 +154,16 @@ struct State {
     root: String,
     catalog: Option<String>,
     floor: Option<Floor>,
+    /// Those of the last accepted catalog. They outlive the cached catalog, so
+    /// that nothing known to be revoked becomes usable by losing it.
+    #[serde(default)]
+    revocations: Vec<Revocation>,
 }
 
 const STATE_FILE: &str = "state.json";
-/// Both envelopes, each at most doubled by JSON string escaping.
-const MAX_STATE_BYTES: usize = 2 * (MAX_ROOT_BYTES + MAX_CATALOG_BYTES) + 1024;
+/// Both envelopes, each at most doubled by JSON string escaping, and the
+/// revocations, which are smaller than the catalog that listed them.
+const MAX_STATE_BYTES: usize = 2 * MAX_ROOT_BYTES + 3 * MAX_CATALOG_BYTES + 1024;
 
 pub struct TrustStore {
     dir: PathBuf,
@@ -166,14 +171,15 @@ pub struct TrustStore {
     root_envelope: String,
     cached: Option<Cached>,
     floor: Option<Floor>,
+    revocations: Vec<Revocation>,
     _lock: File,
 }
 
 impl TrustStore {
     /// Opens the store. `embedded_root` ships inside the app and is the anchor;
     /// a stored root replaces it only if it has a higher version. The stored
-    /// catalog and floor are dropped if the two disagree about the catalog
-    /// role. A cached catalog that cannot be read is treated as absent.
+    /// floor is dropped if the two share no catalog key. A cached catalog that
+    /// cannot be read or verified is treated as absent.
     pub fn open(dir: &Path, embedded_root: &[u8]) -> Result<Self, TrustError> {
         let lock = fsutil::lock(dir)?.ok_or(TrustError::Locked)?;
         let mut store = Self {
@@ -182,6 +188,7 @@ impl TrustStore {
             root_envelope: text(embedded_root)?,
             cached: None,
             floor: None,
+            revocations: Vec::new(),
             _lock: lock,
         };
         let Some(bytes) = fsutil::read_optional(&dir.join(STATE_FILE), MAX_STATE_BYTES)? else {
@@ -189,14 +196,15 @@ impl TrustStore {
         };
         let state: State = serde_json::from_slice(&bytes).map_err(TrustError::malformed)?;
         let stored = self_signed_root(state.root.as_bytes())?.1;
-        let same_role = if stored.version > store.root.version {
+        let survives = if stored.version > store.root.version {
             store.root = stored;
             store.root_envelope = state.root;
             true
         } else {
-            stored.catalog == store.root.catalog
+            keys_survive(&stored, &store.root)
         };
-        if same_role {
+        store.revocations = state.revocations;
+        if survives {
             store.floor = state.floor;
             store.cached = state.catalog.and_then(|text| store.read_cached(text));
         }
@@ -217,11 +225,13 @@ impl TrustStore {
         root: &str,
         catalog: Option<&str>,
         floor: Option<&Floor>,
+        revocations: &[Revocation],
     ) -> Result<(), TrustError> {
         let state = State {
             root: root.to_owned(),
             catalog: catalog.map(str::to_owned),
             floor: floor.cloned(),
+            revocations: revocations.to_vec(),
         };
         let bytes = serde_json::to_vec(&state).map_err(TrustError::malformed)?;
         fsutil::write_atomic(&self.dir.join(STATE_FILE), &bytes)?;
@@ -236,9 +246,10 @@ impl TrustStore {
     /// threshold of both the current and its own root keys. An expired current
     /// root may still be rotated; an expired result only blocks later steps.
     ///
-    /// If the catalog role's keys or threshold change, the cached catalog and
-    /// with it the version floor are forgotten, as TUF does. This is how
-    /// clients recover after a stolen key published a very high version.
+    /// The version floor is forgotten only if no key of the previous catalog
+    /// role remains, so replacing every catalog key is how clients recover
+    /// after a stolen key published a very high version. Revocations stay until
+    /// the next catalog replaces them.
     pub fn update_root(&mut self, bytes: &[u8]) -> Result<(), TrustError> {
         let (envelope, next) = self_signed_root(bytes)?;
         envelope.verify(
@@ -254,16 +265,24 @@ impl TrustStore {
             });
         }
         let root_envelope = text(bytes)?;
-        let keep = next.catalog == self.root.catalog;
-        let catalog = self.cached.as_ref().filter(|_| keep);
-        let floor = self.floor.as_ref().filter(|_| keep);
-        self.save(&root_envelope, catalog.map(|c| c.envelope.as_str()), floor)?;
-        self.root = next;
-        self.root_envelope = root_envelope;
-        if !keep {
-            self.cached = None;
-            self.floor = None;
+        let survives = keys_survive(&self.root, &next);
+        let previous = std::mem::replace(&mut self.root, next);
+        // A catalog the new role would not accept stops being offered.
+        let cached = (self.cached.as_ref().filter(|_| survives))
+            .and_then(|c| self.read_cached(c.envelope.clone()));
+        let floor = self.floor.clone().filter(|_| survives);
+        let saved = self.save(
+            &root_envelope,
+            cached.as_ref().map(|c| c.envelope.as_str()),
+            floor.as_ref(),
+            &self.revocations,
+        );
+        if let Err(error) = saved {
+            self.root = previous;
+            return Err(error);
         }
+        self.cached = cached;
+        self.floor = floor;
         fsutil::failpoint("trust.saved")?;
         Ok(())
     }
@@ -297,8 +316,14 @@ impl TrustStore {
             version: catalog.version,
             sha256,
         };
-        self.save(&self.root_envelope, Some(&text), Some(&floor))?;
+        self.save(
+            &self.root_envelope,
+            Some(&text),
+            Some(&floor),
+            &catalog.revocations,
+        )?;
         self.floor = Some(floor);
+        self.revocations.clone_from(&catalog.revocations);
         self.cached = Some(Cached {
             catalog,
             envelope: text,
@@ -316,10 +341,11 @@ impl TrustStore {
         self.cached.as_ref().map(|c| &c.catalog)
     }
 
-    /// Why this version is revoked, if the cached catalog says so. A known
-    /// revocation holds even after that catalog has expired.
+    /// Why this version is revoked, according to the last accepted catalog. A
+    /// known revocation holds after that catalog expired, can no longer be
+    /// read or lost its signing keys.
     pub fn revocation(&self, module: &ModuleId, version: &Version) -> Option<&Revocation> {
-        self.catalog()?.revocation(module, version)
+        self.revocations.iter().find(|r| r.covers(module, version))
     }
 
     /// The catalog, only if it may still be used to install.
@@ -387,6 +413,11 @@ impl TrustStore {
             Err(TrustError::UnknownRelease)
         }
     }
+}
+
+/// Whether any key of the catalog role carries over.
+fn keys_survive(old: &Root, new: &Root) -> bool {
+    !old.catalog.key_ids.is_disjoint(&new.catalog.key_ids)
 }
 
 fn text(bytes: &[u8]) -> Result<String, TrustError> {

@@ -16,7 +16,7 @@ use qne_core::{
     manifest::{PermissionRequest, Platform},
 };
 use semver::{Version, VersionReq};
-use serde::{Deserialize, Deserializer, de};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{TrustError, envelope::key_id};
@@ -25,14 +25,21 @@ use crate::{TrustError, envelope::key_id};
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 /// An RFC 3339 UTC time that ends in `Z`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Timestamp(OffsetDateTime);
 
 impl Timestamp {
     /// Whether this moment has been reached at `now`.
     pub fn is_reached(&self, now: SystemTime) -> bool {
         OffsetDateTime::from(now) >= self.0
+    }
+}
+
+impl From<Timestamp> for String {
+    fn from(value: Timestamp) -> Self {
+        // Parsed from RFC 3339, so it can be written as RFC 3339.
+        value.0.format(&Rfc3339).unwrap_or_default()
     }
 }
 
@@ -105,7 +112,6 @@ struct RoleWire {
     threshold: usize,
 }
 
-#[derive(PartialEq)]
 pub(crate) struct Role {
     pub key_ids: BTreeSet<String>,
     pub threshold: usize,
@@ -218,7 +224,7 @@ pub struct Release {
     pub source_revision: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Revocation {
     pub module_id: ModuleId,
@@ -274,9 +280,13 @@ impl Catalog {
 
     /// Why this version is revoked, if it is.
     pub fn revocation(&self, id: &ModuleId, version: &Version) -> Option<&Revocation> {
-        self.revocations
-            .iter()
-            .find(|r| r.module_id == *id && r.versions.matches(version))
+        self.revocations.iter().find(|r| r.covers(id, version))
+    }
+}
+
+impl Revocation {
+    pub(crate) fn covers(&self, id: &ModuleId, version: &Version) -> bool {
+        self.module_id == *id && self.versions.matches(version)
     }
 }
 

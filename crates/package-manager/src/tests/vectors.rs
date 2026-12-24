@@ -44,7 +44,7 @@ fn outcome(case: &Value) -> String {
 fn vectors_hold() {
     let file: Value = serde_json::from_slice(&fs::read(path()).unwrap()).unwrap();
     let cases = file["cases"].as_array().unwrap();
-    assert!(cases.len() >= 22);
+    assert!(cases.len() >= 23);
     for case in cases {
         assert_eq!(outcome(case), case["expect"], "{}", case["name"]);
     }
@@ -62,6 +62,7 @@ fn regenerate() {
     let pair = root_payload(1, (&[&root], 1), (&[&catalog, &second], 2));
     let two = root_payload(2, (&[&new_root], 1), (&[&new_catalog], 1));
     let same_role = root_payload(2, (&[&new_root], 1), (&[&catalog], 1));
+    let partial = root_payload(2, (&[&root], 1), (&[&catalog, &new_catalog], 1));
     let stricter = root_payload(2, (&[&root], 1), (&[&catalog, &second], 2));
     let package = Spec::new("official.alpha", "1.0.0").package();
     let listed = |version| {
@@ -215,14 +216,24 @@ fn regenerate() {
             "rollback",
         ),
         case(
-            "threshold change resets the floor",
+            "threshold change keeps the floor",
             &trusted,
             vec![
                 good(3),
                 rot(&stricter, &[&root]),
                 cat(&listed(2), &[&catalog, &second]),
             ],
-            "accept",
+            "rollback",
+        ),
+        case(
+            "one surviving catalog key keeps the floor",
+            &trusted,
+            vec![
+                good(3),
+                rot(&partial, &[&root]),
+                cat(&listed(2), &[&new_catalog]),
+            ],
+            "rollback",
         ),
         case(
             "replayed root",
@@ -232,7 +243,7 @@ fn regenerate() {
         ),
     ];
     let file = json!({
-        "description": "Trust vectors (ADR-0003). Start from trustedRoot, apply steps in order at time now. Every step but the last is accepted; expect is the result of the last. A root that changes the catalog role's keys or threshold forgets the accepted catalog and its version. No private keys: they were discarded.",
+        "description": "Trust vectors (ADR-0003). Start from trustedRoot, apply steps in order at time now. Every step but the last is accepted; expect is the result of the last. The accepted version is forgotten only when a new root leaves no key of the previous catalog role. No private keys: they were discarded.",
         "cases": cases,
     });
     fs::create_dir_all(path().parent().unwrap()).unwrap();

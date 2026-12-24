@@ -257,7 +257,7 @@ fn one_damaged_module_does_not_block_the_others() {
         w.add(&Spec::new("official.gamma", "1.0.0").with("dependencies", json!({B: "^1"})));
         fs::write(w.record(B, damaged), [0; 16]).unwrap();
 
-        let report = w.store.recover(&mut Data).unwrap();
+        let report = w.store.recover(&mut Data).unwrap().failed;
         assert!(
             matches!(&report[..], [(m, StoreError::Corrupted(_))] if m.as_str() == B),
             "{damaged}: {report:?}"
@@ -270,7 +270,7 @@ fn one_damaged_module_does_not_block_the_others() {
             ]
         );
         // Still reported, and others work.
-        assert_eq!(w.store.recover(&mut Data).unwrap().len(), 1);
+        assert_eq!(w.store.recover(&mut Data).unwrap().failed.len(), 1);
         w.add(&a("1.0.0"));
         w.add(&a("2.0.0"));
         w.store.uninstall(&id(A), &mut Data).unwrap();
@@ -424,4 +424,117 @@ fn an_unreadable_cached_catalog_is_absent_but_still_the_floor() {
         trust.update_catalog(&good, now()).unwrap();
         assert_eq!(trust.catalog().unwrap().version, 5);
     }
+}
+
+/// Holds the pre-update data through any damage until the user says otherwise.
+#[test]
+fn a_repair_never_touches_the_interrupted_updates_snapshot() {
+    for damaged in ["journal.json", "active.json"] {
+        let mut w = World::new();
+        w.add(&a("1.0.0"));
+        w.install(&a("2.0.0").with("dataSchemaVersion", json!(2)))
+            .unwrap();
+        fs::write(w.store.data_dir(&id(A)).join(STATE), "half-migrated").unwrap();
+        fs::write(w.record(A, damaged), "{").unwrap();
+
+        let report = w.store.recover(&mut Data).unwrap();
+        assert_eq!(report.failed.len(), 1);
+        let [(module, snapshot)] = &report.preserved[..] else {
+            panic!("{damaged}: {report:?}");
+        };
+        let (module, snapshot) = (module.clone(), *snapshot);
+        // Not restored on its own.
+        assert_eq!(w.data(A).as_deref(), Some("half-migrated"));
+
+        w.add(&a("2.0.0").with("dataSchemaVersion", json!(2)));
+        let kept = snapshots(&w.store.data_dir(&id(A)));
+        assert_eq!(kept, ["1.0.0 1"], "{damaged}");
+        let report = w.store.recover(&mut Data).unwrap();
+        assert_eq!(report.preserved, [(module.clone(), snapshot)]);
+        w.store
+            .discard_preserved(&module, snapshot, &mut Data)
+            .unwrap();
+        assert!(snapshots(&w.store.data_dir(&id(A))).is_empty());
+        assert!(matches!(
+            w.store.discard_preserved(&module, snapshot, &mut Data),
+            Err(StoreError::NoSuchSnapshot)
+        ));
+    }
+}
+
+/// Folders left by a failed repair say nothing about the data.
+#[test]
+fn a_failed_repair_leaves_no_trace_of_its_version() {
+    struct From(Option<(semver::Version, u32)>);
+    impl crate::Migration for From {
+        fn migrate(&mut self, step: &crate::MigrationStep) -> std::io::Result<()> {
+            self.0.clone_from(&step.from);
+            Ok(())
+        }
+        fn restore(&mut self, _: &crate::MigrationStep) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn discard(&mut self, _: &crate::MigrationStep) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let v2 = a("2.0.0").with("dataSchemaVersion", json!(2));
+    for retry in [a("1.0.0"), v2.clone()] {
+        let mut w = World::new();
+        w.add(&a("1.0.0"));
+        fs::write(w.record(A, "active.json"), "{").unwrap();
+        failpoints::arm("install.migrated", 1, Action::Fail);
+        assert!(w.install(&v2).is_err());
+        let versions = w.record(A, "versions");
+        assert_eq!(fs::read_dir(versions).unwrap().count(), 1);
+
+        let package = retry.package();
+        let offer = w.registry.offer(&package);
+        let mut from = From(None);
+        w.store
+            .install(
+                &offer.release,
+                &offer.trust,
+                &package.bytes[..],
+                now(),
+                &mut from,
+            )
+            .unwrap();
+        assert_eq!(from.0, Some(("1.0.0".parse().unwrap(), 1)));
+    }
+}
+
+#[test]
+fn a_revoked_pending_version_can_be_superseded() {
+    let v = |version: &str, schema: u32| a(version).with("dataSchemaVersion", json!(schema));
+    let mut w = World::new();
+    w.add(&v("1.0.0", 1));
+    w.install(&v("2.0.0", 2)).unwrap();
+    // Without a revocation the pending version still has to be settled.
+    assert!(matches!(
+        w.install(&v("3.0.0", 3)),
+        Err(StoreError::Unconfirmed)
+    ));
+
+    let package = v("3.0.0", 3).package();
+    let catalog = catalog_payload(
+        1,
+        vec![module(A, "qne-official", vec![package.release()])],
+        vec![revocation(A, "=2.0.0")],
+    );
+    let mut trust = TrustStore::open(&w.dir.path().join("s3"), &w.registry.root()).unwrap();
+    trust
+        .update_catalog(&w.registry.catalog(&catalog), now())
+        .unwrap();
+    let release = authorize(&trust, &package);
+    w.store
+        .install(&release, &trust, &package.bytes[..], now(), &mut Data)
+        .unwrap();
+    let active = w.store.active(&id(A)).unwrap().unwrap();
+    assert_eq!(active.current.version.to_string(), "3.0.0");
+    assert_eq!(active.previous.unwrap().version.to_string(), "1.0.0");
+    assert_eq!(snapshots(&w.store.data_dir(&id(A))), ["1.0.0 1"]);
+    w.store.rollback(&id(A), &trust, &mut Data).unwrap();
+    assert_eq!(w.data(A).as_deref(), Some("1.0.0 1"));
+    assert!(snapshots(&w.store.data_dir(&id(A))).is_empty());
 }

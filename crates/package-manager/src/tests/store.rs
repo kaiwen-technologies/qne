@@ -102,7 +102,7 @@ fn install_update_confirm_rollback_uninstall() {
 
     w.add(&a("1.1.0"));
     assert!(!w.store.package_dir(&id(A), &first).exists());
-    assert!(!w.store.data_dir(&id(A)).join(SNAPSHOT).exists());
+    assert!(snapshots(&w.store.data_dir(&id(A))).is_empty());
     assert!(matches!(w.rollback(A), Err(StoreError::NothingPending)));
     assert!(matches!(
         w.store.delete_data(&id(A), &mut Data),
@@ -408,8 +408,16 @@ fn disk_full_at_any_install_step() {
                 &mut Data,
             );
             assert!(!failpoints::disarm(), "{step} {nth} was not reached");
+            // Past the commit point, but the tidying up is still owed.
+            if step == "install.cleaned" {
+                assert!(matches!(
+                    w.store.active(&id(A)),
+                    Err(StoreError::RecoveryRequired(_))
+                ));
+                assert!(w.store.recover(&mut Data).unwrap().failed.is_empty());
+            }
             let committed = matches!(step, "install.activated" | "install.cleaned");
-            assert_eq!(result.is_ok(), committed, "{step} {nth}");
+            assert_eq!(result.is_ok(), step == "install.activated", "{step} {nth}");
             let expected = if committed { "2.0.0" } else { "1.0.0" };
             assert_eq!(w.version(A).as_deref(), Some(expected), "{step} {nth}");
             assert_eq!(w.data(A), format!("{expected} 1"), "{step} {nth}");
@@ -424,7 +432,7 @@ fn a_failing_hook_blocks_only_its_module() {
     w.add(&Spec::new(B, "1.0.0"));
     w.add(&a("1.0.0"));
     w.install(&a("2.0.0")).unwrap();
-    let snapshot = w.store.data_dir(&id(A)).join(SNAPSHOT);
+    let snapshot = w.store.data_dir(&id(A)).join(format!("{SNAPSHOT}-1"));
     fs::remove_file(&snapshot).unwrap();
     fs::create_dir(&snapshot).unwrap();
     assert!(w.store.confirm(&id(A), &mut Data).is_err());
@@ -432,10 +440,10 @@ fn a_failing_hook_blocks_only_its_module() {
         w.store.active(&id(A)),
         Err(StoreError::RecoveryRequired(_))
     ));
-    assert_eq!(w.store.recover(&mut Data).unwrap().len(), 1);
+    assert_eq!(w.store.recover(&mut Data).unwrap().failed.len(), 1);
     assert_eq!(w.version(B).as_deref(), Some("1.0.0"));
     fs::remove_dir(&snapshot).unwrap();
-    assert!(w.store.recover(&mut Data).unwrap().is_empty());
+    assert!(w.store.recover(&mut Data).unwrap().failed.is_empty());
     assert_eq!(w.version(A).as_deref(), Some("2.0.0"));
 }
 
