@@ -6,6 +6,8 @@
     "listFailed": "The module list could not be loaded."
   },
   "module": {
+    "backHint": "Press F6 in the module to get here",
+    "label": "Module: {{id}}",
     "back": "Back to home",
     "retry": "Try again",
     "problems": {

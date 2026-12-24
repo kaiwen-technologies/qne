@@ -81,6 +81,17 @@ test("a module that answers keeps running", async () => {
   expect(screen.getByTitle("One")).toBeInTheDocument();
 });
 
+test("a module that is still loading is given longer, then closed", async () => {
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "One" }));
+  await settle();
+  await tick(10);
+  expect(screen.getByTitle("One")).toBeInTheDocument();
+  await tick(1);
+  expect(screen.getByRole("alert")).toHaveTextContent("stopped responding");
+});
+
 test("a module that stops answering is closed, and can be started again", async () => {
   await open();
   await tick(3);
@@ -89,6 +100,7 @@ test("a module that stops answering is closed, and can be started again", async 
   expect(screen.getByRole("alert")).toHaveTextContent("stopped responding");
   expect(screen.queryByTitle("One")).toBeNull();
   expect(closed()).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
 
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await settle();
@@ -100,10 +112,29 @@ test.each(["port", "window"])("a flood through the %s closes the module", async 
   const { frame, port } = await open();
   for (let i = 0; i < 20; i++) {
     if (way === "port") port.postMessage("x");
-    else window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow }));
+    else
+      window.dispatchEvent(new MessageEvent("message", { data: "x", source: frame.contentWindow }));
   }
   await settle();
   expect(screen.getByRole("alert")).toHaveTextContent("too many messages");
+});
+
+test.each([["x".repeat(1001)], [{}]])(
+  "one oversized or structured message closes it",
+  async (data) => {
+    const { port } = await open();
+    port.postMessage(data);
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("too many messages");
+  },
+);
+
+test("F6 in the module moves the focus to the way out", async () => {
+  const { frame } = await open();
+  const data = "qne:leave";
+  window.dispatchEvent(new MessageEvent("message", { data, source: frame.contentWindow }));
+  expect(screen.getByRole("button", { name: "Back to home" })).toHaveFocus();
+  expect(screen.getByTitle("One")).toBeInTheDocument();
 });
 
 test("window messages from elsewhere do not count against a module", async () => {

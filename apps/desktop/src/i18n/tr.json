@@ -6,6 +6,8 @@
     "listFailed": "Modül listesi yüklenemedi."
   },
   "module": {
+    "backHint": "Modüldeyken buraya gelmek için F6'ya basın",
+    "label": "Modül: {{id}}",
     "back": "Ana ekrana dön",
     "retry": "Yeniden dene",
     "problems": {

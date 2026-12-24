@@ -8,6 +8,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use qne_core::{
@@ -28,6 +29,10 @@ const MODULE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self
      img-src 'self' data:; font-src 'self'; media-src 'self'; base-uri 'none'; \
      form-action 'none'; webrtc 'block'; sandbox allow-scripts; frame-ancestors ";
 
+/// More than a module needs to start, and few enough to keep the shell responsive.
+const MAX_REQUESTS: u32 = 500;
+const REQUEST_WINDOW: Duration = Duration::from_secs(10);
+
 struct Package {
     directory: PathBuf,
     manifest: Manifest,
@@ -39,6 +44,8 @@ struct Package {
 struct Open {
     last: u64,
     modules: BTreeMap<u64, ModuleId>,
+    /// Start of the current window, and the requests in it.
+    requests: Option<(Instant, u32)>,
 }
 
 #[derive(Default)]
@@ -105,6 +112,23 @@ impl Modules {
         self.lock().modules.remove(&instance);
     }
 
+    pub fn close_all(&self) {
+        self.lock().modules.clear();
+    }
+
+    /// Whether another file may be served now.
+    fn admit(&self, now: Instant) -> bool {
+        let mut open = self.lock();
+        let (start, count) = open.requests.unwrap_or((now, 0));
+        let (start, count) = if now.duration_since(start) < REQUEST_WINDOW {
+            (start, count)
+        } else {
+            (now, 0)
+        };
+        open.requests = Some((start, count.saturating_add(1)));
+        count < MAX_REQUESTS
+    }
+
     /// The directory of a module that is open now.
     fn directory(&self, host: &str) -> Option<PathBuf> {
         let id: ModuleId = host.strip_suffix(".localhost")?.parse().ok()?;
@@ -131,7 +155,7 @@ pub fn serve<R: Runtime>(
 }
 
 fn respond(modules: &Modules, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let file = (request.method() == Method::GET)
+    let file = (request.method() == Method::GET && modules.admit(Instant::now()))
         .then(|| modules.directory(request.uri().host()?))
         .flatten()
         .and_then(|directory| read(&directory, request.uri().path()));
@@ -298,6 +322,21 @@ mod tests {
         assert_eq!(get(&modules, one).0, 200);
         modules.close(second.instance);
         assert_eq!(get(&modules, one).0, 404);
+
+        modules.open(&"test.one".parse().unwrap()).unwrap();
+        modules.close_all();
+        assert_eq!(get(&modules, one).0, 404);
+    }
+
+    #[test]
+    fn a_request_flood_is_refused_until_the_next_window() {
+        let modules = Modules::default();
+        let now = Instant::now();
+        for _ in 0..MAX_REQUESTS {
+            assert!(modules.admit(now));
+        }
+        assert!(!modules.admit(now));
+        assert!(modules.admit(now + REQUEST_WINDOW));
     }
 
     #[test]

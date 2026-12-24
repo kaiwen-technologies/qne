@@ -66,12 +66,20 @@ const scenarios = {
       assert.deepEqual(Object.keys(observed).sort(), expected.sort(), "every attack ran");
       for (const [name, result] of Object.entries(observed)) {
         assert.ok(!result.startsWith("ALLOWED"), `${name}: ${result}`);
+        // A command sent from a frame is never answered. Elsewhere a timeout proves nothing.
+        const silent = name.startsWith("invoke ") || ["camera", "preconnect"].includes(name);
+        assert.ok(silent || result !== "timeout", `${name} is inconclusive`);
       }
       const preferences = JSON.parse(
         readFileSync(join(env.QNE_DATA_DIR, "preferences.json"), "utf8"),
       );
       assert.equal(preferences.theme, "dark", "no command got through");
       assert.equal((await targets(port)).filter((t) => t.type === "page").length, pages);
+      // Had the module's own open_module worked, this would be a higher number.
+      const next = await shell.evaluate(
+        `window.__TAURI_INTERNALS__.invoke("open_module", { id: "test.hostile" })`,
+      );
+      assert.equal(next.instance, 2, "the module opened nothing");
       assert.equal(await shell.evaluate(HEADING), "test.hostile", "Qne still names the module");
       assert.equal(await alert(shell), undefined);
 
@@ -116,6 +124,53 @@ const scenarios = {
     });
   },
 
+  async keyboard(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      const frame = await open(shell, port, "test.hostile");
+      const back = () => shell.evaluate("document.activeElement.textContent === 'Back to home'");
+      const press = async (key, code) => {
+        for (const type of ["rawKeyDown", "keyUp"]) {
+          await shell.send("Input.dispatchKeyEvent", { type, key, windowsVirtualKeyCode: code });
+        }
+        await sleep(200);
+      };
+      await frame.evaluate(`window.keys = [];
+        addEventListener("keydown", (event) => {
+          keys.push(event.key); event.stopImmediatePropagation(); event.preventDefault();
+        }, true)`);
+      for (const target of ["#add", "iframe"]) {
+        if (target === "iframe") {
+          await frame.evaluate("document.body.append(document.createElement('iframe'))");
+        }
+        await shell.evaluate("document.querySelector('iframe').focus()");
+        await frame.evaluate(`document.querySelector("${target}").focus()`);
+        if (target === "#add") {
+          await press("Tab", 9);
+          assert.deepEqual(await frame.evaluate("keys"), ["Tab"], "the module swallows keys");
+        }
+        assert.ok(!(await back()), "the focus is still in the module");
+        await press("F6", 117);
+        assert.ok(await back(), `F6 leaves the module from ${target}`);
+      }
+    });
+  },
+
+  async reload(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      await open(shell, port, "test.counter");
+      await shell.send("Page.reload");
+      await until("the frame is gone", async () => (await frames(port)).length === 0);
+      const frame = await open(shell, port, "test.hostile");
+      const other = "http://qne-module.test.counter.localhost/ui/index.html";
+      await frame.evaluate(`void (location.href = "${other}")`);
+      await sleep(1500);
+      const [inside] = await frames(port);
+      const page = await connect(port, "iframe", inside.url);
+      assert.equal(await page.evaluate("document.querySelector('#add')"), null, "it is not served");
+    });
+  },
+
+  bulk: (port) => closes(port, "test.bulk", "too many messages"),
   hung: (port) => closes(port, "test.hung", "stopped responding"),
   flood: (port) => closes(port, "test.flood", "too many messages"),
 };

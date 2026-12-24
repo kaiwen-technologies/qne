@@ -1,6 +1,11 @@
 //! The main window, with the WebView restrictions required by ADR-0007.
 
-use tauri::{App, WebviewUrl, WebviewWindowBuilder, webview::NewWindowResponse};
+use tauri::{
+    App, Manager as _, WebviewUrl, WebviewWindowBuilder,
+    webview::{NewWindowResponse, PageLoadEvent},
+};
+
+use crate::modules::Modules;
 
 /// WebRTC ignores the content security policy, so it is removed from every frame.
 const REMOVE_WEBRTC: &str =
@@ -16,6 +21,19 @@ if (location.hostname.startsWith('qne-module.')) {
     event.stopImmediatePropagation();
     port.onmessage = () => port.postMessage('pong');
   });
+}";
+
+/// F6 always leaves a module, even one that swallows every key. This listener is registered before
+/// any module code runs, so the module cannot get in front of it. Nested frames need it too.
+const LEAVE_WITH_F6: &str = "
+if (window !== top) {
+  const leave = top.postMessage.bind(top, 'qne:leave', '*');
+  addEventListener('keydown', (event) => {
+    if (event.key !== 'F6' || !event.isTrusted) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    leave();
+  }, true);
 }";
 
 /// Sends all WebView traffic to a dead proxy. Rust performs all network access.
@@ -40,6 +58,13 @@ pub fn open(app: &App) -> tauri::Result<()> {
         .min_inner_size(480.0, 360.0)
         .initialization_script_for_all_frames(REMOVE_WEBRTC)
         .initialization_script_for_all_frames(ANSWER_HEARTBEAT)
+        .initialization_script_for_all_frames(LEAVE_WITH_F6)
+        .on_page_load(|window, payload| {
+            // A reloaded shell has forgotten what it had open.
+            if payload.event() == PageLoadEvent::Started {
+                window.state::<Modules>().close_all();
+            }
+        })
         .additional_browser_args(&browser_args())
         .on_navigation(|url| {
             url.host_str() == Some("tauri.localhost")

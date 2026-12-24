@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { closeModule, type Module, moduleName, openModule } from "./api";
 import { type Stop, supervise } from "./supervise";
@@ -9,24 +9,43 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
   const [attempt, setAttempt] = useState(0);
   const [problem, setProblem] = useState<Stop | "unavailable">();
   const heading = useRef<HTMLHeadingElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  const leave = useCallback(() => back.current?.focus(), []);
   const name = moduleName(module, i18n.language);
 
   useEffect(() => heading.current?.focus(), []);
+  // The frame that had the focus is gone.
+  useEffect(() => {
+    if (problem) retry.current?.focus();
+  }, [problem]);
 
   return (
     <div className="flex h-screen flex-col">
       <header className="flex items-center gap-4 border-border border-b px-6 py-3">
-        <button type="button" className="rounded-md px-3 py-1.5 hover:bg-surface" onClick={onClose}>
+        <button
+          ref={back}
+          type="button"
+          aria-keyshortcuts="F6"
+          title={t("module.backHint")}
+          className="rounded-md px-3 py-1.5 hover:bg-surface"
+          onClick={onClose}
+        >
           {t("module.back")}
         </button>
         <h1 ref={heading} tabIndex={-1} className="truncate font-semibold text-lg outline-none">
           {name}
         </h1>
+        {/* The module chose its own name; its ID is what a signature will cover. */}
+        <p className="ml-auto shrink-0 text-muted text-sm">
+          {t("module.label", { id: module.id })}
+        </p>
       </header>
       {problem ? (
         <main className="grid flex-1 place-content-center justify-items-center gap-3 p-6">
           <p role="alert">{t(`module.problems.${problem}`)}</p>
           <button
+            ref={retry}
             type="button"
             className="rounded-md border border-border px-3 py-1.5 hover:bg-surface"
             onClick={() => {
@@ -38,7 +57,15 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
           </button>
         </main>
       ) : (
-        <ModuleFrame key={attempt} id={module.id} title={name} onProblem={setProblem} />
+        <main className="flex flex-1">
+          <ModuleFrame
+            key={attempt}
+            id={module.id}
+            title={name}
+            onProblem={setProblem}
+            onLeave={leave}
+          />
+        </main>
       )}
     </div>
   );
@@ -48,9 +75,10 @@ interface FrameProps {
   id: string;
   title: string;
   onProblem: (problem: Stop | "unavailable") => void;
+  onLeave: () => void;
 }
 
-function ModuleFrame({ id, title, onProblem }: FrameProps) {
+function ModuleFrame({ id, title, onProblem, onLeave }: FrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [url, setUrl] = useState<string>();
 
@@ -68,9 +96,10 @@ function ModuleFrame({ id, title, onProblem }: FrameProps) {
     };
   }, [id, onProblem]);
 
-  useEffect(() => {
-    if (url && frame.current) return supervise(frame.current, onProblem);
-  }, [url, onProblem]);
+  // A layout effect, so that it listens before the frame can finish loading.
+  useLayoutEffect(() => {
+    if (url && frame.current) return supervise(frame.current, onProblem, onLeave);
+  }, [url, onProblem, onLeave]);
 
   if (!url) return null;
   return (
