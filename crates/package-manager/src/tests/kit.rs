@@ -375,10 +375,15 @@ pub struct Broken {
     pub preserve: bool,
     pub migrate: bool,
     pub restore: bool,
+    pub discard: bool,
+    pub list: bool,
 }
 
 impl Migration for Broken {
     fn list(&mut self, module: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>> {
+        if self.list {
+            return Err(io::Error::other("cannot list the snapshots"));
+        }
         Data.list(module, data_dir)
     }
     fn preserve(&mut self, step: &MigrationStep) -> io::Result<()> {
@@ -401,6 +406,9 @@ impl Migration for Broken {
         Data.restore(step)
     }
     fn discard(&mut self, step: &MigrationStep) -> io::Result<()> {
+        if self.discard {
+            return Err(io::Error::other("cannot remove the snapshot"));
+        }
         Data.discard(step)
     }
 }

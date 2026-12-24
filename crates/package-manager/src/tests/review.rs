@@ -796,6 +796,8 @@ const STUCK: Broken = Broken {
     preserve: false,
     migrate: false,
     restore: true,
+    discard: false,
+    list: false,
 };
 
 #[test]
@@ -810,7 +812,7 @@ fn a_restore_that_cannot_preserve_gives_the_module_back() {
     assert_eq!(w.data(A).as_deref(), Some("2.0.0 2"));
     assert_eq!(listed(&mut w), [(2, known("1.0.0", 1))]);
     assert!(matches!(
-        w.store.abandon(&id(A)),
+        w.store.abandon(&id(A), &mut Data),
         Err(StoreError::NothingToAbandon)
     ));
 }
@@ -825,7 +827,7 @@ fn a_restore_that_cannot_finish_can_be_abandoned() {
         w.install(&v2()),
         Err(StoreError::RecoveryRequired(_))
     ));
-    w.store.abandon(&id(A)).unwrap();
+    w.store.abandon(&id(A), &mut hook).unwrap();
     // Both the chosen snapshot and the replaced data are still there.
     let kept = snapshots(&w.store.data_dir(&id(A)));
     assert_eq!(kept, ["1.0.0 1", "2.0.0 2"]);
@@ -860,7 +862,7 @@ fn a_rollback_or_install_that_cannot_be_undone_can_be_abandoned() {
         }
         assert_eq!(w.store.recover(&mut hook).unwrap().failed.len(), 1);
         let before = snapshots(&w.store.data_dir(&id(A)));
-        w.store.abandon(&id(A)).unwrap();
+        w.store.abandon(&id(A), &mut hook).unwrap();
         assert_eq!(snapshots(&w.store.data_dir(&id(A))), before);
         assert_eq!(listed(&mut w).len(), 1);
         // The old code must not run on what is there now.
@@ -974,7 +976,7 @@ fn a_journal_from_a_newer_app_is_left_alone() {
         w.store.delete_data(&module, &mut Data),
         w.store.restore_preserved(&module, 2, &mut Data).map(drop),
         w.store.discard_preserved(&module, 2, &mut Data),
-        w.store.abandon(&module),
+        w.store.abandon(&module, &mut Data),
     ];
     for result in results {
         assert!(matches!(result, Err(StoreError::UnsupportedJournal(_))));
@@ -983,4 +985,165 @@ fn a_journal_from_a_newer_app_is_left_alone() {
     assert_eq!(fs::read_to_string(journal).unwrap(), newer);
     assert_eq!(fs::read(w.record(A, "active.json")).unwrap(), record);
     assert_eq!(fs::read(w.record(A, "snapshots.json")).unwrap(), index);
+}
+
+const UNDISCARDABLE: Broken = Broken {
+    preserve: false,
+    migrate: false,
+    restore: false,
+    discard: true,
+    list: false,
+};
+
+const UNLISTABLE: Broken = Broken {
+    preserve: false,
+    migrate: false,
+    restore: false,
+    discard: false,
+    list: true,
+};
+
+#[test]
+fn a_snapshot_that_cannot_be_discarded_holds_nothing_up() {
+    let mut w = pending();
+    let mut hook = UNDISCARDABLE;
+    w.store.confirm(&id(A), &mut hook).unwrap();
+    assert!(w.store.active(&id(A)).unwrap().unwrap().confirmed);
+    assert_eq!(listed(&mut w), [(2, known("1.0.0", 1))]);
+    // Discarding it on request still says that it failed.
+    assert!(w.store.discard_preserved(&id(A), 2, &mut hook).is_err());
+    assert_eq!(listed(&mut w).len(), 1);
+    w.store.uninstall(&id(A), &mut hook).unwrap();
+    w.store.delete_data(&id(A), &mut hook).unwrap();
+    assert!(!w.store.data_dir(&id(A)).exists());
+    // What the hook would not remove is still accounted for.
+    assert_eq!(listed(&mut w).len(), 1);
+    w.install(&a("1.0.0")).unwrap();
+}
+
+/// The update failed and was undone; only tidying up failed. That must not
+/// leave anything for `abandon` to throw away.
+#[test]
+fn an_undone_update_is_not_left_to_abandon() {
+    let mut w = World::new();
+    w.add(&a("1.0.0"));
+    let mut hook = Broken {
+        migrate: true,
+        ..UNDISCARDABLE
+    };
+    let package = v2().package();
+    let offer = w.registry.offer(&package);
+    let result = w.store.install(
+        &offer.release,
+        &offer.trust,
+        &package.bytes[..],
+        now(),
+        &mut hook,
+    );
+    assert!(result.is_err());
+    assert!(matches!(
+        w.store.abandon(&id(A), &mut hook),
+        Err(StoreError::NothingToAbandon)
+    ));
+    let active = w.store.active(&id(A)).unwrap().unwrap();
+    assert_eq!(active.current.version.major, 1);
+    let record = fs::read_to_string(w.record(A, "retained.json")).unwrap();
+    assert!(record.contains("1.0.0"), "{record}");
+    assert_eq!(listed(&mut w), [(2, known("1.0.0", 1))]);
+}
+
+#[test]
+fn abandoning_tries_to_recover_first() {
+    let mut w = pending();
+    let trust = w.revoking("t", "=9.0.0");
+    let mut stuck = STUCK;
+    assert!(w.store.rollback(&id(A), &trust, &mut stuck).is_err());
+    // The hook works again, so the rollback is finished instead.
+    assert!(matches!(
+        w.store.abandon(&id(A), &mut Data),
+        Err(StoreError::NothingToAbandon)
+    ));
+    assert_eq!(w.data(A).as_deref(), Some("1.0.0 1"));
+    assert_eq!(
+        w.store
+            .active(&id(A))
+            .unwrap()
+            .unwrap()
+            .current
+            .version
+            .major,
+        1
+    );
+}
+
+#[test]
+fn a_hook_that_cannot_list_keeps_a_verified_version_running() {
+    let mut w = pending();
+    fs::write(w.record(A, "snapshots.json"), "{").unwrap();
+    let mut hook = UNLISTABLE;
+    // What cannot be checked is refused rather than guessed.
+    let trust = w.revoking("t", "=9.0.0");
+    assert!(w.store.rollback(&id(A), &trust, &mut hook).is_err());
+    w.store.confirm(&id(A), &mut hook).unwrap();
+    assert!(w.store.active(&id(A)).unwrap().unwrap().confirmed);
+    assert_eq!(
+        fs::read_to_string(w.record(A, "snapshots.json")).unwrap(),
+        "{"
+    );
+    // No safe number for another snapshot, so no update; the version stays.
+    let package = a("3.0.0").with("dataSchemaVersion", json!(2)).package();
+    let offer = w.registry.offer(&package);
+    let result = w.store.install(
+        &offer.release,
+        &offer.trust,
+        &package.bytes[..],
+        now(),
+        &mut hook,
+    );
+    assert!(result.is_err());
+    assert_eq!(
+        w.store
+            .active(&id(A))
+            .unwrap()
+            .unwrap()
+            .current
+            .version
+            .major,
+        2
+    );
+    assert_eq!(w.data(A).as_deref(), Some("2.0.0 2"));
+    w.store.uninstall(&id(A), &mut hook).unwrap();
+    w.store.delete_data(&id(A), &mut hook).unwrap();
+}
+
+/// A restore cut off before the data was touched, whose bookkeeping then
+/// cannot be rebuilt.
+#[test]
+fn a_restore_that_cannot_record_what_it_preserved_is_dropped() {
+    let mut w = set_aside();
+    let mut failing = Broken {
+        list: false,
+        ..Broken::default()
+    };
+    failpoints::arm("restore.journal", 1, Action::Fail);
+    assert!(w.store.restore_preserved(&id(A), 2, &mut failing).is_err());
+    fs::write(w.record(A, "snapshots.json"), "{").unwrap();
+    assert_eq!(
+        w.store
+            .recover(&mut Broken { ..UNLISTABLE })
+            .unwrap()
+            .failed
+            .len(),
+        2
+    );
+    assert_eq!(w.store.active(&id(A)).unwrap(), None);
+    assert_eq!(w.data(A).as_deref(), Some("2.0.0 2"));
+}
+
+#[test]
+fn a_missing_sequence_of_a_known_module_restarts_far_above() {
+    let mut w = set_aside();
+    fs::remove_file(w.record(A, "sequence.json")).unwrap();
+    let kept = w.store.restore_preserved(&id(A), 2, &mut Data).unwrap();
+    assert!(kept > 1_000_000_000_000);
 }
