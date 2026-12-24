@@ -35,6 +35,10 @@ export interface NetworkRecord {
 export interface NetworkAccess {
   hosts: string[];
   allowed: boolean;
+  /** Whether this is still so after a restart. */
+  saved: boolean;
+  /** Whether it is not allowed only because the user's choices could not be read. */
+  lost: boolean;
   /** The newest last. */
   records: NetworkRecord[];
 }

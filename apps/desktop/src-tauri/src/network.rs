@@ -26,7 +26,7 @@ use tauri::State;
 use tokio::sync::Semaphore;
 
 use crate::{
-    modules::{Grant, Modules},
+    modules::{Grant, Modules, NetworkState},
     preferences::Directory,
     server_trust,
 };
@@ -108,9 +108,8 @@ pub struct Record {
 /// ends (ADR-0010).
 #[derive(Debug, Serialize)]
 pub struct Overview {
-    /// From the manifest.
-    hosts: Vec<String>,
-    allowed: bool,
+    #[serde(flatten)]
+    state: NetworkState,
     /// The newest last.
     records: Vec<Record>,
 }
@@ -122,10 +121,9 @@ pub fn network_access(
     network: State<'_, Network>,
     id: ModuleId,
 ) -> Option<Overview> {
-    let (hosts, allowed) = modules.network_of(&id)?;
+    let state = modules.network_of(&id)?;
     Some(Overview {
-        hosts,
-        allowed,
+        state,
         records: network.records(&id),
     })
 }
@@ -856,6 +854,13 @@ pub mod tests {
         );
         assert!(modules.allow_network(&id, true, fails).is_err());
         assert!(modules.network(instance).is_none(), "not given back");
+        let state = || serde_json::to_value(modules.network_of(&id)).unwrap();
+        let expected = |allowed, saved| serde_json::json!({ "hosts": [HOST], "allowed": allowed, "saved": saved, "lost": false });
+        assert_eq!(state(), expected(false, false), "the user can know");
+        // Another choice that is saved takes this one along.
+        let other = "test.two".parse().unwrap();
+        modules.allow_network(&other, false, |_| Ok(())).unwrap();
+        assert_eq!(state(), expected(false, true));
     }
 
     /// What ends a module's requests, and whether it may make new ones afterwards.

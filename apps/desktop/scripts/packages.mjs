@@ -252,10 +252,15 @@ const scenarios = {
     });
     // Nobody knows any more which modules were meant.
     writeFileSync(join(env.QNE_DATA_DIR, "module-network.json"), "damaged");
-    await start(40, async ({ fetched, toggle, press }) => {
+    await start(40, async ({ shell, fetched, toggle, press }) => {
       assert.equal(await fetched("Test net", "test.net"), "denied", "after damage");
       assert.equal(await fetched("Test web", "test.web"), "denied", "after damage");
       assert.equal(requests.length, before, "nothing reached the server");
+      await press(off("Test net"));
+      await until("the page says why", () =>
+        shell.evaluate("document.body.textContent.includes('could not read your earlier choices')"),
+      );
+      await press("Back to home");
       await toggle(off("Test web"), true);
       await press("Back to home");
       assert.equal(await fetched("Test web", "test.web"), "hi", "given back");

@@ -75,14 +75,13 @@
     "back": "Back to home",
     "allow": "This module may use the internet",
     "loadFailed": "The internet access of this module could not be read.",
-    "unsaved": {
-      "take": "The module has no internet access now, but this could not be saved. It will have access again after Qne restarts.",
-      "allow": "The module still has no internet access, because your choice could not be saved."
-    },
+    "lost": "Qne could not read your earlier choices. To be safe, no module has internet access until you allow it, including modules you install later.",
+    "unsaved": "The module has no internet access now, but this could not be saved. It will have access again after Qne restarts.",
+    "refused": "The module still has no internet access, because your choice could not be saved.",
     "hosts": "Where it may connect",
-    "meaning": "While the module is open, it can send anything it knows to these addresses at any time, also without a click. What it has already sent cannot be taken back.",
+    "meaning": "When this is allowed, the module can send anything it knows to these addresses at any time while it is open, also without a click. What it has already sent cannot be taken back.",
     "history": "Requests since Qne started",
-    "historyLimits": "Only the last 100 are kept, without their path and content. A module can push older ones out by making many requests, so this list is not proof of everything it did. It is empty again after a restart.",
+    "historyLimits": "Only the last 100 are kept, without their path and content. A module can push older ones out by making many requests, so this list is not proof of everything it did. It is empty again after a restart. If a request failed, the sent size says how much it wanted to send.",
     "historyEmpty": "No requests yet.",
     "columns": {
       "time": "Time",

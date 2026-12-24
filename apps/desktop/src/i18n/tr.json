@@ -75,14 +75,13 @@
     "back": "Ana ekrana dön",
     "allow": "Bu modül interneti kullanabilir",
     "loadFailed": "Bu modülün internet erişimi okunamadı.",
-    "unsaved": {
-      "take": "Modülün şu an internet erişimi yok, ama bu tercih kaydedilemedi. Qne yeniden başlayınca erişim geri gelir.",
-      "allow": "Tercihiniz kaydedilemediği için modülün hâlâ internet erişimi yok."
-    },
+    "lost": "Qne önceki tercihlerinizi okuyamadı. Güvenlik için, siz izin verene kadar hiçbir modülün internet erişimi yok. Bu, sonradan kuracağınız modüller için de geçerli.",
+    "unsaved": "Modülün şu an internet erişimi yok, ama bu tercih kaydedilemedi. Qne yeniden başlayınca erişim geri gelir.",
+    "refused": "Tercihiniz kaydedilemediği için modülün hâlâ internet erişimi yok.",
     "hosts": "Bağlanabileceği adresler",
-    "meaning": "Modül açıkken bildiği her şeyi bu adreslere istediği an, siz tıklamadan da gönderebilir. Gönderdikleri geri alınamaz.",
+    "meaning": "İzin verildiğinde modül, açık olduğu sürece bildiği her şeyi bu adreslere istediği an, siz tıklamadan da gönderebilir. Gönderdikleri geri alınamaz.",
     "history": "Qne açıldığından beri yapılan istekler",
-    "historyLimits": "Yalnızca son 100 istek, yolu ve içeriği olmadan tutulur. Bir modül çok sayıda istek yaparak eskileri listeden düşürebilir, bu yüzden liste yaptığı her şeyin kanıtı değildir. Qne yeniden başlayınca boşalır.",
+    "historyLimits": "Yalnızca son 100 istek, yolu ve içeriği olmadan tutulur. Bir modül çok sayıda istek yaparak eskileri listeden düşürebilir, bu yüzden liste yaptığı her şeyin kanıtı değildir. Qne yeniden başlayınca boşalır. Başarısız isteklerde gönderilen boyut, gönderilmek istenen miktardır.",
     "historyEmpty": "Henüz istek yok.",
     "columns": {
       "time": "Zaman",

@@ -36,6 +36,11 @@ impl Choices {
         *self.modules.get(id).unwrap_or(&self.others)
     }
 
+    /// Whether the module is without the network only because the choices were lost.
+    pub fn lost(&self, id: &ModuleId) -> bool {
+        !self.others && !self.modules.contains_key(id)
+    }
+
     pub fn set(&mut self, id: &ModuleId, allowed: bool) {
         self.modules.insert(id.clone(), allowed);
     }
@@ -97,9 +102,11 @@ mod tests {
             fs::write(root.path().join(FILE), damaged).unwrap();
             let mut choices = Choices::load(root.path());
             assert!(!choices.allows(&one) && !choices.allows(&two), "{damaged}");
+            assert!(choices.lost(&one));
             choices.set(&one, true);
             choices.save(root.path()).unwrap();
             let choices = Choices::load(root.path());
+            assert!(!choices.lost(&one) && choices.lost(&two));
             assert!(choices.allows(&one) && !choices.allows(&two), "{damaged}");
         }
         let root = tempfile::tempdir().unwrap();

@@ -4,7 +4,7 @@
 //! host name the shell was given for it, never from anything the module says.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -86,6 +86,20 @@ struct Open {
     modules: BTreeMap<u64, Instance>,
     /// Which modules may use the network, if their manifest asks for it.
     choices: Choices,
+    /// Modules that lost the network although that could not be saved.
+    unsaved: BTreeSet<ModuleId>,
+}
+
+/// What holds for a module that asks for the network.
+#[derive(Debug, serde::Serialize)]
+pub struct NetworkState {
+    /// From the manifest.
+    hosts: Vec<String>,
+    allowed: bool,
+    /// Whether this is still so after a restart.
+    saved: bool,
+    /// Whether it is not allowed only because the user's choices could not be read.
+    lost: bool,
 }
 
 #[derive(Default)]
@@ -187,11 +201,17 @@ impl Modules {
         })
     }
 
-    /// The hosts in the manifest of a module, and whether it may use them.
-    pub fn network_of(&self, id: &ModuleId) -> Option<(Vec<String>, bool)> {
+    /// None if the module cannot run or does not ask for the network.
+    pub fn network_of(&self, id: &ModuleId) -> Option<NetworkState> {
         let packages = self.packages();
         let hosts = packages.get(id)?.hosts()?.to_vec();
-        Some((hosts, self.may_use_network(id)))
+        let open = self.lock();
+        Some(NetworkState {
+            hosts,
+            allowed: open.choices.allows(id),
+            saved: !open.unsaved.contains(id),
+            lost: open.choices.lost(id),
+        })
     }
 
     /// What the user chose, whatever the manifest says.
@@ -218,11 +238,17 @@ impl Modules {
         if allowed {
             save(&choices)?;
             open.choices = choices;
-            return Ok(());
+        } else {
+            open.choices = choices;
+            open.end_network(|other| other == id);
+            if let Err(error) = save(&open.choices) {
+                open.unsaved.insert(id.clone());
+                return Err(error);
+            }
         }
-        open.choices = choices;
-        open.end_network(|other| other == id);
-        save(&open.choices)
+        // The file holds all choices, so earlier ones are saved now as well.
+        open.unsaved.clear();
+        Ok(())
     }
 
     /// Replaces the modules that may run. Openings of the others lose the network at once.

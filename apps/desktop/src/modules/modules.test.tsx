@@ -39,7 +39,7 @@ beforeEach(async () => {
     if (command === "network_access") return access;
     if (command === "allow_network" && access) {
       const { allowed } = args as { allowed: boolean };
-      if (!refuse || !allowed) access = { ...access, allowed };
+      if (!refuse || !allowed) access = { ...access, allowed, saved: !refuse, lost: false };
     }
     if (refuse) throw "rejected";
     if (command === "call_module_api") return "answer";
@@ -348,6 +348,8 @@ async function openNetwork() {
   access = {
     hosts: ["a.com", "b.com"],
     allowed: true,
+    saved: true,
+    lost: false,
     records: [
       { ...record, method: "POST", sent: 12, outcome: { Ok: 200 } },
       { ...record, outcome: { Err: "ended" } },
@@ -404,7 +406,32 @@ test("a choice that could not be saved says what holds now", async () => {
   fireEvent.click(box);
   await settle();
   expect(box).not.toBeChecked();
-  expect(screen.getByRole("alert")).toHaveTextContent("still has no internet access");
+  const alerts = screen.getAllByRole("alert").map((alert) => alert.textContent);
+  expect(alerts).toEqual([
+    expect.stringContaining("access again after Qne restarts"),
+    expect.stringContaining("still has no internet access"),
+  ]);
+
+  // It is still true after leaving the page.
+  fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^Internet access of One/ }));
+  await settle();
+  expect(screen.getByRole("alert")).toHaveTextContent("access again after Qne restarts");
+});
+
+test("lost choices are explained until the user makes a new one", async () => {
+  const box = await openNetwork();
+  if (access) access = { ...access, allowed: false, lost: true };
+  fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^Internet access of One/ }));
+  await settle();
+  expect(box).not.toBeInTheDocument();
+  expect(screen.getByText(/could not read your earlier choices/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox"));
+  await settle();
+  expect(screen.queryByText(/could not read your earlier choices/)).toBeNull();
 });
 
 test("a module that does not ask for the network has no such button", async () => {

@@ -13,7 +13,7 @@ import {
 export function NetworkPage({ module, onClose }: { module: Module; onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const [access, setAccess] = useState<NetworkAccess | "failed">();
-  const [unsaved, setUnsaved] = useState<"allow" | "take">();
+  const [refused, setRefused] = useState(false);
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -34,13 +34,13 @@ export function NetworkPage({ module, onClose }: { module: Module; onClose: () =
   async function change(allowed: boolean) {
     if (busy) return;
     setBusy(true);
-    setUnsaved(undefined); // So that a repeated failure is announced again.
-    const failed = await allowNetwork(module.id, allowed).then(
-      () => undefined,
-      () => (allowed ? "allow" : "take"),
+    setRefused(false); // So that a repeated failure is announced again.
+    const saved = await allowNetwork(module.id, allowed).then(
+      () => true,
+      () => false,
     );
-    await load();
-    setUnsaved(failed);
+    await load(); // Also says if taking it away was not saved.
+    setRefused(allowed && !saved);
     setBusy(false);
   }
 
@@ -71,7 +71,9 @@ export function NetworkPage({ module, onClose }: { module: Module; onClose: () =
             />
             {t("network.allow")}
           </label>
-          {unsaved && <p role="alert">{t(`network.unsaved.${unsaved}`)}</p>}
+          {access.lost && <p>{t("network.lost")}</p>}
+          {!access.saved && <p role="alert">{t("network.unsaved")}</p>}
+          {refused && <p role="alert">{t("network.refused")}</p>}
           <section className="grid gap-2">
             <h2 className="font-medium">{t("network.hosts")}</h2>
             <ul className="list-disc pl-6">
