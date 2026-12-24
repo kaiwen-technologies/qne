@@ -1,0 +1,360 @@
+use std::fs;
+
+use serde_json::{Value, json};
+
+use super::{
+    failpoints::{self, Action},
+    kit::*,
+};
+use crate::{MAX_CATALOG_BYTES, TrustError, TrustStore};
+
+fn empty(version: u64) -> Value {
+    catalog_payload(version, vec![], vec![])
+}
+
+fn code(result: Result<(), TrustError>) -> &'static str {
+    result.map_or_else(|e| e.code(), |()| "accepted")
+}
+
+#[test]
+fn a_bad_catalog_never_replaces_the_last_good_one() {
+    let registry = Registry::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
+    let good = registry.catalog(&empty(5));
+    trust.update_catalog(&good, now()).unwrap();
+
+    let mut extra = empty(6);
+    extra["surprise"] = json!(1);
+    let mut offset = empty(6);
+    offset["expiresAt"] = json!("2027-06-01T00:00:00+00:00");
+    let mut stale = empty(6);
+    stale["expiresAt"] = json!("2026-12-23T00:00:00Z");
+    let mut same_version = empty(5);
+    same_version["generatedAt"] = json!("2026-12-02T00:00:00Z");
+    let payload = serde_json::to_vec(&empty(6)).unwrap();
+    let other = serde_json::to_vec(&empty(7)).unwrap();
+    let key = &registry.catalog_key;
+    let duplicated =
+        String::from_utf8(payload.clone())
+            .unwrap()
+            .replacen('{', "{\"version\":9,", 1);
+
+    let cases = [
+        ("threshold", sign(CATALOG, &empty(6), &[&Key::new()])),
+        ("threshold", sign(CATALOG, &empty(6), &[&registry.root_key])),
+        ("threshold", sign(CATALOG, &empty(6), &[])),
+        (
+            "threshold",
+            envelope(CATALOG, &payload, vec![key.signature(CATALOG, &other)]),
+        ),
+        (
+            "threshold",
+            envelope(CATALOG, &payload, vec![key.signature(ROOT, &payload)]),
+        ),
+        ("payload-type", sign(ROOT, &empty(6), &[key])),
+        ("malformed", b"not json".to_vec()),
+        ("malformed", registry.catalog(&extra)),
+        ("malformed", registry.catalog(&offset)),
+        (
+            "malformed",
+            envelope(
+                CATALOG,
+                duplicated.as_bytes(),
+                vec![key.signature(CATALOG, duplicated.as_bytes())],
+            ),
+        ),
+        ("too-large", vec![b' '; MAX_CATALOG_BYTES + 1]),
+        ("rollback", registry.catalog(&empty(4))),
+        ("version-reused", registry.catalog(&same_version)),
+        ("catalog-expired", registry.catalog(&stale)),
+    ];
+    for (expected, bytes) in cases {
+        assert_eq!(code(trust.update_catalog(&bytes, now())), expected);
+        assert_eq!(trust.catalog().unwrap().version, 5);
+        assert_eq!(fs::read(dir.path().join("catalog.json")).unwrap(), good);
+    }
+    // The same bytes again are fine.
+    trust.update_catalog(&good, now()).unwrap();
+
+    drop(trust);
+    let mut trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
+    assert_eq!(trust.catalog().unwrap().version, 5);
+    assert_eq!(
+        code(trust.update_catalog(&registry.catalog(&empty(4)), now())),
+        "rollback"
+    );
+    assert!(matches!(
+        TrustStore::open(dir.path(), &registry.root()),
+        Err(TrustError::Locked)
+    ));
+}
+
+#[test]
+fn a_failed_write_keeps_the_old_metadata() {
+    let registry = Registry::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
+    trust
+        .update_catalog(&registry.catalog(&empty(1)), now())
+        .unwrap();
+    let next = root_payload(2, (&[&registry.root_key], 1), (&[&registry.catalog_key], 1));
+    let next = sign(ROOT, &next, &[&registry.root_key]);
+
+    failpoints::arm("write.before-rename", 1, Action::Fail);
+    let result = trust.update_catalog(&registry.catalog(&empty(2)), now());
+    assert_eq!(code(result), "io");
+    failpoints::arm("write.before-rename", 1, Action::Fail);
+    assert_eq!(code(trust.update_root(&next)), "io");
+    assert_eq!(
+        (trust.root_version(), trust.catalog().unwrap().version),
+        (1, 1)
+    );
+    drop(trust);
+    let trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
+    assert_eq!(
+        (trust.root_version(), trust.catalog().unwrap().version),
+        (1, 1)
+    );
+}
+
+#[test]
+fn duplicate_signatures_never_add_up() {
+    let [root, first, second] = [Key::new(), Key::new(), Key::new()];
+    let payload = root_payload(1, (&[&root], 1), (&[&first, &second], 2));
+    let dir = tempfile::tempdir().unwrap();
+    let mut trust = TrustStore::open(dir.path(), &sign(ROOT, &payload, &[&root])).unwrap();
+    for signers in [&[&first][..], &[&first, &first], &[&first, &root]] {
+        let result = trust.update_catalog(&sign(CATALOG, &empty(1), signers), now());
+        assert!(
+            matches!(
+                result,
+                Err(TrustError::Threshold {
+                    valid: 1,
+                    required: 2
+                })
+            ),
+            "{result:?}"
+        );
+    }
+    trust
+        .update_catalog(&sign(CATALOG, &empty(1), &[&second, &first]), now())
+        .unwrap();
+}
+
+#[test]
+fn a_malformed_or_undersigned_root_is_refused() {
+    let [a, b, c] = [Key::new(), Key::new(), Key::new()];
+    let good = root_payload(1, (&[&a, &b], 2), (&[&c], 1));
+    let open = |bytes: Vec<u8>| {
+        let dir = tempfile::tempdir().unwrap();
+        TrustStore::open(dir.path(), &bytes).map(drop)
+    };
+    open(sign(ROOT, &good, &[&a, &b])).unwrap();
+    assert_eq!(code(open(sign(ROOT, &good, &[&a]))), "threshold");
+    assert_eq!(code(open(sign(ROOT, &good, &[&a, &a]))), "threshold");
+
+    let edit = |change: &dyn Fn(&mut Value)| {
+        let mut payload = good.clone();
+        change(&mut payload);
+        code(open(sign(ROOT, &payload, &[&a, &b])))
+    };
+    assert_eq!(
+        edit(&|p| p["roles"]["root"]["threshold"] = json!(0)),
+        "invalid"
+    );
+    assert_eq!(
+        edit(&|p| p["roles"]["root"]["threshold"] = json!(3)),
+        "invalid"
+    );
+    assert_eq!(
+        edit(&|p| p["roles"]["root"]["keyIds"] = json!([a.id(), a.id()])),
+        "invalid"
+    );
+    assert_eq!(
+        edit(&|p| p["roles"]["catalog"]["keyIds"] = json!(["ff"])),
+        "invalid"
+    );
+    assert_eq!(edit(&|p| p["version"] = json!(0)), "invalid");
+    assert_eq!(edit(&|p| p["schemaVersion"] = json!(2)), "invalid");
+    assert_eq!(
+        edit(&|p| p["keys"][a.id()]["algorithm"] = json!("rsa")),
+        "invalid"
+    );
+    // A second id for the same key would let one signer count twice.
+    assert_eq!(
+        edit(&|p| {
+            let key = p["keys"][a.id()].clone();
+            p["keys"]["0".repeat(64)] = key;
+        }),
+        "invalid"
+    );
+}
+
+#[test]
+fn root_rotation() {
+    let [old_root, old_catalog, new_root, new_catalog] =
+        [Key::new(), Key::new(), Key::new(), Key::new()];
+    let one = root_payload(1, (&[&old_root], 1), (&[&old_catalog], 1));
+    let embedded = sign(ROOT, &one, &[&old_root]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut trust = TrustStore::open(dir.path(), &embedded).unwrap();
+    trust
+        .update_catalog(&sign(CATALOG, &empty(8), &[&old_catalog]), now())
+        .unwrap();
+
+    let two = root_payload(2, (&[&new_root], 1), (&[&new_catalog], 1));
+    let three = root_payload(3, (&[&new_root], 1), (&[&new_catalog], 1));
+    let both = [&old_root, &new_root];
+    let cases = [
+        ("threshold", sign(ROOT, &two, &[&old_root])),
+        ("threshold", sign(ROOT, &two, &[&new_root])),
+        ("root-version", sign(ROOT, &three, &both)),
+        ("root-version", embedded.clone()),
+    ];
+    for (expected, bytes) in cases {
+        assert_eq!(code(trust.update_root(&bytes)), expected);
+        assert_eq!(trust.root_version(), 1);
+    }
+    assert!(trust.catalog().is_some());
+
+    trust.update_root(&sign(ROOT, &two, &both)).unwrap();
+    // The catalog signed by the retired key is gone, its version is not.
+    assert!(trust.catalog().is_none());
+    let check = |trust: &mut TrustStore| {
+        let old = sign(CATALOG, &empty(9), &[&old_catalog]);
+        assert_eq!(code(trust.update_catalog(&old, now())), "threshold");
+        let low = sign(CATALOG, &empty(7), &[&new_catalog]);
+        assert_eq!(code(trust.update_catalog(&low, now())), "rollback");
+    };
+    check(&mut trust);
+    drop(trust);
+
+    // The rotation survives a restart with the old embedded root.
+    let mut trust = TrustStore::open(dir.path(), &embedded).unwrap();
+    assert_eq!(trust.root_version(), 2);
+    assert!(trust.catalog().is_none());
+    check(&mut trust);
+    trust
+        .update_catalog(&sign(CATALOG, &empty(9), &[&new_catalog]), now())
+        .unwrap();
+    trust
+        .update_root(&sign(ROOT, &three, &[&new_root]))
+        .unwrap();
+    assert_eq!(trust.catalog().unwrap().version, 9);
+}
+
+#[test]
+fn an_expired_catalog_can_be_read_but_not_installed_from() {
+    let registry = Registry::new();
+    let dir = tempfile::tempdir().unwrap();
+    let package = Spec::new("official.alpha", "1.0.0").package();
+    let trust = registry.trust(dir.path(), 1, &[&package]);
+    let module = id("official.alpha");
+    let version = "1.0.0".parse().unwrap();
+    trust
+        .authorize(&module, &version, &environment(), now())
+        .unwrap();
+    assert!(matches!(
+        trust.authorize(&module, &version, &environment(), later()),
+        // The root in this fixture expires at the same moment.
+        Err(TrustError::RootExpired)
+    ));
+    assert_eq!(trust.catalog().unwrap().modules.len(), 1);
+
+    let mut short = empty(2);
+    short["expiresAt"] = json!("2026-12-25T00:00:00Z");
+    let mut trust = trust;
+    trust
+        .update_catalog(&registry.catalog(&short), now())
+        .unwrap();
+    assert!(matches!(
+        trust.authorize(
+            &module,
+            &version,
+            &environment(),
+            now() + std::time::Duration::from_secs(86_400)
+        ),
+        Err(TrustError::CatalogExpired)
+    ));
+    assert_eq!(
+        code(trust.update_catalog(&registry.catalog(&empty(3)), later())),
+        "root-expired"
+    );
+}
+
+#[test]
+fn revoked_prerelease_and_unknown_releases_are_not_authorized() {
+    let registry = Registry::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
+    let releases = ["1.0.0", "1.1.0", "2.0.0-beta.1"]
+        .map(|v| Spec::new("official.alpha", v).package().release());
+    let payload = catalog_payload(
+        1,
+        vec![module("official.alpha", "qne-official", releases.to_vec())],
+        vec![revocation("official.alpha", ">=1.1.0, <2.0.0")],
+    );
+    trust
+        .update_catalog(&registry.catalog(&payload), now())
+        .unwrap();
+    let authorize = |version: &str| {
+        trust
+            .authorize(
+                &id("official.alpha"),
+                &version.parse().unwrap(),
+                &environment(),
+                now(),
+            )
+            .map_or_else(|e| e.code(), |_| "accepted")
+    };
+    assert_eq!(authorize("1.0.0"), "accepted");
+    assert_eq!(authorize("1.1.0"), "revoked");
+    assert_eq!(authorize("2.0.0-beta.1"), "unknown-release");
+    assert_eq!(authorize("3.0.0"), "unknown-release");
+}
+
+#[test]
+fn catalog_rules() {
+    let registry = Registry::new();
+    let dir = tempfile::tempdir().unwrap();
+    let mut trust = TrustStore::open(dir.path(), &registry.root()).unwrap();
+    let release = Spec::new("official.alpha", "1.0.0").package().release();
+    let listed = |releases: Vec<Value>| {
+        catalog_payload(
+            1,
+            vec![module("official.alpha", "qne-official", releases)],
+            vec![],
+        )
+    };
+    let mut reject = |payload: Value| {
+        let result = trust.update_catalog(&registry.catalog(&payload), now());
+        assert!(result.is_err(), "{payload}");
+    };
+    for (field, value) in [
+        ("url", json!("http://example.com/a")),
+        ("url", json!("https://user@example.com/a")),
+        ("url", json!("https:///a")),
+        ("sha256", json!("A".repeat(64))),
+        ("manifestSha256", json!("ab")),
+        ("sourceRevision", json!("main")),
+        ("sdkRange", json!("whenever")),
+        ("size", json!(-1)),
+        ("extra", json!(true)),
+    ] {
+        let mut bad = release.clone();
+        bad[field] = value;
+        reject(listed(vec![bad]));
+    }
+    let mut rebuilt = release.clone();
+    rebuilt["version"] = json!("1.0.0+again");
+    reject(listed(vec![release.clone(), rebuilt]));
+    let mut twice = listed(vec![release.clone()]);
+    let module_entry = twice["modules"][0].clone();
+    twice["modules"].as_array_mut().unwrap().push(module_entry);
+    reject(twice);
+    let mut unknown = listed(vec![release]);
+    unknown["modules"][0]["publisher"] = json!("nobody");
+    reject(unknown);
+    assert!(trust.catalog().is_none());
+}
