@@ -3,17 +3,22 @@
 mod support;
 
 use qne_jobs::{
-    Backoff, ErrorClass,
+    Backoff, ErrorClass, SCHEMA,
     outbox::{DeadLetter, Delivery, Event, EventKey, dead_letters, publish, redeliver},
 };
 
 use qne_storage::{Database, DatabaseKey};
-use support::{FixedClock, create, deliver, effects, event};
+use support::{EFFECTS, FixedClock, deliver, effects, event};
 use tempfile::TempDir;
 
 fn database() -> (TempDir, Database) {
     let dir = tempfile::tempdir().unwrap();
-    let database = create(&dir.path().join("a.db"), &DatabaseKey::generate().unwrap());
+    let database = Database::create(
+        &dir.path().join("a.db"),
+        &DatabaseKey::generate().unwrap(),
+        &[SCHEMA, EFFECTS],
+    )
+    .unwrap();
     (dir, database)
 }
 

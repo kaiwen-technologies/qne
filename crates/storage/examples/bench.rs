@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use qne_storage::{Database, DatabaseKey, Error, RecoveryEnvelope, Schema};
+use qne_storage::{Database, DatabaseKey, Error, Schema};
 use rusqlite::Connection;
 
 const SCHEMA: Schema = Schema {
@@ -173,9 +173,13 @@ fn main() {
     });
     report("Database::open + close", "encrypted", &opens);
 
-    let envelope = RecoveryEnvelope::seal(&key, "bench passphrase").unwrap();
-    let derivations = sample(20, || {
-        envelope.open("bench passphrase").unwrap();
-    });
-    report("recovery envelope open (Argon2id)", "-", &derivations);
+    #[cfg(windows)]
+    {
+        let profile = dir.path().join("profile");
+        drop(qne_storage::Profile::create(&profile, "bench passphrase", &[SCHEMA]).unwrap());
+        let recoveries = sample(20, || {
+            drop(qne_storage::Profile::recover(&profile, "bench passphrase", &[SCHEMA]).unwrap());
+        });
+        report("Profile::recover (Argon2id)", "encrypted", &recoveries);
+    }
 }

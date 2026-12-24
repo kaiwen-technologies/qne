@@ -2,6 +2,7 @@
 //! `worker`, which parks at a chosen point until the parent kills it.
 //!
 //! This shows atomicity across a process kill. It says nothing about power loss.
+#![cfg(windows)]
 #![allow(clippy::unwrap_used)]
 
 mod support;
@@ -19,23 +20,18 @@ use qne_jobs::{
     Backoff, JobState, Lease, NewJob, SCHEMA, claim, complete, enqueue, get,
     outbox::{deliver_next, publish},
 };
-use qne_storage::{Database, DatabaseKey};
+use qne_storage::{Database, Profile};
 
-use support::{EFFECTS, FixedClock, create, deliver, effects, event};
+use support::{EFFECTS, FixedClock, deliver, effects, event};
 
 const CONSUMERS: [&str; 3] = ["habit", "goal", "timeline"];
 const LEASE: Duration = Duration::from_secs(30);
-const DATABASE_ENV: &str = "QNE_TEST_CRASH_DB";
+const PROFILE_ENV: &str = "QNE_TEST_CRASH_PROFILE";
 const KILL_AT_ENV: &str = "QNE_TEST_KILL_AT";
 const READY: &str = "worker-ready";
 
-/// The throwaway key is handed to the worker through an envelope file.
-fn key_for(path: &Path) -> DatabaseKey {
-    let dir = path.parent().unwrap();
-    qne_storage::RecoveryEnvelope::from_bytes(&std::fs::read(dir.join("envelope")).unwrap())
-        .unwrap()
-        .open("test")
-        .unwrap()
+fn open(dir: &Path) -> Profile {
+    Profile::open(dir, &[SCHEMA, EFFECTS]).unwrap()
 }
 
 fn claim_job(database: &Database, now: i64) -> Option<Lease> {
@@ -73,17 +69,19 @@ fn park() -> ! {
 #[test]
 #[ignore = "helper process for the crash tests"]
 fn worker() {
-    let Ok(path) = env::var(DATABASE_ENV) else {
+    let Ok(dir) = env::var(PROFILE_ENV) else {
         return;
     };
     let kill_at = env::var(KILL_AT_ENV).unwrap();
-    let path = Path::new(&path);
-    let database = Database::open(path, &key_for(path), &[SCHEMA, EFFECTS]).unwrap();
-    let lease = claim_job(&database, 0).unwrap();
-    publish_workout(&database);
+    let dir = Path::new(&dir);
+    let generation = std::fs::read_to_string(dir.join("CURRENT")).unwrap();
+    let wal = dir.join(generation).join("qne.db-wal");
+    let profile = open(dir);
+    let database = profile.database();
+    let lease = claim_job(database, 0).unwrap();
+    publish_workout(database);
 
-    deliver(&database, 0, "habit", Ok(()));
-    let wal = path.with_file_name("a.db-wal");
+    deliver(database, 0, "habit", Ok(()));
     let mid_effect = kill_at == "mid-effect";
     database
         .write(move |tx| {
@@ -115,7 +113,7 @@ fn worker() {
             )
         })
         .unwrap();
-    deliver(&database, 0, "timeline", Ok(()));
+    deliver(database, 0, "timeline", Ok(()));
     if kill_at == "before-complete" {
         park();
     }
@@ -126,13 +124,10 @@ fn worker() {
 
 fn crash_and_recover(kill_at: &str, delivered_before_crash: [i64; 3]) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("a.db");
-    let key = DatabaseKey::generate().unwrap();
-    let envelope = qne_storage::RecoveryEnvelope::seal(&key, "test").unwrap();
-    std::fs::write(dir.path().join("envelope"), envelope.to_bytes().unwrap()).unwrap();
-
-    let database = create(&path, &key);
-    let job = database
+    let path = dir.path().join("profile");
+    let profile = Profile::create(&path, "test", &[SCHEMA, EFFECTS]).unwrap();
+    let job = profile
+        .database()
         .write(|tx| {
             enqueue(
                 tx,
@@ -150,11 +145,12 @@ fn crash_and_recover(kill_at: &str, delivered_before_crash: [i64; 3]) {
             )
         })
         .unwrap();
-    drop(database);
+    // Releases the profile lock for the worker.
+    drop(profile);
 
     let mut child = Command::new(env::current_exe().unwrap())
         .args(["worker", "--exact", "--ignored", "--nocapture"])
-        .env(DATABASE_ENV, &path)
+        .env(PROFILE_ENV, &path)
         .env(KILL_AT_ENV, kill_at)
         .stdout(Stdio::piped())
         .spawn()
@@ -167,34 +163,35 @@ fn crash_and_recover(kill_at: &str, delivered_before_crash: [i64; 3]) {
     child.kill().unwrap();
     assert!(!child.wait().unwrap().success());
 
-    let database = Database::open(&path, &key, &[SCHEMA, EFFECTS]).unwrap();
+    let profile = open(&path);
+    let database = profile.database();
     let counts = |database: &Database| CONSUMERS.map(|consumer| effects(database, consumer));
-    assert_eq!(counts(&database), delivered_before_crash);
+    assert_eq!(counts(database), delivered_before_crash);
     let state = |database: &Database| database.read(|c| get(c, job)).unwrap().state;
-    assert_eq!(state(&database), JobState::Running);
+    assert_eq!(state(database), JobState::Running);
     assert!(
-        claim_job(&database, 0).is_none(),
+        claim_job(database, 0).is_none(),
         "the lease has not expired"
     );
 
     // Expiry requeues with backoff; after it the job is claimed again.
     let expired = LEASE.as_millis() as i64;
-    assert!(claim_job(&database, expired).is_none());
-    assert_eq!(state(&database), JobState::RetryScheduled);
+    assert!(claim_job(database, expired).is_none());
+    assert_eq!(state(database), JobState::RetryScheduled);
     let later = expired + Backoff::default().base.as_millis() as i64;
-    let lease = claim_job(&database, later).unwrap();
+    let lease = claim_job(database, later).unwrap();
 
-    publish_workout(&database);
+    publish_workout(database);
     for consumer in CONSUMERS {
-        while deliver(&database, later, consumer, Ok(())).is_some() {}
+        while deliver(database, later, consumer, Ok(())).is_some() {}
     }
     database
         .write(move |tx| complete(tx, &FixedClock(later), &lease))
         .unwrap();
 
-    assert_eq!(counts(&database), [1, 1, 1]);
-    assert_eq!(effects(&database, "filler"), 0);
-    assert_eq!(state(&database), JobState::Completed);
+    assert_eq!(counts(database), [1, 1, 1]);
+    assert_eq!(effects(database, "filler"), 0);
+    assert_eq!(state(database), JobState::Completed);
     database
         .read(|connection| {
             let check: String =
