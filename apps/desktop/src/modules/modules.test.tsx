@@ -10,6 +10,7 @@ const URL = "http://qne-module.test.one.i1.localhost/ui/index.html";
 let calls: [string, unknown][];
 let refuse: boolean;
 let listed: Partial<Module>;
+let clock = 1_000_000;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -179,15 +180,17 @@ test.each([
     await settle();
     return calls.at(-1)?.[1];
   };
-  now.mockReturnValue(1_000_000);
+  // The shell remembers its last input, so each case starts later than the one before.
+  clock += 100_000;
+  now.mockReturnValue(clock);
   expect(await acted()).toMatchObject({ acted: false });
   vi.stubGlobal("navigator", { ...navigator, userActivation: { isActive: true } });
   expect(await acted()).toMatchObject({ acted: true });
   act(() => void window.dispatchEvent(new Event(type)));
   expect(await acted()).toMatchObject({ acted: false });
-  now.mockReturnValue(1_005_000);
+  now.mockReturnValue(clock + 5000);
   expect(await acted()).toMatchObject({ acted: false });
-  now.mockReturnValue(1_005_300);
+  now.mockReturnValue(clock + 5300);
   expect(await acted()).toMatchObject({ acted: true });
 });
 
