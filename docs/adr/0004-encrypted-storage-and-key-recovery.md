@@ -27,19 +27,27 @@ Specification sections 12, 57 and 59 require SQLCipher through `rusqlite` on Win
 - Each profile has a random 256-bit key passed to SQLCipher as a raw key, so no passphrase derivation runs on open.
 - WAL, `synchronous=FULL` (the job queue must not lose a committed row on power loss), foreign keys on, 5 s busy timeout.
 - One writer thread behind a bounded channel; four read-only connections.
-- Migrations are versioned per table owner and applied in one transaction. A database with a newer or unknown owner version is refused before anything changes.
+- Migrations are versioned per table owner and applied in one transaction. A database with a newer or unknown owner version is refused before anything changes. Foreign keys are off while migrating, so that rebuilding a parent table does not cascade into its children; `foreign_key_check` must pass before the commit.
 - Daily key: the database key protected by DPAPI for the current Windows user.
 - Recovery: the same key sealed with XChaCha20-Poly1305 under an Argon2id key (64 MiB, 3 passes, 1 lane) from a passphrase. The JSON envelope records its version, algorithms and parameters.
 - A profile is a directory holding generations and a `CURRENT` pointer. Creation and restore build a complete generation and then replace the pointer with one rename. Replaced generations are kept.
+- The database keeps a copy of the recovery envelope. The copy is used instead of a hash: it needs no further dependency, and it allows repair. If `key.recovery` is missing or differs, the profile still opens with DPAPI, `recovery_intact` returns false and `backup` fails with `RecoveryDamaged` until `repair_recovery` rewrites the file. With DPAPI also lost, a damaged file cannot be recovered from, because the copy is inside the database it would unlock.
+- `create` refuses a directory that has generations but no `CURRENT` (`OrphanedData`). A process killed during the first creation leaves such a directory, which needs a deliberate cleanup.
+- Restore refuses a source that has a non-empty write-ahead log or journal: copying only the database file would drop the data in it.
 - A backup is a directory: a snapshot made with the SQLite online backup API, and the recovery envelope. Restoring it needs the passphrase, not the original machine. It is staged, checked (`cipher_integrity_check`, `integrity_check`, `foreign_key_check`, schema versions) and only then activated.
 
 ## Turkish full-text search
 
 FTS5 `unicode61` folds case and diacritics, so `cicekci` finds `çiçekçi` and `İSTANBUL` finds `İstanbul`. It does not apply Turkish casing: dotless `ı` is its own letter and `I` folds to `i`. So `IŞIK` does not find `ışık`, and `ısparta` does not find `ISPARTA`. Before search is a user feature, index and query a normalized column (for example mapping `ı`, `I` and `İ` to `i`, which trades precision for recall). Not implemented.
 
+## Open for the owner
+
+- A minimum length or other rules for the recovery passphrase. None is chosen; only an empty one is refused.
+- Whether a user may create a profile without a recovery passphrase.
+
 ## Consequences and limits
 
-- Creating a profile requires a recovery passphrase. Without it and without DPAPI the data cannot be recovered. Whether the product may let a user skip it, and the passphrase rules, are not decided; only an empty one is refused.
+- Creating a profile requires a recovery passphrase. Without it and without DPAPI the data cannot be recovered.
 - Changing the passphrase and rotating the database key are not implemented. A backup opens with the passphrase in force when it was made.
 - Encryption covers the database and its WAL. Media files are not covered by this work.
 - Page-level authentication detects altered pages, not replacement of the whole database by an older valid copy.
