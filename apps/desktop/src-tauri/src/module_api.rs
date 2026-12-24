@@ -2,8 +2,6 @@
 //! number of the opening it came from, and the answer depends on that module's manifest.
 #![allow(unsafe_code)]
 
-use std::time::Duration;
-
 use qne_core::manifest::{Capability, PermissionRequest};
 use serde_json::{Value, json};
 use tauri::{State, WebviewWindow};
@@ -36,8 +34,7 @@ struct WriteText {
 /// What a module may do, after its permission has been checked.
 enum Call {
     WriteText(String),
-    /// With the hosts that the module may reach.
-    Fetch(network::Request, Vec<String>),
+    Fetch(network::Request),
 }
 
 /// Answers one message of a module. An error means that the module breaks the rules of the
@@ -55,11 +52,7 @@ pub async fn call_module_api(
     let (id, call) = read(&message, &modules.permissions(instance))?;
     let result = match call {
         Ok(Call::WriteText(text)) => copy(&window, text, acted).await.map(|()| Value::Null),
-        Ok(Call::Fetch(request, hosts)) => tokio::select! {
-            response = network.fetch(request, &hosts) => response.map(|response| json!(response)),
-            // Closing a module ends what it was doing.
-            () = closed(&modules, instance) => Err("failed"),
-        },
+        Ok(Call::Fetch(request)) => fetch(&modules, &network, instance, request).await,
         Err(error) => Err(error),
     };
     Ok(match result {
@@ -84,7 +77,7 @@ fn read(
         }
         "network.fetch" => {
             let request = serde_json::from_value(args).map_err(|_| "malformed")?;
-            granted(Capability::NetworkFetch).map(|p| Call::Fetch(request, p.hosts.clone()))
+            granted(Capability::NetworkFetch).map(|_| Call::Fetch(request))
         }
         // Not a reason to close it: a newer Qne may know the call.
         _ => return Ok((id, Err("unknown"))),
@@ -92,9 +85,16 @@ fn read(
     Ok((id, call.ok_or("denied")))
 }
 
-async fn closed(modules: &Modules, instance: u64) {
-    while modules.is_current(instance) {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+async fn fetch(
+    modules: &Modules,
+    network: &Network,
+    instance: u64,
+    request: network::Request,
+) -> Result<Value, &'static str> {
+    let grant = modules.network(instance).ok_or("denied")?;
+    match network.fetch(request, &grant).await {
+        Ok(response) => Ok(json!(response)),
+        Err(failure) => Err(failure.code()),
     }
 }
 
@@ -159,7 +159,7 @@ mod tests {
         let (id, call) = read(WRITE, &[fetch.clone(), write.clone()]).unwrap();
         assert!(id == 7 && matches!(call, Ok(Call::WriteText(text)) if text == "hi"));
         let (id, call) = read(FETCH, &[write.clone(), fetch.clone()]).unwrap();
-        assert!(id == 8 && matches!(call, Ok(Call::Fetch(_, hosts)) if hosts == ["a.com"]));
+        assert!(id == 8 && matches!(call, Ok(Call::Fetch(_))));
         for (message, others) in [
             (WRITE, vec![]),
             (WRITE, vec![read_clipboard.clone(), fetch]),

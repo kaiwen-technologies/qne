@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { connect, run, targets, temporaryDirectory, until } from "./app.mjs";
+import { serveHttps } from "./https-server.mjs";
 import { Registry } from "./registry.mjs";
 
 const exe = process.argv[2];
@@ -90,6 +91,90 @@ const scenarios = {
       const { act, openAndRead } = drive(shell, port + 20);
       await act("Install test.one", "status", "was installed");
       assert.equal(await openAndRead("Test one", ONE), "1.1.0");
+    });
+  },
+
+  /** From the question before installing to the server, and every way to end a request. */
+  async network(port) {
+    const host = "qne-test.invalid";
+    const { requests, env: network } = await serveHttps(host);
+    const { registry, env } = prepare();
+    const permissions = [
+      { capability: "network.fetch", reasonKey: "permission.network", hosts: [host] },
+    ];
+    const script = `qne.fetch("https://${host}/start", { method: "POST", body: "nobody clicked" });`;
+    registry.add("test.net", "1.0.0", { script, manifest: { permissions } });
+    registry.publish();
+    await run(exe, port, { ...env, ...network }, async (shell) => {
+      const { press, act, openAndRead, leave } = drive(shell, port);
+      const invoke = (command, args = {}) =>
+        shell.evaluate(`window.__TAURI_INTERNALS__.invoke("${command}", ${JSON.stringify(args)})`);
+      const allow = (allowed) => invoke("allow_network", { id: "test.net", allowed });
+      const count = (path) => requests.filter((request) => request.path === path).length;
+      const module = () => connect(port, "iframe", "qne-module.test.net.i");
+      const fetched = (path) =>
+        `qne.fetch("https://${host}${path}").then((r) => r.text(), (error) => error.code)`;
+      /** Starts a request that the server never answers. */
+      const hold = async (frame) => {
+        const before = count("/hold");
+        await frame.evaluate(
+          `void ${fetched("/hold")}.then((result) => { globalThis.held = result; })`,
+        );
+        await until("the server has the request", () => count("/hold") === before + 1);
+        return requests.at(-1);
+      };
+      const ended = (request) => until("the connection is closed", () => request.closed, 5000);
+
+      const asked = `Asks for: connecting to the internet (${host})`;
+      await until("the host is shown before installing", () =>
+        shell.evaluate(`document.body.textContent.includes(${JSON.stringify(asked)})`),
+      );
+      await act("Install test.net", "status", "was installed");
+      assert.equal(requests.length, 0, "installing connects to nothing");
+
+      // Allowed by the permission, and what the user has to know about it.
+      await openAndRead("Test net", "test.net");
+      await until("the module sends without a click", () => count("/start") === 1);
+      assert.equal(requests[0].body, "nobody clicked");
+      assert.equal(await shell.evaluate("navigator.userActivation.hasBeenActive"), false);
+
+      let request = await hold(await module());
+      await leave();
+      await ended(request);
+
+      await press("Test net");
+      let frame = await until("it is open again", module);
+      await until("it has loaded", () => frame.evaluate("typeof qne === 'object'"));
+      assert.equal(await frame.evaluate("typeof globalThis.held"), "undefined");
+      request = await hold(frame);
+      await allow(false);
+      await ended(request);
+      await until("the module is told", async () => (await frame.evaluate("held")) === "denied");
+      const before = requests.length;
+      assert.equal(await frame.evaluate(fetched("/new")), "denied");
+      await leave();
+      await press("Test net");
+      frame = await until("it is open without the network", module);
+      await until("it has loaded", () => frame.evaluate("typeof qne === 'object'"));
+      assert.equal(await frame.evaluate(fetched("/new")), "denied", "opening it changes nothing");
+      assert.equal(requests.length, before, "nothing reached the server");
+      await allow(true);
+      assert.equal(await frame.evaluate(fetched("/new?secret")), "hi");
+
+      const access = await invoke("network_access", { id: "test.net" });
+      assert.deepEqual([access.hosts, access.allowed], [[host], true]);
+      const outcomes = access.records.map(({ outcome }) => outcome.Ok ?? outcome.Err);
+      assert.equal(outcomes.filter((outcome) => outcome === "ended").length, 2);
+      assert.equal(outcomes.at(-1), 200);
+      assert.ok(!JSON.stringify(access).includes("secret"), "without the path");
+      assert.equal(await invoke("network_access", { id: "test.one" }), null);
+
+      // The catalog withdraws the module while it is open.
+      request = await hold(frame);
+      registry.publish({ revocations: [["test.net", "=1.0.0"]] });
+      await invoke("check_updates");
+      await ended(request);
+      assert.equal(await frame.evaluate(fetched("/new")), "denied");
     });
   },
 

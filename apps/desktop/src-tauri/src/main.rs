@@ -7,6 +7,7 @@ mod module_api;
 mod modules;
 mod network;
 mod preferences;
+mod server_trust;
 mod shell_window;
 mod single_instance;
 
@@ -40,6 +41,19 @@ fn modules() -> std::io::Result<modules::Modules> {
 }
 
 #[cfg(feature = "dev-modules")]
+fn network() -> Result<network::Network, Box<dyn std::error::Error>> {
+    match std::env::var("QNE_DEV_NETWORK") {
+        Ok(target) => network::Network::for_development(&target),
+        Err(_) => Ok(network::Network::default()),
+    }
+}
+
+#[cfg(not(feature = "dev-modules"))]
+fn network() -> Result<network::Network, Box<dyn std::error::Error>> {
+    Ok(network::Network::default())
+}
+
+#[cfg(feature = "dev-modules")]
 fn registry() -> std::io::Result<Option<library::Registry>> {
     let Some(directory) = std::env::var_os("QNE_DEV_STORE").map(PathBuf::from) else {
         return Ok(None);
@@ -61,6 +75,8 @@ fn main() {
             modules::open_module,
             modules::close_module,
             module_api::call_module_api,
+            network::network_access,
+            network::allow_network,
             library::list_modules,
             library::check_updates,
             library::install_module,
@@ -85,7 +101,7 @@ fn main() {
             app.manage(preferences::Directory(directory));
             app.manage(modules);
             app.manage(library);
-            app.manage(network::Network::default());
+            app.manage(network()?);
             app.manage(memory_guard::Guard::default());
             shell_window::open(app, data)?;
             // Only now, so that a call that came earlier finds a window.

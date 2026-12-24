@@ -22,6 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = "2"
 tokio = { version = "1", features = ["macros", "net", "sync", "time"] }
+tokio-util = "0.7"
 # Both must stay the versions that Tauri uses.
 webview2-com = "0.39"
 webpki-roots = "1"
@@ -30,6 +31,7 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_System_JobObjects",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",

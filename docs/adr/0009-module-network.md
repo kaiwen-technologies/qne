@@ -1,37 +1,89 @@
 # ADR-0009: Network access for modules
 
-Status: Proposed.
+Status: Proposed. The owner agrees with the architecture in principle (2026-12-24) and decides on the merge separately.
 
 ## Context
 
-A module's frame has no network at all (ADR-0007). Many useful modules need some. The manifest already lists exact host names with `network.fetch` (ADR-0002), and the user sees them before installing.
+A module's frame has no network at all (ADR-0007). Many useful modules need some. The manifest already lists exact host names with `network.fetch` (ADR-0002).
 
 ## Decision
 
-1. **`qne.fetch(url, { method, headers, body })`**, a call of the module interface (ADR-0008). It resolves to a browser `Response`. Rust makes the request; the frame stays without a network.
-2. **Only HTTPS, on the standard port, to a host in the manifest.** The match is exact, without subdomains.
-3. **Only public addresses.** Rust looks the host up, drops addresses of the user's own network and computer, and connects to the very addresses it checked. Otherwise the owner of a listed host could point it at the user's router. Devices that have a public address, as with IPv6, cannot be told apart; they could only be sent a TLS greeting, since they have no certificate for the host.
-4. **Redirects are not followed.** The module gets the answer and may call again, which is checked again.
-5. **Nothing about the user is added.** No cookies are kept or handed over, and the user agent is only `Qne`. A module cannot set headers that say who asks or how the connection works, such as `Host`, `Cookie` or `Origin`.
-6. **Limits:** four requests at once for all of Qne, 30 seconds each including the wait for a turn, 1 MB per answer, 64 KB per request. Closing the module ends its requests.
+`qne.fetch(url, { method, headers, body })` is a call of the module interface (ADR-0008) and resolves to a browser `Response`. Rust makes the request; the frame stays without a network. HTTP is done by `reqwest`, which the specification names, and TLS by `rustls`.
 
-A failed call has the code `denied` (host or address form not allowed), `invalid` (address, method or header), `too-long` or `failed`. The module is not told why a request failed, because that could describe the user's network.
+A failed call has the code `denied` (address not allowed, permission taken away, or module closed), `invalid` (address, method or header), `busy` (too many requests waiting), `too-long` or `failed`. The module is not told why a request failed, because that could describe the user's network.
 
-HTTP is done by `reqwest`, which the specification names, with `rustls`. It trusts Mozilla's list of authorities, which is part of Qne, and those in Windows, which a company or a virus scanner may have added.
+## Security controls in place
+
+**Where a module can connect**
+
+- Only HTTPS, on the standard port, to a host in its manifest. The match is exact, without subdomains.
+- Rust looks the host up, drops private and special addresses, and connects to the very addresses it checked. So the owner of a host cannot point it at the user's router or computer.
+- Redirects are not followed. The module gets the answer and may call again, which is checked again. System proxies are not used, because a proxy would look the host up itself.
+
+**What is sent**
+
+- No cookies are kept or handed over, and the user agent is only `Qne`. A module cannot set headers that say who asks or how the connection works, such as `Host`, `Cookie` or `Origin`.
+- Every request has a connection of its own, which closes with it. Two modules never share one.
+
+**How long the permission lasts**
+
+- Identity, manifest and permission are read in one step for each request, and the request is bound to them. It ends, and its connection closes, when the module is closed, the window's page is reloaded, the catalog withdraws the module, or the permission is taken away.
+- That binding is never renewed. A request from before does not come back when the module is opened again or the permission is given back.
+- What a server has already received cannot be taken back.
+
+**How much a module can use**
+
+| Limit | One module | All modules |
+|---|---|---|
+| Connections at once | 4 | 12 |
+| Requests waiting for one | 16, more fail with `busy` | |
+| Time, including the wait | 30 seconds | |
+| Request | 64 KB | |
+| Answer | 1 MB | |
+| Calls | 10 in two seconds, and the module is closed at 20 | |
+
+The limits belong to the module, so opening it again does not reset them. Three modules together can still use all connections; a fourth then waits at most until their requests time out.
+
+## Which servers are trusted
+
+A certificate must pass both steps. Neither uses the network.
+
+1. **`rustls` checks the chain** up to an authority that is on Mozilla's list, which is part of Qne, or among those that Windows trusts for servers.
+2. **Windows can veto.** It judges the same certificates from what it has on the computer, and the connection fails if it finds one that is explicitly distrusted or known to be revoked, or if it cannot judge. That Windows does not know an authority is no veto, because Windows loads many of them only when they are first needed.
+
+What follows from joining both lists:
+
+- **More authorities are trusted than by Windows or Firefox alone.** One that either of them accepts is enough. A mistake of any of them affects every module.
+- **Authorities added to Windows count.** Companies and virus scanners use this to read traffic, and can read that of modules as well. So can any program that gets the user to accept an authority.
+- **Distrust in Windows wins for certificates in its store of untrusted certificates**, also over Mozilla's list. This is tested for an authority and for a server's certificate. Microsoft's own list of untrusted certificates should count the same way, but that is not tested. Windows builds its own path, so if a certificate has several, it may not judge the one that `rustls` used.
+- **Partial distrust is not recognised**, such as Microsoft's or Mozilla's rules that an authority counts only for certificates issued before some date.
+- Mozilla's list is as old as the Qne version.
+
+## Risks accepted with this decision
+
+- **A module can send whatever it knows to its hosts at any time, without a click.** That is what the permission means, and a test shows it. Today a module knows what the user enters in it, the theme and the language.
+- **Revocation is not checked.** Only revocations that Windows already has on the computer are noticed. Someone who has stolen the key of a listed host's certificate and can get into the connection can pose as that host until the certificate expires, even if it was revoked long ago. An online check would tell others which hosts are used, and would let certificates choose addresses that Qne calls.
+- **The hosts learn the user's IP address**, as with any website. What they do with the data is outside Qne's control.
+- **Public addresses in the user's own network**, as with IPv6, cannot be told apart. Such a device can be sent a TLS greeting but no request, unless it has a trusted certificate for the host.
+- **The user sees the hosts before installing**, and new ones before an update. After that there is no place yet that shows them.
+- Servers that leave out an intermediate certificate, and networks that allow only a proxy, do not work.
+- Text only. Bytes that are not UTF-8 are replaced.
+
+## Left for later
+
+- **An interface to take the permission away and to see what a module did.** The contract is there, and works for the shell only:
+  - `network_access(id)` returns the hosts, whether the module may use them, and its last 100 requests with host, method, time, duration, body sizes and outcome. Path, headers and content are left out, because they can hold secrets. Requests that Qne refuses before they start are not recorded.
+  - `allow_network(id, allowed)` takes the network away from a module, also while it is open, or gives it back.
+  - Both last until Qne ends. **The choice must be stored before an interface offers it**, or the network would silently return after a restart. A choice per host can be added as a further argument.
+- Revocation without the online check, for example with Mozilla's compressed lists.
+- A limit on the amount of data per day, proxies, and binary content.
 
 ## Alternatives
 
 - **Opening the frame's CSP for the listed hosts:** the browser would send cookies of its own, follow redirects, and reach private addresses, and the dead proxy of ADR-0007 would have to go.
 - **Windows' own TLS**, also through `rustls-platform-verifier`: to check a certificate, Windows fetches the address that the certificate names for its issuer. A listed host could thereby make Windows send a GET request to any address, also on the user's network. A test shows this.
-
-## Consequences
-
-- A module with this permission can send whatever it knows to its hosts at any time, without a click. That is what the permission means. Today a module knows only what the user enters in it, the theme and the language.
-- The hosts learn the user's IP address, as with any website.
-- Revoked certificates are not recognised, and servers that leave out an intermediate certificate do not work, because both would need such a fetch. Mozilla's list is only as new as Qne, and an authority on it stays trusted even if Windows or the user has distrusted it.
-- System proxies are not used, because a proxy would look the host up itself, past the check. Networks that allow only a proxy do not work yet.
-- Text only. Bytes that are not UTF-8 are replaced.
-- Requests are not shown to the user yet.
+- **Only the list in Windows, without fetching:** sites would fail whose authority this computer has not needed before.
+- **Only Mozilla's list:** modules would not work behind a company's or virus scanner's inspection.
 
 ## Reversal
 

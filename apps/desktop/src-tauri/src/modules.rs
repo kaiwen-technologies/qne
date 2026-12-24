@@ -4,7 +4,7 @@
 //! host name the shell was given for it, never from anything the module says.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -13,12 +13,13 @@ use std::{
 
 use qne_core::{
     ModuleId,
-    manifest::{self, Manifest, PermissionRequest, is_safe_relative_path},
+    manifest::{self, Capability, Manifest, PermissionRequest, is_safe_relative_path},
 };
 use tauri::{
     AppHandle, Manager as _, Runtime, State, UriSchemeContext, UriSchemeResponder, WebviewWindow,
     http::{Method, Request, Response, StatusCode, header},
 };
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::memory_guard;
 
@@ -50,6 +51,16 @@ struct Instance {
     /// Start of the current window, and the requests in it.
     window: Instant,
     requests: u32,
+    /// Ends the network requests of this opening, also when it is dropped.
+    network: DropGuard,
+}
+
+/// What an opening may do on the network, until `ended`. It is never renewed: after the user takes
+/// the permission away and gives it back, or opens the module again, there is a new one.
+pub struct Grant {
+    pub module: ModuleId,
+    pub hosts: Vec<String>,
+    pub ended: CancellationToken,
 }
 
 #[derive(Debug, PartialEq)]
@@ -64,6 +75,8 @@ enum Access {
 struct Open {
     last: u64,
     modules: BTreeMap<u64, Instance>,
+    /// Modules that must not use the network, although their manifest asks for it.
+    offline: BTreeSet<ModuleId>,
 }
 
 #[derive(Default)]
@@ -75,7 +88,7 @@ pub struct Modules {
 #[derive(Debug, serde::Serialize)]
 pub struct Opened {
     /// Names this one opening, so that a late close cannot affect a newer one.
-    instance: u64,
+    pub instance: u64,
     url: String,
 }
 
@@ -111,7 +124,7 @@ impl Modules {
             .any(|instance| instance.id == *id)
     }
 
-    fn open(&self, id: &ModuleId) -> Option<Opened> {
+    pub fn open(&self, id: &ModuleId) -> Option<Opened> {
         let packages = self.packages();
         let package = packages.get(id)?;
         let mut open = self.lock();
@@ -121,6 +134,7 @@ impl Modules {
             id: id.clone(),
             window: Instant::now(),
             requests: 0,
+            network: CancellationToken::new().drop_guard(),
         };
         open.modules.insert(instance, opened);
         let entrypoint = package.manifest.runtime.entrypoint();
@@ -130,7 +144,7 @@ impl Modules {
         })
     }
 
-    fn close(&self, instance: u64) {
+    pub fn close(&self, instance: u64) {
         self.lock().modules.remove(&instance);
     }
 
@@ -149,6 +163,44 @@ impl Modules {
         let id = (self.lock().modules.get(&instance)).map(|instance| instance.id.clone());
         (id.and_then(|id| packages.get(&id)))
             .map_or_else(Vec::new, |package| package.manifest.permissions.clone())
+    }
+
+    /// Decided in one step, so that a module cannot be closed or lose the permission in between.
+    pub fn network(&self, instance: u64) -> Option<Grant> {
+        let packages = self.packages();
+        let open = self.lock();
+        let instance = open.modules.get(&instance)?;
+        let hosts = hosts(packages.get(&instance.id)?)?;
+        (!open.offline.contains(&instance.id)).then(|| Grant {
+            module: instance.id.clone(),
+            hosts: hosts.to_vec(),
+            ended: instance.network.token().clone(),
+        })
+    }
+
+    /// The hosts in the manifest of a module, and whether it may use them.
+    pub fn network_of(&self, id: &ModuleId) -> Option<(Vec<String>, bool)> {
+        let packages = self.packages();
+        let hosts = hosts(packages.get(id)?)?.to_vec();
+        Some((hosts, !self.lock().offline.contains(id)))
+    }
+
+    /// Takes the network away from a module, which ends its requests, or gives it back.
+    pub fn allow_network(&self, id: &ModuleId, allowed: bool) {
+        let mut open = self.lock();
+        if allowed {
+            open.offline.remove(id);
+        } else {
+            open.offline.insert(id.clone());
+            open.end_network(|other| other == id);
+        }
+    }
+
+    /// Replaces the modules that may run. Openings of the others lose the network at once.
+    pub fn publish(&self, runnable: BTreeMap<ModuleId, Package>) {
+        let mut packages = self.packages();
+        *packages = runnable;
+        self.lock().end_network(|id| !packages.contains_key(id));
     }
 
     pub fn close_all(&self) {
@@ -181,6 +233,21 @@ impl Modules {
     fn lock(&self) -> MutexGuard<'_, Open> {
         lock(&self.open)
     }
+}
+
+impl Open {
+    fn end_network(&mut self, of: impl Fn(&ModuleId) -> bool) {
+        for instance in self.modules.values_mut().filter(|i| of(&i.id)) {
+            // Dropping the old one ends its requests.
+            instance.network = CancellationToken::new().drop_guard();
+        }
+    }
+}
+
+fn hosts(package: &Package) -> Option<&[String]> {
+    let permissions = &package.manifest.permissions;
+    let network = (permissions.iter()).find(|p| p.capability == Capability::NetworkFetch)?;
+    Some(&network.hosts)
 }
 
 /// These maps stay consistent even if a holder panicked.
@@ -329,7 +396,7 @@ impl Package {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
@@ -352,6 +419,23 @@ mod tests {
         .unwrap();
         fs::write(directory.join("ui/index.html"), id).unwrap();
         fs::write(directory.join("ui/tool.exe"), "x").unwrap();
+    }
+
+    /// Modules that may reach `host`. The directory must outlive them.
+    pub fn with_network(ids: &[&str], host: &str) -> (tempfile::TempDir, Modules) {
+        let root = tempfile::tempdir().unwrap();
+        for id in ids {
+            write(root.path(), id, "isolated");
+            let file = root.path().join(id).join("manifest.json");
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+            manifest["permissions"] = serde_json::json!([
+                { "capability": "network.fetch", "reasonKey": "module.name", "hosts": [host] }
+            ]);
+            fs::write(file, manifest.to_string()).unwrap();
+        }
+        let modules = Modules::from_directory(root.path()).unwrap();
+        (root, modules)
     }
 
     fn get(modules: &Modules, uri: &str) -> (u16, String) {

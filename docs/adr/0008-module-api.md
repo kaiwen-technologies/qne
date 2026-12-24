@@ -18,7 +18,7 @@ A module runs in a sandboxed frame and cannot call the host (ADR-0007). To be us
 | `qne.ready`, `qne.context`, `qne.onContext(listener)` | none | Theme and language. The page also gets `lang`, `data-theme`, `color-scheme` and the colours `--qne-background`, `--qne-surface`, `--qne-foreground`, `--qne-muted`, `--qne-border`, `--qne-focus` |
 | `qne.clipboard.writeText(text)` | `clipboard.write` | Only within about five seconds after the user clicked or typed in the module, and while Qne's window is active |
 
-A failed call rejects with an error whose `code` is `denied`, `inactive`, `too-long`, `unknown` or `failed`.
+A failed call rejects with an error whose `code` is `denied`, `inactive`, `too-long`, `unknown` or `failed`. ADR-0009 adds `invalid` and `busy`.
 
 ## Alternatives
 

@@ -385,7 +385,7 @@ impl Store {
                 Err(error) => eprintln!("{id}: {error}"),
             }
         }
-        *modules.packages() = runnable;
+        modules.publish(runnable);
     }
 }
 
