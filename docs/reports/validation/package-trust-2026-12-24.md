@@ -8,9 +8,9 @@ Date: 2026-12-24. Crate: `crates/package-manager`. Machine: Windows 11, Rust 1.9
 |---|---|
 | `cargo fmt --all --check` | clean |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
-| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 60 |
+| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 69 |
 
-`qne-package-manager`: 60 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
+`qne-package-manager`: 69 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
 
 ## Required evidence
 
@@ -19,13 +19,13 @@ Date: 2026-12-24. Crate: `crates/package-manager`. Machine: Windows 11, Rust 1.9
 | Bad signature, thresholds, duplicate signatures and keys | `tests/trust.rs` |
 | Key rotation: old and new threshold, version step, restart | `root_rotation` |
 | Expiry, rollback, same version with other bytes | `tests/trust.rs` |
-| Stolen catalog key: floor reset on a new catalog role, kept otherwise, online and by app update | `replacing_the_catalog_keys_recovers_from_a_stolen_key`, `the_floor_follows_the_catalog_role` |
+| Stolen catalog key: floor reset only when every catalog key is replaced, online and by app update | `replacing_the_catalog_keys_recovers_from_a_stolen_key`, `the_floor_is_forgotten_only_when_every_catalog_key_is_replaced`, `a_surviving_key_cannot_replay_an_older_catalog` |
 | Process killed before and after the single write of a root rotation | `a_crash_during_rotation_keeps_root_and_floor_together` |
 | Revocation | `revoked_prerelease_and_unknown_releases_are_not_authorized` |
 | Hostile archives, built in the test | `tests/archive.rs`, `tests/store.rs` |
 | Crash injection | `tests/crash.rs` |
 | Failed writes | `disk_full_at_any_install_step`, `a_write_that_fails_keeps_the_old_version`, `a_failed_write_keeps_the_old_metadata` |
-| Shared vectors | `fixtures/trust/vectors.json`, 22 cases |
+| Shared vectors | `fixtures/trust/vectors.json`, 23 cases |
 
 ## Review of 53e23fa
 
@@ -40,20 +40,39 @@ The independent review found no P0 or P1. Its P2 and P3 findings are fixed, each
 | Directory entry could carry compressed bytes | rejected |
 | Unreadable cached catalog failed `open` | treated as absent, floor kept |
 
+## Re-review of 53e23fa..b118e84
+
+Five items, each with a regression that failed with its fix line reverted.
+
+| Item | Fix | Regression |
+|---|---|---|
+| A repair could overwrite the interrupted update's snapshot | numbered snapshots; cut-off ones are preserved and reported | `a_repair_never_touches_the_interrupted_updates_snapshot` |
+| Folders of a failed repair decided the data's version | the recorded version does; the abort removes its folder | `a_failed_repair_leaves_no_trace_of_its_version` |
+| Revocations were lost with the cached catalog | stored on their own | `revocations_outlive_the_catalog_that_listed_them` |
+| Any catalog role change reset the floor | only when no key survives | `a_surviving_key_cannot_replay_an_older_catalog` |
+| A revoked pending version could not be replaced | superseded, keeping the original snapshot | `a_revoked_pending_version_can_be_superseded` |
+
+`Migration` now keeps snapshots by number, and `recover` returns `Recovery { failed, preserved }`.
+
 ## Crash injection
 
-A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data, snapshot) with the complete old or complete new state. 52 injected crashes in package operations (the two of root rotation are listed above):
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 93 injected crashes:
 
 | Operation | Crashes | Expected result |
 |---|---|---|
-| First install | 13 | old before `active.json` is replaced, new from then on |
-| Update with data migration | 13 | same |
-| Confirm | 5 | old only if the journal was not written, else new |
-| Rollback of an update | 6 | same |
-| Rollback of a first install | 5 | same |
+| First install | 15 | old before `active.json` is replaced, new from then on |
+| Update with data migration | 15 | same |
+| Superseding a revoked pending version | 16 | same |
+| Repair of a damaged module | 15 | same |
+| Confirm | 6 | old only if the journal was not written, else new |
+| Rollback of an update | 8 | same |
+| Rollback of a first install | 6 | same |
 | Uninstall | 5 | same |
+| Uninstall of a damaged module | 3 | same |
 | Delete data | 3 | same |
-| Second crash while undoing an update | 2 | old |
+| Recovery of a damaged journal | 1 | new |
+
+A further six kill the recovery of a half-finished update, supersede or repair a second time (expected: old), and two surround the single write of a root rotation.
 
 Steps: every temporary-file rename, staging, copy, each extracted file, journal, directory move, half-way through the migration hook, activation, cleanup, and each recovery stage.
 
@@ -61,7 +80,7 @@ Failpoints exist only in the test build (`cfg(test)`).
 
 ## Registry pipeline to client
 
-qne at `b75933b` (branch `feat/wp-00-package-trust`), qne-registry at `5f2a00c` (branch `feat/wp-00-pipeline`, clean tree), Node 22.16.0.
+qne at `f408de6` (branch `feat/wp-00-package-trust`), qne-registry at `5f2a00c` (branch `feat/wp-00-pipeline`, clean tree), Node 22.16.0.
 
 ```
 node <qne-registry>/tests/make-interop.js <empty-dir>
