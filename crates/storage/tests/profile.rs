@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -368,4 +369,96 @@ fn an_activation_that_fails_does_not_take_effect_later() {
     assert!(staged.activate().is_err());
     drop(open);
     assert_eq!(totals(&Profile::open(&dir, &[SCHEMA]).unwrap()), (1, 1));
+}
+
+#[test]
+fn a_damaged_pointer_is_typed_never_followed_and_can_be_restored_over() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    let backup = root.path().join("backup");
+    book(&Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap());
+    Profile::open(&dir, &[SCHEMA])
+        .unwrap()
+        .backup(&backup)
+        .unwrap();
+    // A working generation outside the profile directory, which must not be reachable.
+    let outside = root.path().join("outside");
+    drop(Profile::create(&outside, PASSPHRASE, &[SCHEMA]).unwrap());
+    let escape = format!(
+        "../outside/{}",
+        live_generation(&outside)
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+
+    for damaged in [
+        escape.as_bytes(),
+        b"",
+        b"gen-",
+        b"gen-0123456789abcdeF",
+        b"gen-0123456789abcdef\n",
+        b"\xff\xfe not UTF-8",
+    ] {
+        fs::write(dir.join("CURRENT"), damaged).unwrap();
+        for outcome in [
+            Profile::open(&dir, &[SCHEMA]),
+            Profile::recover(&dir, PASSPHRASE, &[SCHEMA]),
+        ] {
+            assert!(matches!(outcome, Err(Error::DamagedPointer)), "{damaged:?}");
+        }
+    }
+
+    Profile::stage_restore(&dir, &backup, PASSPHRASE, &[SCHEMA])
+        .unwrap()
+        .activate()
+        .unwrap();
+    assert_eq!(totals(&Profile::open(&dir, &[SCHEMA]).unwrap()), (1, 1));
+}
+
+#[test]
+fn only_leftovers_are_removed_and_a_leftover_in_use_does_not_stop_opening() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    drop(Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap());
+    let live = live_generation(&dir);
+    let leftover = dir.join("new-0123456789abcdef");
+    let superseded = dir.join("gen-0123456789abcdef");
+    let unrelated = dir.join("new-folder");
+    for path in [&leftover, &superseded, &unrelated] {
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("qne.db"), "x").unwrap();
+    }
+
+    // Nothing is removed when the profile does not open.
+    fs::write(dir.join("CURRENT"), "damaged").unwrap();
+    assert!(Profile::open(&dir, &[SCHEMA]).is_err());
+    assert!(leftover.exists());
+    fs::write(
+        dir.join("CURRENT"),
+        live.file_name().unwrap().to_str().unwrap(),
+    )
+    .unwrap();
+
+    // The pointer is fine but the live generation cannot be opened.
+    let os_key = live.join("key.dpapi");
+    let protected = fs::read(&os_key).unwrap();
+    flip_byte(&os_key, 40);
+    assert!(Profile::open(&dir, &[SCHEMA]).is_err());
+    assert!(leftover.exists());
+    fs::write(&os_key, protected).unwrap();
+
+    // Opened without sharing, so it cannot be deleted.
+    let held = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(leftover.join("qne.db"))
+        .unwrap();
+    drop(Profile::open(&dir, &[SCHEMA]).unwrap());
+    assert!(leftover.join("qne.db").exists());
+    drop(held);
+    drop(Profile::open(&dir, &[SCHEMA]).unwrap());
+    assert!(!leftover.exists());
+    assert!(superseded.exists() && unrelated.exists() && live.exists());
 }
