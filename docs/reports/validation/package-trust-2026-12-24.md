@@ -117,11 +117,21 @@ On `fix/wp-03-deletion-record`. Deleting no longer uses a journal: `deletion.jso
 | A retry with a lost index hid newer snapshots | the index is rebuilt from the whole list | `a_retried_deletion_with_a_lost_index_keeps_newer_snapshots_listed` |
 | Misplaced comment; partial files of an interrupted `preserve` | moved; stated in the `Migration` contract and ADR-0006 | documentation only |
 
-`no_crash_or_damage_completes_a_deletion_early_or_brings_data_back` kills the process at each step of a deletion (working hook, failing discard, retry, repeat over a damaged record), then damages or removes each record in turn and recovers with a working, non-discarding or non-listing hook. It requires that nothing remains unless a failure is reported, that neither a restore nor a plain or adopting install brings the data back, and that deleting again succeeds. Removing `deletion.json` itself is left out: it erases the request. Two records damaged at once were not tried.
+`no_crash_or_damage_completes_a_deletion_early_or_brings_data_back` kills the process at each step of a deletion (working hook, failing discard, retry, repeat over a damaged record), then damages or removes each record in turn and recovers with a working, non-discarding or non-listing hook. It requires that nothing remains unless a failure is reported, that neither a restore nor a plain or adopting install brings the data back, and that deleting again succeeds. As first written, its install check could not fail: the hook overwrote the state file that was compared, and it ran only after recovery had removed the folder; see the next section. Removing `deletion.json` itself is left out: it erases the request. Two records damaged at once were not tried.
 
 API additions: `keep_after_damaged_deletion`, `StoreError::DeletionUnverifiable`, `StoreError::NothingToResolve`, `DeletionIncomplete.data_remains`. A `DeleteData` journal from earlier development builds now reads as damaged; none was released.
 
 Results for this round replace the table at the top, for the two crates only: fmt clean; clippy `-D warnings` on `qne-core` and `qne-package-manager`, all targets, 0 findings; tests `qne-core` 7 + 4, `qne-package-manager` 118 passed, 1 ignored (3 to 8 minutes on this shared machine, most of it the crash and damage tests); registry interoperability at `5f2a00c` exit 0. The workspace-wide commands were not run.
+
+## Review of 37fab7f..4528da2
+
+| Finding | Fix | Regression |
+|---|---|---|
+| The sweep's "data came back" assertion could not fail | a hook whose migration keeps existing data; also checked before recovery | the sweep, with the `requested` refusal removed |
+| `keep_after_damaged_deletion` did not warn | rustdoc | documentation only |
+| A damaged record came to cover data written after the deletion | an install over an empty folder with no snapshot settles it; other cases documented in ADR-0006 | `a_new_install_over_nothing_settles_a_damaged_deletion_record`, `a_damaged_deletion_record_stays_while_snapshots_are_held` |
+| After a partial removal and `keep`, data passed as a known version | marked `Unknown` before removal | `data_left_by_a_partial_removal_is_unknown` |
+| `deletion.json` had no format number | format 1; newer is refused and left unchanged | `a_deletion_record_from_a_newer_app_is_left_alone` |
 
 ## Mutations
 
