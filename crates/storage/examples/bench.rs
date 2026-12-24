@@ -122,6 +122,18 @@ fn main() {
         });
         report("open + first read", mode, &opens);
 
+        // Reads, and when encrypted authenticates and decrypts, every page of the documents.
+        let scans = sample(20, || {
+            open(&path, encrypted)
+                .query_row(
+                    "SELECT count(*) FROM doc_content WHERE length(c0) > 0",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap();
+        });
+        report("scan 100k documents, new conn.", mode, &scans);
+
         let mut term = 0;
         let search = |connection: &Connection, term: usize| {
             let found = connection
