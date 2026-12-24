@@ -46,9 +46,15 @@ enum Op {
     AbandonInstall,
     /// A restore that fails before it touches anything.
     UnpreservableRestore,
+    /// Delete data with a snapshot the hook cannot discard.
+    StuckDelete,
+    /// Recovery finishing such a deletion once the hook works again.
+    RetryDelete,
+    /// Delete data when the index and the data record are damaged.
+    DeleteDamaged,
 }
 
-const OPS: [Op; 18] = [
+const OPS: [Op; 21] = [
     Op::FirstInstall,
     Op::Update,
     Op::Confirm,
@@ -67,18 +73,33 @@ const OPS: [Op; 18] = [
     Op::AbandonRollback,
     Op::AbandonInstall,
     Op::UnpreservableRestore,
+    Op::StuckDelete,
+    Op::RetryDelete,
+    Op::DeleteDamaged,
 ];
 
 const STUCK: Broken = Broken {
     preserve: false,
     migrate: true,
     restore: true,
+    discard: false,
+    list: false,
 };
 
 const UNPRESERVABLE: Broken = Broken {
     preserve: true,
     migrate: false,
     restore: false,
+    discard: false,
+    list: false,
+};
+
+const UNDISCARDABLE: Broken = Broken {
+    preserve: false,
+    migrate: false,
+    restore: false,
+    discard: true,
+    list: false,
 };
 
 fn spec(version: &str, schema: u32) -> Spec {
@@ -154,7 +175,19 @@ fn run(op: Op, dir: &Path) -> Result<(), StoreError> {
             );
             installed.map(drop)
         }
-        Op::AbandonRestore | Op::AbandonRollback | Op::AbandonInstall => store.abandon(&id),
+        Op::AbandonRestore | Op::AbandonRollback | Op::AbandonInstall => {
+            store.abandon(&id, &mut Broken { ..STUCK })
+        }
+        Op::StuckDelete => {
+            let result = store.delete_data(&id, &mut Broken { ..UNDISCARDABLE });
+            assert!(matches!(result, Err(StoreError::DeletionIncomplete { .. })));
+            Ok(())
+        }
+        Op::RetryDelete => {
+            assert!(store.recover(&mut Data)?.failed.is_empty());
+            Ok(())
+        }
+        Op::DeleteDamaged => store.delete_data(&id, &mut Data),
         Op::UnpreservableRestore => {
             let result = store.restore_preserved(&id, 2, &mut Broken { ..UNPRESERVABLE });
             assert!(result.is_err());
@@ -213,6 +246,9 @@ fn prepare(op: Op) -> tempfile::TempDir {
             | Op::AbandonRestore
             | Op::AbandonRollback
             | Op::UnpreservableRestore
+            | Op::StuckDelete
+            | Op::RetryDelete
+            | Op::DeleteDamaged
     ) {
         install(&mut store, path, "2.0.0").unwrap();
     }
@@ -229,15 +265,25 @@ fn prepare(op: Op) -> tempfile::TempDir {
     // A cut-off update, then uninstalled: its snapshot is preserved.
     if matches!(
         op,
-        Op::Restore | Op::Reinstall | Op::AbandonRestore | Op::UnpreservableRestore
+        Op::Restore
+            | Op::Reinstall
+            | Op::AbandonRestore
+            | Op::UnpreservableRestore
+            | Op::StuckDelete
+            | Op::RetryDelete
+            | Op::DeleteDamaged
     ) {
         fs::write(module_dir.join("journal.json"), "damaged").unwrap();
         store.recover(&mut Data).unwrap();
         store.uninstall(&id, &mut Data).unwrap();
     }
-    if op == Op::Reinstall {
+    if matches!(op, Op::Reinstall | Op::DeleteDamaged) {
         fs::write(module_dir.join("snapshots.json"), "damaged").unwrap();
         fs::write(module_dir.join("retained.json"), "damaged").unwrap();
+    }
+    if op == Op::RetryDelete {
+        let result = store.delete_data(&id, &mut Broken { ..UNDISCARDABLE });
+        assert!(result.is_err());
     }
     // Operations that a failing hook left unfinished.
     let mut stuck = Broken { ..STUCK };
@@ -328,7 +374,7 @@ fn observe(dir: &Path) -> String {
     let data = store.data_dir(&id);
     let record = |name: &str| fs::read_to_string(module.join(name)).ok();
     format!(
-        "{out} | journal={} data={:?} state={:?} snapshots={:?} held={} owner={:?}",
+        "{out} | journal={} data={:?} state={:?} snapshots={:?} held={} owner={:?} deletion={:?}",
         module.join("journal.json").exists(),
         data.exists(),
         fs::read_to_string(data.join(STATE)).ok(),
@@ -336,6 +382,7 @@ fn observe(dir: &Path) -> String {
         record("snapshots.json").unwrap_or_else(|| "[]".into()),
         // A record of no data says the same as no record.
         record("retained.json").filter(|r| !r.contains("\"absent\"")),
+        record("deletion.json"),
     )
 }
 
@@ -394,7 +441,7 @@ fn every_crash(op: Op, committed: impl Fn(&str, usize) -> bool) -> BTreeSet<&'st
     let (old, new) = {
         let dir = duplicate(&template);
         // Recovery rebuilds damaged bookkeeping, so that is what "old" means.
-        if op == Op::Reinstall {
+        if matches!(op, Op::Reinstall | Op::DeleteDamaged) {
             recover(dir.path());
         }
         let old = observe(dir.path());
@@ -501,8 +548,29 @@ fn uninstall() {
 #[test]
 fn delete_data() {
     let reached = every_crash(Op::DeleteData, journalled);
-    let expected = ["write.before-rename", "delete.journal", "delete.data"];
-    assert_eq!(reached, BTreeSet::from(expected));
+    assert_eq!(reached, BTreeSet::from(DELETE_STEPS));
+}
+
+const DELETE_STEPS: [&str; 4] = [
+    "write.before-rename",
+    "delete.journal",
+    "delete.marked",
+    "delete.data",
+];
+
+#[test]
+fn deleting_data_over_damaged_records() {
+    let reached = every_crash(Op::DeleteDamaged, journalled);
+    let mut expected = BTreeSet::from(DELETE_STEPS);
+    expected.insert("record.quarantined");
+    assert_eq!(reached, expected);
+}
+
+#[test]
+fn retrying_an_unfinished_deletion() {
+    // The next recovery finishes it wherever this one stopped.
+    let reached = every_crash(Op::RetryDelete, |_, _| true);
+    assert_eq!(reached, BTreeSet::from(["write.before-rename"]));
 }
 
 #[test]
@@ -564,19 +632,32 @@ fn reinstall_over_damaged_bookkeeping() {
 }
 
 /// The hook stays broken through every restart until the user gives up.
-fn every_crash_while_stuck(op: Op, hook: &Broken, abandons: bool) -> BTreeSet<&'static str> {
+/// `untouched(step, nth)` says whether nothing may have changed yet.
+fn every_crash_while_stuck(
+    op: Op,
+    hook: &Broken,
+    abandons: bool,
+    untouched: impl Fn(&str, usize) -> bool,
+) -> BTreeSet<&'static str> {
     let template = prepare(op);
     let recover = |dir: &Path| {
         let mut broken = Broken { ..*hook };
         store(dir).recover(&mut broken).unwrap();
-        if abandons && store(dir).abandon(&id(MODULE)).is_ok() {
+        if abandons && store(dir).abandon(&id(MODULE), &mut broken).is_ok() {
             store(dir).recover(&mut broken).unwrap();
         }
     };
-    let expected = {
+    let (old, new) = {
         let dir = duplicate(&template);
+        // An unfinished operation cannot be observed.
+        let journal = dir
+            .path()
+            .join("store/modules")
+            .join(MODULE)
+            .join("journal.json");
+        let old = (!journal.exists()).then(|| observe(dir.path()));
         run(op, dir.path()).unwrap();
-        observe(dir.path())
+        (old, observe(dir.path()))
     };
     let mut reached = BTreeSet::new();
     for step in STEPS {
@@ -587,9 +668,13 @@ fn every_crash_while_stuck(op: Op, hook: &Broken, abandons: bool) -> BTreeSet<&'
             }
             reached.insert(*step);
             recover(dir.path());
-            assert_eq!(observe(dir.path()), expected, "{op:?} {step} #{nth}");
+            let expected = match &old {
+                Some(old) if untouched(step, nth) => old,
+                _ => &new,
+            };
+            assert_eq!(&observe(dir.path()), expected, "{op:?} {step} #{nth}");
             recover(dir.path());
-            assert_eq!(observe(dir.path()), expected, "recovery is not idempotent");
+            assert_eq!(&observe(dir.path()), expected, "recovery is not idempotent");
         }
     }
     reached
@@ -597,18 +682,63 @@ fn every_crash_while_stuck(op: Op, hook: &Broken, abandons: bool) -> BTreeSet<&'
 
 #[test]
 fn abandoning_what_cannot_finish() {
-    for op in [Op::AbandonRestore, Op::AbandonRollback, Op::AbandonInstall] {
-        let reached = every_crash_while_stuck(op, &STUCK, true);
-        let expected = ["write.before-rename", "abandon.marked"];
-        assert_eq!(reached, BTreeSet::from(expected), "{op:?}");
+    // `abandon` first replays the unfinished operation up to where it fails.
+    let cases: [(Op, &[&str]); 3] = [
+        (Op::AbandonRestore, &["restore.journal", "restore.kept"]),
+        (Op::AbandonRollback, &["rollback.journal"]),
+        (Op::AbandonInstall, &[]),
+    ];
+    for (op, replayed) in cases {
+        let reached = every_crash_while_stuck(op, &STUCK, true, |_, _| false);
+        let mut expected = BTreeSet::from(["write.before-rename", "abandon.marked"]);
+        expected.extend(replayed);
+        assert_eq!(reached, expected, "{op:?}");
     }
 }
 
 #[test]
 fn dropping_a_restore_that_cannot_preserve() {
-    let reached = every_crash_while_stuck(Op::UnpreservableRestore, &UNPRESERVABLE, false);
+    let op = Op::UnpreservableRestore;
+    let reached = every_crash_while_stuck(op, &UNPRESERVABLE, false, |_, _| false);
     let expected = ["write.before-rename", "restore.journal", "restore.dropping"];
     assert_eq!(reached, BTreeSet::from(expected));
+}
+
+#[test]
+fn deleting_data_past_a_snapshot_that_cannot_be_discarded() {
+    let before_journal = |step: &str, nth| step == "write.before-rename" && nth == 1;
+    let reached = every_crash_while_stuck(Op::StuckDelete, &UNDISCARDABLE, false, before_journal);
+    assert_eq!(reached, BTreeSet::from(DELETE_STEPS));
+}
+
+/// Wherever the deletion stopped, the recovery that resumes it says the same.
+#[test]
+fn a_resumed_deletion_reports_what_is_left() {
+    let template = prepare(Op::StuckDelete);
+    for step in DELETE_STEPS {
+        for nth in 1.. {
+            let dir = duplicate(&template);
+            if !crash(Op::StuckDelete, step, nth, dir.path()) {
+                break;
+            }
+            let report = store(dir.path())
+                .recover(&mut Broken { ..UNDISCARDABLE })
+                .unwrap();
+            if step == "write.before-rename" && nth == 1 {
+                assert!(report.failed.is_empty());
+                continue;
+            }
+            assert!(
+                matches!(
+                    &report.failed[..],
+                    [(_, StoreError::DeletionIncomplete { leftovers, unlisted: false, .. })]
+                        if leftovers.len() == 1
+                ),
+                "{step} #{nth}: {:?}",
+                report.failed
+            );
+        }
+    }
 }
 
 #[test]

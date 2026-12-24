@@ -38,6 +38,7 @@ pub(crate) mod failpoints {
         "uninstall.retained",
         "uninstall.deactivated",
         "delete.journal",
+        "delete.marked",
         "delete.data",
         "record.quarantined",
         "restore.journal",
