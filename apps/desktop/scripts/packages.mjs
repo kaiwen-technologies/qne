@@ -149,7 +149,10 @@ const scenarios = {
       request = await hold(frame);
       await allow(false);
       await ended(request);
-      await until("the module is told", async () => (await frame.evaluate("held")) === "denied");
+      await until(
+        "the module is told",
+        async () => (await frame.evaluate("globalThis.held")) === "denied",
+      );
       const before = requests.length;
       assert.equal(await frame.evaluate(fetched("/new")), "denied");
       await leave();

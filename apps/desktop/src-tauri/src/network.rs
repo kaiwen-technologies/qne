@@ -6,7 +6,10 @@ use std::{
     error::Error,
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -92,7 +95,8 @@ pub struct Record {
     /// Milliseconds since 1970.
     started: u64,
     milliseconds: u64,
-    /// Bytes of the bodies.
+    /// Bytes of the bodies. The request counts from when it got a connection, even if it did not
+    /// leave completely.
     sent: usize,
     received: usize,
     /// The status of the answer, or why there was none.
@@ -180,20 +184,22 @@ impl Network {
             started: (SystemTime::now().duration_since(UNIX_EPOCH))
                 .map_or(0, |time| time.as_millis() as u64),
             milliseconds: 0,
-            sent: (request.body().and_then(|body| body.as_bytes())).map_or(0, <[u8]>::len),
+            sent: 0,
             received: 0,
             outcome: Err(Failure::Ended),
         };
         let started = Instant::now();
+        let sent = AtomicUsize::new(0);
         let result = tokio::select! {
             // First, so that an answer that comes at the same time does not count.
             biased;
             () = grant.ended.cancelled() => Err(Failure::Ended),
-            result = tokio::time::timeout(self.timeout, self.send(&usage, request)) => {
+            result = tokio::time::timeout(self.timeout, self.send(&usage, request, &sent)) => {
                 result.unwrap_or(Err(Failure::TimedOut))
             }
         };
         record.milliseconds = started.elapsed().as_millis() as u64;
+        record.sent = sent.into_inner();
         record.received = result.as_ref().map_or(0, |response| response.body.len());
         record.outcome = result
             .as_ref()
@@ -224,11 +230,18 @@ impl Network {
         client.as_ref()
     }
 
-    async fn send(&self, usage: &Usage, request: reqwest::Request) -> Result<Response, Failure> {
+    async fn send(
+        &self,
+        usage: &Usage,
+        request: reqwest::Request,
+        sent: &AtomicUsize,
+    ) -> Result<Response, Failure> {
         let client = self.client().ok_or(Failure::Failed)?;
         // First that of the module, so that it does not wait among all with everything it has.
         let _own = usage.slots.acquire().await.map_err(|_| Failure::Failed)?;
         let _slot = self.slots.acquire().await.map_err(|_| Failure::Failed)?;
+        let body = request.body().and_then(|body| body.as_bytes());
+        sent.store(body.map_or(0, <[u8]>::len), Ordering::Relaxed);
         let failed = |error: reqwest::Error| {
             eprintln!("a module's request failed: {}", error.without_url());
             Failure::Failed
@@ -459,7 +472,11 @@ pub mod tests {
     }
 
     /// Issues certificates that only the tests trust.
-    pub struct Authority(CertificateDer<'static>, Issuer<'static, KeyPair>);
+    pub struct Authority(
+        CertificateDer<'static>,
+        Issuer<'static, KeyPair>,
+        CertificateParams,
+    );
 
     impl Authority {
         pub fn new(name: &str) -> Self {
@@ -468,7 +485,14 @@ pub mod tests {
             params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
             params.distinguished_name.push(DnType::CommonName, name);
             let certificate = params.self_signed(&key).unwrap().der().clone();
-            Self(certificate, Issuer::new(params, key))
+            Self(certificate, Issuer::new(params.clone(), key), params)
+        }
+
+        /// For the same name and key.
+        pub fn another_certificate(&self) -> CertificateDer<'static> {
+            let mut params = self.2.clone();
+            params.serial_number = Some(42.into());
+            params.self_signed(self.1.key()).unwrap().der().clone()
         }
 
         pub fn certificate(&self) -> CertificateDer<'static> {
@@ -712,7 +736,7 @@ pub mod tests {
         let url = format!("https://localhost:{port}/").parse().unwrap();
         let (network, usage) = (Network::default(), Usage::default());
         let request = reqwest::Request::new(Method::GET, url);
-        let result = block(network.send(&usage, request));
+        let result = block(network.send(&usage, request, &AtomicUsize::new(0)));
         assert_eq!(result, Err(Failure::Failed));
         assert!(listener.accept().is_err(), "it was reached");
     }
@@ -920,14 +944,21 @@ pub mod tests {
 
     #[test]
     fn a_request_ends_in_time_also_while_it_waits() {
+        let body = || Request {
+            method: "POST".into(),
+            body: Some("hi".into()),
+            ..request(URL)
+        };
         let mut server = server(None);
         let network = Arc::get_mut(&mut server.network).unwrap();
         network.timeout = Duration::from_millis(300);
-        let result = block(server.network.fetch(request(URL), &grant("test.one")));
+        let result = block(server.network.fetch(body(), &grant("test.one")));
         assert_eq!(result, Err(Failure::TimedOut), "without an answer");
         Arc::get_mut(&mut server.network).unwrap().slots = Semaphore::new(0);
-        let result = block(server.network.fetch(request(URL), &grant("test.one")));
+        let result = block(server.network.fetch(body(), &grant("test.one")));
         assert_eq!(result, Err(Failure::TimedOut), "without a turn");
+        let records = server.network.records(&"test.one".parse().unwrap());
+        assert_eq!(records.iter().map(|r| r.sent).collect::<Vec<_>>(), [2, 0]);
         assert_eq!(Failure::TimedOut.code(), "failed");
     }
 

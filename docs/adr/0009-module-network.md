@@ -17,7 +17,7 @@ A failed call has the code `denied` (address not allowed, permission taken away,
 **Where a module can connect**
 
 - Only HTTPS, on the standard port, to a host in its manifest. The match is exact, without subdomains.
-- Rust looks the host up, drops private and special addresses, and connects to the very addresses it checked. So the owner of a host cannot point it at the user's router or computer.
+- Rust looks the host up, drops private and special addresses, and connects to the very addresses it checked. So the owner of a host cannot point it at a private address, such as that of most routers, or at a program that listens only on this computer. Public addresses in the user's own network are listed under the accepted risks.
 - Redirects are not followed. The module gets the answer and may call again, which is checked again. System proxies are not used, because a proxy would look the host up itself.
 
 **What is sent**
@@ -40,22 +40,24 @@ A failed call has the code `denied` (address not allowed, permission taken away,
 | Time, including the wait | 30 seconds | |
 | Request | 64 KB | |
 | Answer | 1 MB | |
-| Calls | 10 in two seconds, and the module is closed at 20 | |
+| Calls | 10 in two seconds, and the module is closed above 20, which includes its answers to Qne's regular question | |
 
 The limits belong to the module, so opening it again does not reset them. Three modules together can still use all connections; a fourth then waits at most until their requests time out.
 
 ## Which servers are trusted
 
-A certificate must pass both steps. Neither uses the network.
+A certificate must pass both steps. Neither is meant to use the network: `rustls` never does, and Windows is told not to. A test shows this for the address of an issuer. For revocation lists, online checks and updates of Windows' own lists it rests on Windows' documentation.
 
-1. **`rustls` checks the chain** up to an authority that is on Mozilla's list, which is part of Qne, or among those that Windows trusts for servers.
+1. **`rustls` checks the chain** up to an authority that is on Mozilla's list, which is part of Qne, or among those that Windows trusts for servers. An authority in Windows' store of untrusted certificates is left out, whichever list it is on.
 2. **Windows can veto.** It judges the same certificates from what it has on the computer, and the connection fails if it finds one that is explicitly distrusted or known to be revoked, or if it cannot judge. That Windows does not know an authority is no veto, because Windows loads many of them only when they are first needed.
 
 What follows from joining both lists:
 
 - **More authorities are trusted than by Windows or Firefox alone.** One that either of them accepts is enough. A mistake of any of them affects every module.
 - **Authorities added to Windows count.** Companies and virus scanners use this to read traffic, and can read that of modules as well. So can any program that gets the user to accept an authority.
-- **Distrust in Windows wins for certificates in its store of untrusted certificates**, also over Mozilla's list. This is tested for an authority and for a server's certificate. Microsoft's own list of untrusted certificates should count the same way, but that is not tested. Windows builds its own path, so if a certificate has several, it may not judge the one that `rustls` used.
+- **An authority or a server's certificate in Windows' store of untrusted certificates is refused**, also if Mozilla lists the authority or the server does not send it. The store is read for every connection. A test on CI shows both.
+- **Other distrust in Windows is noticed only in part.** Windows can judge only certificates that it has or that the server sends, and it builds its own path, which may differ from the one that `rustls` used. So a distrusted certificate in between can be missed. Microsoft's own list of untrusted certificates should count, but that is not tested.
+- **Removing an authority from Windows is not distrust.** If Mozilla lists it, it stays trusted. What Windows trusts is read once, before the first request.
 - **Partial distrust is not recognised**, such as Microsoft's or Mozilla's rules that an authority counts only for certificates issued before some date.
 - Mozilla's list is as old as the Qne version.
 
@@ -72,7 +74,7 @@ What follows from joining both lists:
 ## Left for later
 
 - **An interface to take the permission away and to see what a module did.** The contract is there, and works for the shell only:
-  - `network_access(id)` returns the hosts, whether the module may use them, and its last 100 requests with host, method, time, duration, body sizes and outcome. Path, headers and content are left out, because they can hold secrets. Requests that Qne refuses before they start are not recorded.
+  - `network_access(id)` returns the hosts, whether the module may use them, and its last 100 requests with host, method, time, duration, body sizes and outcome. Path, headers and content are left out, because they can hold secrets. Requests that Qne refuses before they start are not recorded. A module can push older entries out with many small requests, so this is no proof of what it did.
   - `allow_network(id, allowed)` takes the network away from a module, also while it is open, or gives it back.
   - Both last until Qne ends. **The choice must be stored before an interface offers it**, or the network would silently return after a restart. A choice per host can be added as a further argument.
 - Revocation without the online check, for example with Mozilla's compressed lists.

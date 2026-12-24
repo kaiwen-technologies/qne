@@ -12,7 +12,7 @@ use rustls::{
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     },
     crypto::CryptoProvider,
-    pki_types::{CertificateDer, ServerName, UnixTime},
+    pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime},
 };
 use schannel::{cert_context::ValidUses, cert_store::CertStore};
 use windows::{
@@ -59,17 +59,75 @@ fn windows_roots() -> io::Result<Vec<CertificateDer<'static>>> {
 /// Not Windows' own check alone: that fetches whatever address a certificate names for its issuer,
 /// also on the user's network. Told not to, it lacks authorities that it has not needed before.
 #[derive(Debug)]
-pub struct Verifier(Arc<WebPkiServerVerifier>);
+pub struct Verifier {
+    roots: Arc<RootCertStore>,
+    provider: Arc<CryptoProvider>,
+    usual: Arc<WebPkiServerVerifier>,
+}
 
 impl Verifier {
     pub fn new(
         roots: RootCertStore,
         provider: Arc<CryptoProvider>,
     ) -> Result<Self, rustls::client::VerifierBuilderError> {
-        WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
-            .build()
-            .map(Self)
+        let roots = Arc::new(roots);
+        let usual =
+            WebPkiServerVerifier::builder_with_provider(Arc::clone(&roots), Arc::clone(&provider))
+                .build()?;
+        Ok(Self {
+            roots,
+            provider,
+            usual,
+        })
     }
+
+    /// Without the authorities that Windows distrusts now. Windows itself cannot see that a chain
+    /// leads to one unless the server sends it, which servers need not do.
+    fn current(&self) -> Result<Arc<WebPkiServerVerifier>, rustls::Error> {
+        let distrusted = distrusted_by_windows().map_err(cannot_judge)?;
+        match without(&self.roots, distrusted) {
+            None => Ok(Arc::clone(&self.usual)),
+            Some(roots) => {
+                let provider = Arc::clone(&self.provider);
+                WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
+                    .build()
+                    .map_err(cannot_judge)
+            }
+        }
+    }
+}
+
+fn cannot_judge(error: impl std::fmt::Display) -> rustls::Error {
+    eprintln!("a server's certificate could not be judged: {error}");
+    CertificateError::ApplicationVerificationFailure.into()
+}
+
+/// The store of untrusted certificates, of this user and of the computer.
+fn distrusted_by_windows() -> io::Result<Vec<CertificateDer<'static>>> {
+    let store = CertStore::open_current_user("Disallowed")?;
+    Ok((store.certs())
+        .map(|certificate| certificate.to_der().to_vec().into())
+        .collect())
+}
+
+/// `roots` without `distrusted`, or None if none of them is in it. By name and key, because one
+/// authority can have several certificates.
+fn without(
+    roots: &RootCertStore,
+    distrusted: Vec<CertificateDer<'static>>,
+) -> Option<RootCertStore> {
+    let mut found = RootCertStore::empty();
+    found.add_parsable_certificates(distrusted);
+    let is_distrusted = |root: &TrustAnchor<'_>| {
+        found.roots.iter().any(|other| {
+            other.subject == root.subject
+                && other.subject_public_key_info == root.subject_public_key_info
+        })
+    };
+    (roots.roots.iter().any(is_distrusted)).then(|| {
+        let kept = roots.roots.iter().filter(|root| !is_distrusted(root));
+        RootCertStore::from_iter(kept.cloned())
+    })
 }
 
 impl ServerCertVerifier for Verifier {
@@ -81,7 +139,7 @@ impl ServerCertVerifier for Verifier {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        let verified = self.0.verify_server_cert(
+        let verified = self.current()?.verify_server_cert(
             end_entity,
             intermediates,
             server_name,
@@ -91,10 +149,7 @@ impl ServerCertVerifier for Verifier {
         match is_distrusted(end_entity, intermediates) {
             Ok(false) => Ok(verified),
             Ok(true) => Err(CertificateError::Revoked.into()),
-            Err(error) => {
-                eprintln!("Windows could not judge a certificate: {error}");
-                Err(CertificateError::ApplicationVerificationFailure.into())
-            }
+            Err(error) => Err(cannot_judge(error)),
         }
     }
 
@@ -104,7 +159,7 @@ impl ServerCertVerifier for Verifier {
         certificate: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        (self.0).verify_tls12_signature(message, certificate, signature)
+        (self.usual).verify_tls12_signature(message, certificate, signature)
     }
 
     fn verify_tls13_signature(
@@ -113,11 +168,11 @@ impl ServerCertVerifier for Verifier {
         certificate: &CertificateDer<'_>,
         signature: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        (self.0).verify_tls13_signature(message, certificate, signature)
+        (self.usual).verify_tls13_signature(message, certificate, signature)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.supported_verify_schemes()
+        self.usual.supported_verify_schemes()
     }
 }
 
@@ -229,6 +284,34 @@ mod tests {
         assert!(!is_distrusted(&leaf, &[authority.certificate()]).unwrap());
     }
 
+    #[test]
+    fn a_distrusted_authority_is_no_root_whichever_list_it_is_on() {
+        let (bad, good) = (Authority::new("Qne bad"), Authority::new("Qne good"));
+        let mut roots = RootCertStore::empty();
+        for authority in [&bad, &good] {
+            roots.add(authority.certificate()).unwrap();
+        }
+        assert!(without(&roots, Vec::new()).is_none());
+        let stranger = Authority::new("Qne stranger").certificate();
+        assert!(without(&roots, vec![stranger]).is_none());
+        // Another certificate of the same authority counts as well.
+        let left = without(&roots, vec![bad.another_certificate()]).unwrap();
+        assert_eq!(left.len(), 1);
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let verifier = Verifier::new(left, provider).unwrap();
+        let verify = |authority: &Authority| {
+            let (leaf, _) = authority.issue("a.com", None);
+            let name = "a.com".try_into().unwrap();
+            verifier.verify_server_cert(&leaf, &[], &name, &[], UnixTime::now())
+        };
+        assert!(verify(&good).is_ok());
+        let refused = verify(&bad).unwrap_err();
+        assert_eq!(refused, CertificateError::UnknownIssuer.into());
+        // One of Mozilla's, which has no certificate of its own in the list.
+        let mozilla = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        assert!(without(&mozilla, vec![good.certificate()]).is_none());
+    }
+
     /// Changes the certificates of the Windows account, so it runs on CI only.
     #[test]
     #[ignore = "changes the Windows account"]
@@ -246,13 +329,21 @@ mod tests {
         };
         assert_eq!(verify(&[]), Ok(()));
         let mut store = CertStore::open_current_user("Disallowed").unwrap();
-        for distrusted in [authority.certificate(), leaf.clone()] {
-            let context = CertContext::new(&distrusted).unwrap();
+        let mut while_distrusted = |certificate: &CertificateDer<'_>| {
+            let context = CertContext::new(certificate).unwrap();
             let added = store.add_cert(&context, CertAdd::Always).unwrap();
-            let result = verify(&[authority.certificate()]);
+            let results = (verify(&[]), verify(&[authority.certificate()]));
+            // Windows' own view, which needs the certificate.
+            let seen = is_distrusted(&leaf, &[authority.certificate()]);
             added.delete().unwrap();
-            assert_eq!(result, Err(CertificateError::Revoked.into()));
-        }
+            assert!(seen.unwrap());
+            results
+        };
+        let unknown = || Err(CertificateError::UnknownIssuer.into());
+        let of_authority = while_distrusted(&authority.certificate());
+        assert_eq!(of_authority, (unknown(), unknown()));
+        let revoked = || Err(CertificateError::Revoked.into());
+        assert_eq!(while_distrusted(&leaf), (revoked(), revoked()));
         assert_eq!(verify(&[authority.certificate()]), Ok(()));
     }
 }
