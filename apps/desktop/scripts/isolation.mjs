@@ -194,6 +194,8 @@ const scenarios = {
   requests: (port) => closes(port, "test.requests", "overloaded"),
   hung: (port) => closes(port, "test.hung", "stopped responding"),
   flood: (port) => closes(port, "test.flood", "overloaded"),
+  messages: (port) => closes(port, "test.messages", "overloaded"),
+  memory: (port) => closes(port, "test.memory", "overloaded"),
 };
 
 /**

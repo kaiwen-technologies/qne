@@ -21,7 +21,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 | Gate | State | Evidence | Remaining |
 |---|---|---|---|
-| G01 | evidence recorded | [Isolation report](../reports/validation/module-isolation-2026-12-24.md), [ADR-0007](../adr/0007-module-isolation.md), [WP-03](WP-03.md): automated attack suite | Memory exhaustion, DNS and GPU abuse untested; hot update in the app |
+| G01 | evidence recorded | [Isolation report](../reports/validation/module-isolation-2026-12-24.md), [ADR-0007](../adr/0007-module-isolation.md), [WP-03](WP-03.md): automated attack suite | DNS and GPU abuse untested; hot update in the app |
 | G02 | in progress | [Storage report](../reports/validation/storage-2026-12-24.md), [ADR-0004](../adr/0004-encrypted-storage-and-key-recovery.md) | Two review rounds fixed; the final crash-safe publication change was read by the lead agent only. Power loss, full disk, kills during migration or mid-copy; passphrase policy and change |
 | G03 | in progress | [Package trust report](../reports/validation/package-trust-2026-12-24.md), [ADR-0006](../adr/0006-package-trust-and-install.md) | The final AI recheck found nothing that blocks merging; a module whose data hook keeps failing in `discard` or `list` has no way out; a signed way to lift a revocation; fuzzing, power loss, concurrent processes |
 | G04 | in progress | Registry pull request 2: validators and a separate signing step | Upload, SBOM and provenance; the plan may not enforce branch and environment protection |

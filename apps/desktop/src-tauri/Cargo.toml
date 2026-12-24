@@ -16,8 +16,14 @@ qne-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = "2"
-# Must stay the version that Tauri uses.
+# Both must stay the versions that Tauri uses.
 webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod leave_key;
+mod memory_guard;
 mod modules;
 mod preferences;
 mod shell_window;
@@ -55,6 +56,7 @@ fn main() {
             };
             app.manage(preferences::Directory(directory));
             app.manage(modules()?);
+            app.manage(memory_guard::Guard::default());
             shell_window::open(app)?;
             Ok(())
         })
