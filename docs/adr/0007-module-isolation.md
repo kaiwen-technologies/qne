@@ -27,7 +27,7 @@ The `isolated` tier uses a **sandboxed iframe**, and every one of these layers i
 6. Every app command declared in the build manifest and granted per window label. Modules are granted none.
 7. Module traffic uses a `MessagePort` that the shell binds to an identity when it creates the frame. Window messages and claimed IDs are ignored.
 
-8. A memory limit enforced by the host, outside WebView2. While a module is open, the host ends its process if it uses more than 1 GB, or if WebView2's browser process grows by more than 256 MB within 30 seconds. It also ends a process that outlives its module by two seconds. (Added on 2026-12-24.) A module's messages queue up in the browser process, and so does the shell's request to remove the frame. On a slow machine a flood therefore kept its own frame alive and froze the window for more than a minute while the queue grew to 4.4 GB.
+8. Limits enforced by the host, outside WebView2. While a module is open, the host ends its process if it uses more than 1 GB, if WebView2's browser process grows by more than 256 MB within 30 seconds, or if the shell's page does not answer the host for four seconds. It also ends a process that outlives its module by two seconds. (Added on 2026-12-24.) A module's messages queue up in the browser process, and so does the shell's request to remove the frame. On a slow machine a flood therefore kept its own frame alive and froze the window for more than a minute while the queue grew to 4.4 GB.
 
 The shell unmounts a module that misses its heartbeat. The `trusted` tier stays reserved for packages marked official in signed metadata.
 

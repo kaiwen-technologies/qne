@@ -28,11 +28,17 @@ use windows::{
     Win32::{
         Foundation::HANDLE,
         System::{
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
+                JOBOBJECT_BASIC_LIMIT_INFORMATION, JobObjectBasicLimitInformation,
+                SetInformationJobObject,
+            },
             ProcessStatus::{
                 GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
             },
             Threading::{
-                OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+                BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS, OpenProcess,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE,
                 PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
             },
         },
@@ -69,6 +75,11 @@ struct Processes {
 }
 
 impl Guard {
+    /// Whether a process of an open module, or of one just closed, still runs.
+    pub fn has_modules(&self) -> bool {
+        (self.lock().renderers.values()).any(|(_, owner)| owner.is_some())
+    }
+
     fn lock(&self) -> MutexGuard<'_, Processes> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -91,8 +102,13 @@ impl Processes {
             }
         }
         // Without an open module it is a spare one, which the next module may get.
-        for (_, owner) in self.renderers.values_mut() {
-            *owner = owner.or(newest);
+        for (process, owner) in self.renderers.values_mut() {
+            if owner.is_none() && newest.is_some() {
+                *owner = newest;
+                if let Err(error) = process.yield_to_qne() {
+                    eprintln!("a module keeps its normal priority: {error}");
+                }
+            }
         }
     }
 
@@ -240,7 +256,10 @@ struct Process(Arc<OwnedHandle>);
 
 impl Process {
     fn open(id: u32) -> Option<Self> {
-        let rights = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
+        let rights = PROCESS_QUERY_LIMITED_INFORMATION
+            | PROCESS_TERMINATE
+            | PROCESS_SYNCHRONIZE
+            | PROCESS_SET_QUOTA;
         // SAFETY: the new handle is owned by nothing else.
         let handle =
             unsafe { OwnedHandle::from_raw_handle(OpenProcess(rights, false, id).ok()?.0) };
@@ -249,6 +268,38 @@ impl Process {
 
     fn handle(&self) -> HANDLE {
         HANDLE(self.0.as_raw_handle())
+    }
+
+    /// Lets Qne and WebView2 go first when the processor is busy. A job object, because the browser
+    /// process sets the priority of its renderers again and again, and a job overrules it.
+    fn yield_to_qne(&self) -> windows::core::Result<()> {
+        let which = std::env::var("QNE_X").unwrap_or_default();
+        if which == "0" {
+            return Ok(());
+        }
+        let limits = JOBOBJECT_BASIC_LIMIT_INFORMATION {
+            LimitFlags: JOB_OBJECT_LIMIT_PRIORITY_CLASS,
+            PriorityClass: if which == "i" {
+                IDLE_PRIORITY_CLASS.0
+            } else {
+                BELOW_NORMAL_PRIORITY_CLASS.0
+            },
+            ..Default::default()
+        };
+        let size = size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32;
+        // SAFETY: both handles are open, and Windows reads `size` bytes from `limits`. The job lives
+        // on after its handle is closed, for as long as it has a process.
+        unsafe {
+            let job = OwnedHandle::from_raw_handle(CreateJobObjectW(None, None)?.0);
+            let job = HANDLE(job.as_raw_handle());
+            SetInformationJobObject(
+                job,
+                JobObjectBasicLimitInformation,
+                (&raw const limits).cast(),
+                size,
+            )?;
+            AssignProcessToJobObject(job, self.handle())
+        }
     }
 
     /// Zero for a process that has ended.

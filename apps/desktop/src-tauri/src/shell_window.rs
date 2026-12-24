@@ -39,6 +39,7 @@ fn browser_args() -> String {
 }
 
 pub fn open(app: &App) -> tauri::Result<()> {
+    let handle = app.handle().clone();
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Qne")
         .inner_size(1100.0, 720.0)
@@ -53,8 +54,10 @@ pub fn open(app: &App) -> tauri::Result<()> {
             memory_guard::spare_all(&window);
         })
         .additional_browser_args(&browser_args())
-        .on_navigation(|url| {
-            url.host_str() == Some("tauri.localhost")
+        .on_navigation(move |url| {
+            // A reload may give the shell a module's process, and then neither could be ended.
+            let reload = handle.state::<memory_guard::Guard>().has_modules();
+            (url.host_str() == Some("tauri.localhost") && !reload)
                 || (tauri::is_dev() && url.host_str() == Some("127.0.0.1"))
         })
         .on_new_window(|_, _| NewWindowResponse::Deny)
