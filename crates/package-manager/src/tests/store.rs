@@ -446,19 +446,21 @@ fn a_failing_hook_blocks_only_its_module() {
     w.add(&Spec::new(B, "1.0.0"));
     w.add(&a("1.0.0"));
     w.install(&a("2.0.0")).unwrap();
-    let snapshot = w.store.data_dir(&id(A)).join(format!("{SNAPSHOT}-2"));
-    fs::remove_file(&snapshot).unwrap();
-    fs::create_dir(&snapshot).unwrap();
-    assert!(w.store.confirm(&id(A), &mut Data).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let trust = w.registry.trust(dir.path(), 1, &[]);
+    let mut stuck = Broken {
+        restore: true,
+        ..Broken::default()
+    };
+    assert!(w.store.rollback(&id(A), &trust, &mut stuck).is_err());
     assert!(matches!(
         w.store.active(&id(A)),
         Err(StoreError::RecoveryRequired(_))
     ));
-    assert_eq!(w.store.recover(&mut Data).unwrap().failed.len(), 1);
+    assert_eq!(w.store.recover(&mut stuck).unwrap().failed.len(), 1);
     assert_eq!(w.version(B).as_deref(), Some("1.0.0"));
-    fs::remove_dir(&snapshot).unwrap();
     assert!(w.store.recover(&mut Data).unwrap().failed.is_empty());
-    assert_eq!(w.version(A).as_deref(), Some("2.0.0"));
+    assert_eq!(w.version(A).as_deref(), Some("1.0.0"));
 }
 
 #[test]

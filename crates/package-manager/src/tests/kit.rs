@@ -375,10 +375,15 @@ pub struct Broken {
     pub preserve: bool,
     pub migrate: bool,
     pub restore: bool,
+    pub discard: bool,
+    pub list: bool,
 }
 
 impl Migration for Broken {
     fn list(&mut self, module: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>> {
+        if self.list {
+            return Err(io::Error::other("cannot list the snapshots"));
+        }
         Data.list(module, data_dir)
     }
     fn preserve(&mut self, step: &MigrationStep) -> io::Result<()> {
@@ -401,7 +406,59 @@ impl Migration for Broken {
         Data.restore(step)
     }
     fn discard(&mut self, step: &MigrationStep) -> io::Result<()> {
+        if self.discard {
+            return Err(io::Error::other("cannot remove the snapshot"));
+        }
         Data.discard(step)
+    }
+}
+
+/// Snapshots held outside the data folder, as a database would.
+pub struct External {
+    pub dir: std::path::PathBuf,
+    pub discard: bool,
+    pub list: bool,
+}
+
+impl External {
+    fn path(&self, step: &MigrationStep) -> std::path::PathBuf {
+        self.dir.join(step.snapshot.to_string())
+    }
+}
+
+impl Migration for External {
+    fn list(&mut self, _: &ModuleId, _: &Path) -> io::Result<Vec<u64>> {
+        if self.list {
+            return Err(io::Error::other("cannot list the snapshots"));
+        }
+        let mut found = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let name = entry?.file_name().into_string().unwrap_or_default();
+            found.extend(name.parse::<u64>().ok());
+        }
+        Ok(found)
+    }
+    fn preserve(&mut self, step: &MigrationStep) -> io::Result<()> {
+        let old = fs::read_to_string(step.data_dir.join(STATE)).unwrap_or_default();
+        fs::write(self.path(step), old)
+    }
+    fn migrate(&mut self, step: &MigrationStep) -> io::Result<()> {
+        self.preserve(step)?;
+        fs::write(step.data_dir.join(STATE), "private user data")
+    }
+    fn restore(&mut self, step: &MigrationStep) -> io::Result<()> {
+        match fs::read_to_string(self.path(step)) {
+            Ok(old) if old.is_empty() => crate::fsutil::remove_file(&step.data_dir.join(STATE)),
+            Ok(old) => fs::write(step.data_dir.join(STATE), old),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+    fn discard(&mut self, step: &MigrationStep) -> io::Result<()> {
+        if self.discard {
+            return Err(io::Error::other("cannot remove the snapshot"));
+        }
+        crate::fsutil::remove_file(&self.path(step))
     }
 }
 
