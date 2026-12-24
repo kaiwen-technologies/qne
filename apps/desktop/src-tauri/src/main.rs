@@ -76,7 +76,6 @@ fn main() {
                 None => app.path().app_local_data_dir()?,
             };
             let claim = single_instance::claim_or_exit(&directory)?;
-            claim.hold(app.handle().clone());
             let data = directory.clone();
             let modules = modules()?;
             let library = library::Library::open(registry()?, &directory.join("modules"), &modules);
@@ -85,6 +84,8 @@ fn main() {
             app.manage(library);
             app.manage(memory_guard::Guard::default());
             shell_window::open(app, data)?;
+            // Only now, so that a call that came earlier finds a window.
+            claim.hold(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())
