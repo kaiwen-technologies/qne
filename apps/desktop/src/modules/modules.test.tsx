@@ -5,7 +5,7 @@ import { App } from "../app";
 import i18n from "../i18n";
 import { DEFAULTS } from "../preferences";
 
-const URL = "http://qne-module.test.one.localhost/ui/index.html";
+const URL = "http://qne-module.test.one.i1.localhost/ui/index.html";
 let calls: [string, unknown][];
 let refuse: boolean;
 

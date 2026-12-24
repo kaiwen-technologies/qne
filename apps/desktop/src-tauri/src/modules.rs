@@ -20,8 +20,10 @@ use tauri::{
     http::{Method, Request, Response, StatusCode, header},
 };
 
-/// WebView2 serves a custom scheme from `http://<scheme>.<host>`. Tauri treats exactly
-/// `<scheme>.localhost` as its own, so a module ID always stands between the two.
+/// WebView2 serves a custom scheme from `http://<scheme>.<host>`, and Tauri treats exactly
+/// `<scheme>.localhost` as its own. Here the host is `<module>.i<instance>.localhost`: Chromium
+/// puts frames in one process if their last two labels are equal, so this gives every opening a
+/// process of its own. Otherwise a module could not be opened again while its last frame hangs.
 pub const SCHEME: &str = "qne-module";
 
 /// No network, inline script, eval, forms or nested frames.
@@ -122,7 +124,7 @@ impl Modules {
         let entrypoint = package.manifest.runtime.entrypoint();
         Some(Opened {
             instance,
-            url: format!("http://{SCHEME}.{id}.localhost/{entrypoint}"),
+            url: format!("http://{SCHEME}.{id}.i{instance}.localhost/{entrypoint}"),
         })
     }
 
@@ -136,19 +138,12 @@ impl Modules {
 
     /// Decides one file request to a module's host name.
     fn access(&self, host: &str, now: Instant) -> Access {
-        let id = host
-            .strip_suffix(".localhost")
-            .and_then(|id| id.parse().ok());
-        let Some(id): Option<ModuleId> = id else {
-            return Access::Closed;
-        };
-        let Some(package) = self.packages.get(&id) else {
+        let Some((id, number)) = parse_host(host) else {
             return Access::Closed;
         };
         let mut open = self.lock();
-        // The newest opening: an older one is only still here because its close is on the way.
-        let newest = open.modules.iter_mut().rev().find(|(_, i)| i.id == id);
-        let Some((&number, instance)) = newest else {
+        let instance = open.modules.get_mut(&number).filter(|i| i.id == id);
+        let (Some(instance), Some(package)) = (instance, self.packages.get(&id)) else {
             return Access::Closed;
         };
         if now.duration_since(instance.window) >= REQUEST_WINDOW {
@@ -157,7 +152,7 @@ impl Modules {
         }
         instance.requests += 1;
         if instance.requests > MAX_REQUESTS {
-            open.modules.retain(|_, i| i.id != id);
+            open.modules.remove(&number);
             return Access::Overload(number);
         }
         Access::Granted(package.directory.clone())
@@ -167,6 +162,11 @@ impl Modules {
         // The map stays consistent even if a holder panicked.
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn parse_host(host: &str) -> Option<(ModuleId, u64)> {
+    let (id, instance) = host.strip_suffix(".localhost")?.rsplit_once(".i")?;
+    Some((id.parse().ok()?, instance.parse().ok()?))
 }
 
 pub fn serve<R: Runtime>(
@@ -338,33 +338,32 @@ mod tests {
     }
 
     #[test]
-    fn files_are_served_only_while_that_module_is_open() {
+    fn files_are_served_only_while_that_opening_lasts() {
         let root = tempfile::tempdir().unwrap();
         write(root.path(), "test.one", "isolated");
         write(root.path(), "test.two", "isolated");
         let modules = Modules::from_directory(root.path()).unwrap();
-        let one = "qne-module://test.one.localhost/ui/index.html";
-        let two = "qne-module://test.two.localhost/ui/index.html";
-        assert_eq!(get(&modules, one).0, 404);
+        let page = |id: &str, instance: u64| {
+            let uri = format!("qne-module://{id}.i{instance}.localhost/ui/index.html");
+            get(&modules, &uri)
+        };
+        assert_eq!(page("test.one", 1).0, 404);
 
         let first = modules.open(&"test.one".parse().unwrap()).unwrap();
         assert_eq!(
             first.url,
-            "http://qne-module.test.one.localhost/ui/index.html"
+            "http://qne-module.test.one.i1.localhost/ui/index.html"
         );
-        assert_eq!(get(&modules, one), (200, "test.one".into()));
-        assert_eq!(get(&modules, two).0, 404);
+        assert_eq!(page("test.one", 1), (200, "test.one".into()));
+        assert_eq!(page("test.two", 1).0, 404);
+        assert_eq!(page("test.one", 2).0, 404);
 
-        // A late close of the first opening leaves the second one alone.
         let second = modules.open(&"test.one".parse().unwrap()).unwrap();
         modules.close(first.instance);
-        assert_eq!(get(&modules, one).0, 200);
-        modules.close(second.instance);
-        assert_eq!(get(&modules, one).0, 404);
-
-        modules.open(&"test.one".parse().unwrap()).unwrap();
+        assert_eq!(page("test.one", 1).0, 404);
+        assert_eq!(page("test.one", second.instance).0, 200);
         modules.close_all();
-        assert_eq!(get(&modules, one).0, 404);
+        assert_eq!(page("test.one", second.instance).0, 404);
     }
 
     #[test]
@@ -373,7 +372,7 @@ mod tests {
         write(root.path(), "test.one", "isolated");
         write(root.path(), "test.two", "isolated");
         let modules = Modules::from_directory(root.path()).unwrap();
-        let (one, two) = ("test.one.localhost", "test.two.localhost");
+        let (one, two) = ("test.one.i1.localhost", "test.two.i2.localhost");
         let flooding = modules.open(&"test.one".parse().unwrap()).unwrap().instance;
         modules.open(&"test.two".parse().unwrap()).unwrap();
         let now = Instant::now();
@@ -389,7 +388,8 @@ mod tests {
         assert!(matches!(modules.access(two, late), Access::Granted(_)));
         // Opening it again starts from zero.
         modules.open(&"test.one".parse().unwrap()).unwrap();
-        assert!(matches!(modules.access(one, late), Access::Granted(_)));
+        let again = "test.one.i3.localhost";
+        assert!(matches!(modules.access(again, late), Access::Granted(_)));
     }
 
     #[test]
@@ -421,10 +421,16 @@ mod tests {
             "/ui",
             "/missing.html",
         ] {
-            let uri = format!("qne-module://test.one.localhost{path}");
+            let uri = format!("qne-module://test.one.i1.localhost{path}");
             assert_eq!(get(&modules, &uri).0, 404, "{path}");
         }
-        for host in ["localhost", "test.one", "x.test.one.localhost"] {
+        for host in [
+            "localhost",
+            "test.one",
+            "test.one.localhost",
+            "x.test.one.i1.localhost",
+            "test.one.i1.x.localhost",
+        ] {
             let uri = format!("qne-module://{host}/ui/index.html");
             assert_eq!(get(&modules, &uri).0, 404, "{host}");
         }
