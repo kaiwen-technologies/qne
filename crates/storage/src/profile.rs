@@ -15,6 +15,9 @@
 //! that publishes: `CURRENT` is only ever written for a generation that is complete, so a process
 //! killed before the rename leaves something the next open can safely finish. A `new-*` that
 //! `CURRENT` never named holds no live data. Superseded generations are kept.
+//!
+//! Nothing is ever written to a `new-*` through an open profile, because opening renames it first.
+//! So once the live generation has opened, any other `new-*` is a leftover and is removed.
 
 use std::{
     fmt::Write as _,
@@ -123,6 +126,7 @@ impl Profile {
         let key = DatabaseKey::from_slice(&dpapi::unprotect(&protected)?)
             .ok_or(Error::OsKeyUnavailable)?;
         let database = Database::open(&generation.join(DATABASE), &key, &with_profile(schemas))?;
+        remove_unfinished(dir, &generation);
         Ok(Self {
             database,
             generation,
@@ -138,6 +142,7 @@ impl Profile {
         let temporary = generation.join("key.dpapi.new");
         write_durably(&temporary, &dpapi::protect(key.as_bytes())?)?;
         rename(&temporary, &generation.join(OS_KEY))?;
+        remove_unfinished(dir, &generation);
         Ok(Self {
             database,
             generation,
@@ -337,6 +342,31 @@ fn suffix<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
                 .bytes()
                 .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })
+}
+
+/// Removes generations that were never finished. Call only with the profile lock held, after
+/// the live generation named by `CURRENT` has opened. Best effort: a leftover does no harm.
+fn remove_unfinished(dir: &Path, live: &Path) {
+    let live_name = live.file_name().and_then(|name| name.to_str());
+    let Some(live_suffix) = live_name.and_then(|name| suffix(name, LIVE)) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let unfinished = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| suffix(name, STAGING))
+            .is_some_and(|suffix| suffix != live_suffix);
+        // `file_type` does not follow links.
+        if unfinished && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            reach("cleanup-next");
+            let _ = fs::remove_dir_all(entry.path());
+            reach("cleanup-removed");
+        }
+    }
 }
 
 /// `fs::rename`, retried while another program, such as an antivirus scanner, is in the way.

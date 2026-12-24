@@ -1,4 +1,4 @@
-//! Kills a real process at each step of creation and restore, and injects faults with
+//! Kills a real process at each step of creation, restore and cleanup, and injects faults with
 //! real file handles. The worker is this test binary, re-executed to run `worker`, which parks
 //! at the named step until the parent kills it.
 #![allow(clippy::unwrap_used)]
@@ -53,7 +53,7 @@ pub(super) fn reach(step: &str) {
     }
 }
 
-/// Restores if there is a backup beside the profile, and otherwise creates the profile.
+/// Restores if there is a backup beside the profile, and otherwise opens or creates it.
 #[test]
 #[ignore = "helper process for the crash tests"]
 fn worker() {
@@ -69,6 +69,8 @@ fn worker() {
             .unwrap()
             .activate()
             .unwrap();
+    } else if dir.join("CURRENT").exists() {
+        Profile::open(&dir, SCHEMA).unwrap();
     } else {
         Profile::create(&dir, PASSPHRASE, SCHEMA).unwrap();
     }
@@ -150,6 +152,7 @@ fn a_killed_creation_can_always_be_opened_or_repeated() {
         };
         add_entry(&profile.unwrap());
         assert_eq!(entries(&Profile::open(&dir, SCHEMA).unwrap()), 1, "{step}");
+        assert_eq!(unfinished(&dir), Vec::<PathBuf>::new(), "{step}");
     }
 }
 
@@ -181,6 +184,7 @@ fn a_killed_restore_leaves_either_the_old_data_or_the_restored_data() {
             "{step}"
         );
         assert!(original.join("qne.db").exists(), "{step}");
+        assert_eq!(unfinished(&dir), Vec::<PathBuf>::new(), "{step}");
     }
 }
 
@@ -203,6 +207,25 @@ fn profile_with_backup(root: &Path) -> PathBuf {
     profile.backup(&root.join("backup")).unwrap();
     add_entry(&profile);
     dir
+}
+
+#[test]
+fn a_kill_during_cleanup_leaves_the_profile_intact_and_the_next_open_finishes() {
+    for (step, left) in [("cleanup-next", 2), ("cleanup-removed", 1)] {
+        let root = tempfile::tempdir().unwrap();
+        let dir = profile_with_backup(root.path());
+        // Two full copies, as killed restores leave them.
+        kill_at(root.path(), "verified");
+        kill_at(root.path(), "verified");
+        assert_eq!(unfinished(&dir).len(), 2);
+        fs::remove_dir_all(root.path().join("backup")).unwrap();
+
+        kill_at(root.path(), step);
+        assert_eq!(unfinished(&dir).len(), left, "{step}");
+
+        assert_eq!(entries(&Profile::open(&dir, SCHEMA).unwrap()), 2, "{step}");
+        assert_eq!(unfinished(&dir), Vec::<PathBuf>::new(), "{step}");
+    }
 }
 
 /// Holds a file of the staged generation open once `CURRENT` has been replaced, which makes

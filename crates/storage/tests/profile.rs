@@ -3,6 +3,7 @@
 
 use std::{
     fs,
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -414,4 +415,42 @@ fn a_damaged_pointer_is_typed_never_followed_and_can_be_restored_over() {
         .activate()
         .unwrap();
     assert_eq!(totals(&Profile::open(&dir, &[SCHEMA]).unwrap()), (1, 1));
+}
+
+#[test]
+fn only_leftovers_are_removed_and_a_leftover_in_use_does_not_stop_opening() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    drop(Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap());
+    let live = live_generation(&dir);
+    let leftover = dir.join("new-0123456789abcdef");
+    let superseded = dir.join("gen-0123456789abcdef");
+    let unrelated = dir.join("new-folder");
+    for path in [&leftover, &superseded, &unrelated] {
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("qne.db"), "x").unwrap();
+    }
+
+    // Nothing is removed when the profile does not open.
+    fs::write(dir.join("CURRENT"), "damaged").unwrap();
+    assert!(Profile::open(&dir, &[SCHEMA]).is_err());
+    assert!(leftover.exists());
+    fs::write(
+        dir.join("CURRENT"),
+        live.file_name().unwrap().to_str().unwrap(),
+    )
+    .unwrap();
+
+    // Opened without sharing, so it cannot be deleted.
+    let held = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(leftover.join("qne.db"))
+        .unwrap();
+    drop(Profile::open(&dir, &[SCHEMA]).unwrap());
+    assert!(leftover.join("qne.db").exists());
+    drop(held);
+    drop(Profile::open(&dir, &[SCHEMA]).unwrap());
+    assert!(!leftover.exists());
+    assert!(superseded.exists() && unrelated.exists() && live.exists());
 }
