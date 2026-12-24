@@ -36,9 +36,13 @@ enum Op {
     UninstallDamaged,
     /// Recovery of a damaged journal.
     Quarantine,
+    /// Put a preserved snapshot back.
+    Restore,
+    /// Install again when the snapshot index and data record are damaged.
+    Reinstall,
 }
 
-const OPS: [Op; 12] = [
+const OPS: [Op; 14] = [
     Op::FirstInstall,
     Op::Update,
     Op::Confirm,
@@ -51,6 +55,8 @@ const OPS: [Op; 12] = [
     Op::Repair,
     Op::UninstallDamaged,
     Op::Quarantine,
+    Op::Restore,
+    Op::Reinstall,
 ];
 
 fn spec(version: &str, schema: u32) -> Spec {
@@ -113,6 +119,8 @@ fn run(op: Op, dir: &Path) -> Result<(), StoreError> {
         Op::Repair => install(&mut store, dir, "2.0.0"),
         Op::Quarantine => store.recover(&mut Data).map(drop),
         Op::DeleteData => store.delete_data(&id, &mut Data),
+        Op::Restore => store.restore_preserved(&id, 1, &mut Data).map(drop),
+        Op::Reinstall => install(&mut store, dir, "2.0.0"),
         Op::Recover => {
             let failed = store.recover(&mut Data)?.failed;
             assert!((failed.iter()).all(|(_, e)| matches!(e, StoreError::Corrupted(_))));
@@ -161,6 +169,8 @@ fn prepare(op: Op) -> tempfile::TempDir {
             | Op::Repair
             | Op::UninstallDamaged
             | Op::Quarantine
+            | Op::Restore
+            | Op::Reinstall
     ) {
         install(&mut store, path, "2.0.0").unwrap();
     }
@@ -173,6 +183,16 @@ fn prepare(op: Op) -> tempfile::TempDir {
     }
     if op == Op::Quarantine {
         fs::write(module_dir.join("journal.json"), "damaged").unwrap();
+    }
+    // A cut-off update, then uninstalled: its snapshot is preserved.
+    if matches!(op, Op::Restore | Op::Reinstall) {
+        fs::write(module_dir.join("journal.json"), "damaged").unwrap();
+        store.recover(&mut Data).unwrap();
+        store.uninstall(&id, &mut Data).unwrap();
+    }
+    if op == Op::Reinstall {
+        fs::write(module_dir.join("snapshots.json"), "damaged").unwrap();
+        fs::write(module_dir.join("retained.json"), "damaged").unwrap();
     }
     if op == Op::DeleteData {
         store.uninstall(&id, &mut Data).unwrap();
@@ -304,6 +324,10 @@ fn every_crash(op: Op, committed: impl Fn(&str, usize) -> bool) -> BTreeSet<&'st
     let template = prepare(op);
     let (old, new) = {
         let dir = duplicate(&template);
+        // Recovery rebuilds damaged bookkeeping, so that is what "old" means.
+        if op == Op::Reinstall {
+            recover(dir.path());
+        }
         let old = observe(dir.path());
         run(op, dir.path()).unwrap();
         (old, observe(dir.path()))
@@ -444,6 +468,28 @@ fn recovery_of_a_damaged_journal() {
     // The next recovery finishes the quarantine wherever it stopped.
     let reached = every_crash(Op::Quarantine, |_, _| true);
     assert_eq!(reached, BTreeSet::from(["write.before-rename"]));
+}
+
+#[test]
+fn restore_of_a_preserved_snapshot() {
+    let reached = every_crash(Op::Restore, journalled);
+    let expected = [
+        "write.before-rename",
+        "restore.journal",
+        "restore.preserved",
+        "restore.kept",
+        "restore.restored",
+        "restore.recorded",
+    ];
+    assert_eq!(reached, BTreeSet::from(expected));
+}
+
+#[test]
+fn reinstall_over_damaged_bookkeeping() {
+    let reached = every_crash(Op::Reinstall, install_committed);
+    let mut expected = BTreeSet::from(INSTALL_STEPS);
+    expected.insert("record.quarantined");
+    assert_eq!(reached, expected);
 }
 
 /// A second crash while undoing a half-finished install.

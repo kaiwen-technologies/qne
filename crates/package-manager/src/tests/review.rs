@@ -10,8 +10,8 @@ use super::{
     kit::*,
 };
 use crate::{
-    ArchiveError, Limits, PackageStore, ResolveError, StoreError, TrustError, TrustStore,
-    archive::extract, plan,
+    ArchiveError, DataVersion, Limits, PackageStore, ResolveError, StoreError, TrustError,
+    TrustStore, archive::extract, plan,
 };
 
 const A: &str = "official.alpha";
@@ -465,8 +465,18 @@ fn a_repair_never_touches_the_interrupted_updates_snapshot() {
 /// Folders left by a failed repair say nothing about the data.
 #[test]
 fn a_failed_repair_leaves_no_trace_of_its_version() {
-    struct From(Option<(semver::Version, u32)>);
+    struct From(crate::DataVersion);
     impl crate::Migration for From {
+        fn list(
+            &mut self,
+            _: &qne_core::ModuleId,
+            _: &std::path::Path,
+        ) -> std::io::Result<Vec<u64>> {
+            Ok(Vec::new())
+        }
+        fn preserve(&mut self, _: &crate::MigrationStep) -> std::io::Result<()> {
+            Ok(())
+        }
         fn migrate(&mut self, step: &crate::MigrationStep) -> std::io::Result<()> {
             self.0.clone_from(&step.from);
             Ok(())
@@ -490,7 +500,7 @@ fn a_failed_repair_leaves_no_trace_of_its_version() {
 
         let package = retry.package();
         let offer = w.registry.offer(&package);
-        let mut from = From(None);
+        let mut from = From(crate::DataVersion::Absent);
         w.store
             .install(
                 &offer.release,
@@ -500,7 +510,8 @@ fn a_failed_repair_leaves_no_trace_of_its_version() {
                 &mut from,
             )
             .unwrap();
-        assert_eq!(from.0, Some(("1.0.0".parse().unwrap(), 1)));
+        let version = "1.0.0".parse().unwrap();
+        assert_eq!(from.0, crate::DataVersion::Known { version, schema: 1 });
     }
 }
 
@@ -539,20 +550,179 @@ fn a_revoked_pending_version_can_be_superseded() {
     assert!(snapshots(&w.store.data_dir(&id(A))).is_empty());
 }
 
-/// A damaged snapshot list must not leave a module stuck for good.
+fn known(version: &str, schema: u32) -> DataVersion {
+    DataVersion::Known {
+        version: version.parse().unwrap(),
+        schema,
+    }
+}
+
+fn v2() -> Spec {
+    a("2.0.0").with("dataSchemaVersion", json!(2))
+}
+
 #[test]
-fn a_damaged_snapshot_list_can_still_be_cleared() {
+fn a_damaged_snapshot_list_never_blocks_a_module() {
     let mut w = World::new();
     w.add(&a("1.0.0"));
     w.install(&a("2.0.0")).unwrap();
-    fs::write(w.record(A, "snapshots.json"), "{").unwrap();
+    fs::write(w.record(A, "snapshots.json"), "{broken").unwrap();
     w.store.confirm(&id(A), &mut Data).unwrap();
-    // No safe number for another snapshot.
-    assert!(matches!(
-        w.install(&a("3.0.0")),
-        Err(StoreError::Corrupted(_))
-    ));
-    w.store.uninstall(&id(A), &mut Data).unwrap();
-    w.store.delete_data(&id(A), &mut Data).unwrap();
+    fs::write(w.record(A, "snapshots.json"), "again").unwrap();
     w.add(&a("3.0.0"));
+    assert_eq!(w.data(A).as_deref(), Some("3.0.0 1"));
+    // Every damaged copy is kept.
+    for (number, bytes) in [(1, "{broken"), (2, "again")] {
+        let aside = w.record(A, &format!("snapshots.json.damaged-{number}"));
+        assert_eq!(fs::read_to_string(aside).unwrap(), bytes);
+    }
+}
+
+/// Alpha uninstalled after a damaged journal cut off the update to 2.0.0: the
+/// data is 2.0.0's, and snapshot 1 preserves what 1.0.0 wrote.
+fn set_aside() -> World {
+    let mut w = World::new();
+    w.add(&a("1.0.0"));
+    w.install(&v2()).unwrap();
+    fs::write(w.record(A, "journal.json"), "{").unwrap();
+    w.store.recover(&mut Data).unwrap();
+    w.store.uninstall(&id(A), &mut Data).unwrap();
+    w
+}
+
+fn listed(w: &mut World) -> Vec<(u64, DataVersion)> {
+    (w.store.preserved(&id(A), &mut Data).unwrap().into_iter())
+        .map(|s| (s.number, s.data.version))
+        .collect()
+}
+
+#[test]
+fn a_rebuilt_index_claims_only_what_is_on_disk() {
+    let mut w = set_aside();
+    assert_eq!(listed(&mut w), [(1, known("1.0.0", 1))]);
+    for damage in [Some("{"), None] {
+        match damage {
+            Some(bytes) => fs::write(w.record(A, "snapshots.json"), bytes).unwrap(),
+            None => fs::remove_file(w.record(A, "snapshots.json")).unwrap(),
+        }
+        assert_eq!(listed(&mut w), [(1, DataVersion::Unknown)]);
+    }
+}
+
+#[test]
+fn an_unfinished_update_proves_what_its_snapshot_holds() {
+    let mut w = World::new();
+    w.add(&a("1.0.0"));
+    w.install(&v2()).unwrap();
+    fs::write(w.record(A, "snapshots.json"), "{").unwrap();
+    assert_eq!(listed(&mut w), []);
+    // Once the record is damaged too, the rebuilt entry still knows.
+    fs::write(w.record(A, "active.json"), "damaged").unwrap();
+    assert_eq!(listed(&mut w), [(1, known("1.0.0", 1))]);
+}
+
+#[test]
+fn restoring_is_explicit_and_keeps_what_it_replaces() {
+    let mut w = set_aside();
+    assert!(matches!(
+        w.store.restore_preserved(&id(A), 9, &mut Data),
+        Err(StoreError::NoSuchSnapshot)
+    ));
+    let kept = w.store.restore_preserved(&id(A), 1, &mut Data).unwrap();
+    assert_eq!(w.data(A).as_deref(), Some("1.0.0 1"));
+    let data = w.store.data_dir(&id(A));
+    assert_eq!(snapshots(&data), ["1.0.0 1", "2.0.0 2"]);
+    // What was replaced was set aside as unknown, and can come back.
+    assert_eq!(
+        listed(&mut w),
+        [(1, known("1.0.0", 1)), (kept, DataVersion::Unknown)]
+    );
+    // The restored version is what the next install is held against.
+    w.add(&a("1.0.0"));
+    assert!(matches!(
+        w.store.restore_preserved(&id(A), kept, &mut Data),
+        Err(StoreError::StillInstalled)
+    ));
+    assert_eq!(w.data(A).as_deref(), Some("1.0.0 1"));
+}
+
+#[test]
+fn unknown_data_blocks_neither_reinstall_nor_an_explicit_restore() {
+    let mut w = set_aside();
+    fs::write(w.record(A, "snapshots.json"), "{").unwrap();
+    fs::write(w.record(A, "retained.json"), "gone").unwrap();
+    w.store.restore_preserved(&id(A), 1, &mut Data).unwrap();
+    assert_eq!(w.data(A).as_deref(), Some("1.0.0 1"));
+    let aside = w.record(A, "retained.json.damaged-1");
+    assert_eq!(fs::read_to_string(aside).unwrap(), "gone");
+
+    let package = a("1.0.0").package();
+    let offer = w.registry.offer(&package);
+    let mut hook = Seen(DataVersion::Absent);
+    w.store
+        .install(
+            &offer.release,
+            &offer.trust,
+            &package.bytes[..],
+            now(),
+            &mut hook,
+        )
+        .unwrap();
+    assert_eq!(hook.0, DataVersion::Unknown);
+}
+
+#[test]
+fn a_snapshot_that_is_gone_is_not_restored() {
+    let mut w = set_aside();
+    fs::remove_file(w.store.data_dir(&id(A)).join("snapshot-1")).unwrap();
+    assert!(matches!(
+        w.store.restore_preserved(&id(A), 1, &mut Data),
+        Err(StoreError::NoSuchSnapshot)
+    ));
+    assert_eq!(w.data(A).as_deref(), Some("2.0.0 2"));
+}
+
+/// How far the cut-off operation got with the data cannot be known.
+#[test]
+fn a_damaged_journal_leaves_the_data_version_unknown() {
+    let mut w = set_aside();
+    let package = a("1.0.0").package();
+    let offer = w.registry.offer(&package);
+    let mut hook = Seen(DataVersion::Absent);
+    w.store
+        .install(
+            &offer.release,
+            &offer.trust,
+            &package.bytes[..],
+            now(),
+            &mut hook,
+        )
+        .unwrap();
+    assert_eq!(hook.0, DataVersion::Unknown);
+}
+
+/// Records what a migration was told about the data.
+struct Seen(DataVersion);
+
+impl crate::Migration for Seen {
+    fn list(
+        &mut self,
+        module: &qne_core::ModuleId,
+        dir: &std::path::Path,
+    ) -> std::io::Result<Vec<u64>> {
+        Data.list(module, dir)
+    }
+    fn preserve(&mut self, step: &crate::MigrationStep) -> std::io::Result<()> {
+        Data.preserve(step)
+    }
+    fn migrate(&mut self, step: &crate::MigrationStep) -> std::io::Result<()> {
+        self.0.clone_from(&step.from);
+        Ok(())
+    }
+    fn restore(&mut self, step: &crate::MigrationStep) -> std::io::Result<()> {
+        Data.restore(step)
+    }
+    fn discard(&mut self, step: &crate::MigrationStep) -> std::io::Result<()> {
+        Data.discard(step)
+    }
 }

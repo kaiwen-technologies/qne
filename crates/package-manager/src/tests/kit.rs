@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Authorized, Environment, Migration, MigrationStep, TrustStore,
+    Authorized, DataVersion, Environment, Migration, MigrationStep, TrustStore,
     envelope::{hex, key_id, pae},
     fsutil::failpoint,
 };
@@ -317,13 +317,37 @@ fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
 }
 
 impl Migration for Data {
+    fn list(&mut self, _: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>> {
+        let entries = match fs::read_dir(data_dir) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            entries => entries?,
+        };
+        let mut found = Vec::new();
+        for entry in entries {
+            let name = entry?.file_name().into_string().unwrap_or_default();
+            // A half-written `.new` file does not parse as a number.
+            let number = name
+                .strip_prefix(SNAPSHOT)
+                .and_then(|n| n.strip_prefix('-'));
+            found.extend(number.and_then(|n| n.parse::<u64>().ok()));
+        }
+        Ok(found)
+    }
+
+    fn preserve(&mut self, step: &MigrationStep) -> io::Result<()> {
+        let old = fs::read_to_string(step.data_dir.join(STATE)).unwrap_or_default();
+        replace(&snapshot(step), old.as_bytes())
+    }
+
     fn migrate(&mut self, step: &MigrationStep) -> io::Result<()> {
         let state = step.data_dir.join(STATE);
-        let old = fs::read_to_string(&state).unwrap_or_default();
-        replace(&snapshot(step), old.as_bytes())?;
+        self.preserve(step)?;
         fs::write(&state, "half-migrated")?;
         failpoint("hook.mid-migrate")?;
-        replace(&state, format!("{} {}", step.to.0, step.to.1).as_bytes())
+        let DataVersion::Known { version, schema } = &step.to else {
+            return Err(io::Error::other("a migration has a target"));
+        };
+        replace(&state, format!("{version} {schema}").as_bytes())
     }
 
     fn restore(&mut self, step: &MigrationStep) -> io::Result<()> {

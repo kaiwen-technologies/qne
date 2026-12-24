@@ -127,8 +127,18 @@ fn rolling_back_a_first_install_removes_it() {
 
 #[test]
 fn a_reinstall_migrates_from_the_retained_version() {
-    struct Spy(Vec<Option<(semver::Version, u32)>>);
+    struct Spy(Vec<crate::DataVersion>);
     impl crate::Migration for Spy {
+        fn list(
+            &mut self,
+            _: &qne_core::ModuleId,
+            _: &std::path::Path,
+        ) -> std::io::Result<Vec<u64>> {
+            Ok(Vec::new())
+        }
+        fn preserve(&mut self, _: &crate::MigrationStep) -> std::io::Result<()> {
+            Ok(())
+        }
         fn migrate(&mut self, step: &crate::MigrationStep) -> std::io::Result<()> {
             self.0.push(step.from.clone());
             Ok(())
@@ -155,7 +165,11 @@ fn a_reinstall_migrates_from_the_retained_version() {
             &mut spy,
         )
         .unwrap();
-    assert_eq!(spy.0, [Some(("1.0.0".parse().unwrap(), 1))]);
+    let known = crate::DataVersion::Known {
+        version: "1.0.0".parse().unwrap(),
+        schema: 1,
+    };
+    assert_eq!(spy.0, [known]);
 }
 
 #[test]
