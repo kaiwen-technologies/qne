@@ -1,8 +1,16 @@
 /** Chromium counts a click or key press as recent for 5 s; a little more, to be sure. */
 const RECENT_MS = 5200;
 
-// After F6 the host runs a script here, which counts as input of the user as well.
-const IN_SHELL = ["pointerdown", "pointerup", "mousedown", "touchend", "keydown", "qne:leave"];
+// The last two come from scripts that the host runs here, which count as input of the user as well.
+const IN_SHELL = [
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "touchend",
+  "keydown",
+  "qne:leave",
+  "qne:overload",
+];
 let inShell = Number.NEGATIVE_INFINITY;
 for (const type of IN_SHELL) {
   window.addEventListener(type, () => (inShell = performance.now()), true);

@@ -163,7 +163,15 @@ test("a call goes to the host with the number of the opening, unread", async () 
   expect(screen.getByTitle("One")).toBeInTheDocument();
 });
 
-test("only input in the module counts as input in the module", async () => {
+test.each([
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "touchend",
+  "keydown",
+  "qne:leave",
+  "qne:overload",
+])("%s in the shell does not count as input in the module", async (type) => {
   const { port } = await open();
   const now = vi.spyOn(performance, "now");
   const acted = async () => {
@@ -175,7 +183,7 @@ test("only input in the module counts as input in the module", async () => {
   expect(await acted()).toMatchObject({ acted: false });
   vi.stubGlobal("navigator", { ...navigator, userActivation: { isActive: true } });
   expect(await acted()).toMatchObject({ acted: true });
-  fireEvent.keyDown(document.body);
+  act(() => void window.dispatchEvent(new Event(type)));
   expect(await acted()).toMatchObject({ acted: false });
   now.mockReturnValue(1_005_000);
   expect(await acted()).toMatchObject({ acted: false });

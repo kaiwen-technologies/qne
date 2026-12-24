@@ -92,8 +92,8 @@ if (location.hostname.startsWith("qne-module.")) {
           try {
             return await call("clipboard.writeText", { text: String(text).toWellFormed() });
           } catch (error) {
-            if (error.code !== "inactive" || tries === 6) throw error;
-            await new Promise((resolve) => setTimeout(resolve, 900));
+            if (error.code !== "inactive" || tries === 15) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 400));
           }
         }
       },
