@@ -1,5 +1,7 @@
 //! Kills a real worker process and recovers. The worker is this test binary, re-executed to run
 //! `worker`, which parks at a chosen point until the parent kills it.
+//!
+//! This shows atomicity across a process kill. It says nothing about power loss.
 #![allow(clippy::unwrap_used)]
 
 mod support;
@@ -48,7 +50,14 @@ fn claim_job(database: &Database, now: i64) -> Option<Lease> {
 /// What the job does: record the finished workout once, then update every subscriber.
 fn publish_workout(database: &Database) {
     database
-        .write(|tx| publish(tx, &event("workout:42:completed"), &CONSUMERS))
+        .write(|tx| {
+            publish(
+                tx,
+                &FixedClock(0),
+                &event("workout:42:completed"),
+                &CONSUMERS,
+            )
+        })
         .unwrap();
 }
 
@@ -74,6 +83,7 @@ fn worker() {
     publish_workout(&database);
 
     deliver(&database, 0, "habit", Ok(()));
+    let wal = path.with_file_name("a.db-wal");
     let mid_effect = kill_at == "mid-effect";
     database
         .write(move |tx| {
@@ -86,7 +96,19 @@ fn worker() {
                     connection
                         .execute("INSERT INTO effect VALUES ('goal', ?1)", [&event.event_id])?;
                     if mid_effect {
-                        park();
+                        // With a tiny cache, uncommitted pages spill into the WAL.
+                        let size = || std::fs::metadata(&wal).map_or(0, |wal| wal.len());
+                        let before = size();
+                        connection.execute_batch(
+                            "PRAGMA cache_size = 1;
+                             WITH RECURSIVE n (i) AS (
+                                 SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+                             INSERT INTO effect SELECT 'filler', hex(zeroblob(100)) FROM n;",
+                        )?;
+                        // Parking is what lets the parent proceed, so it proves the growth.
+                        if size() > before {
+                            park();
+                        }
                     }
                     Ok(())
                 },
@@ -171,6 +193,7 @@ fn crash_and_recover(kill_at: &str, delivered_before_crash: [i64; 3]) {
         .unwrap();
 
     assert_eq!(counts(&database), [1, 1, 1]);
+    assert_eq!(effects(&database, "filler"), 0);
     assert_eq!(state(&database), JobState::Completed);
     database
         .read(|connection| {

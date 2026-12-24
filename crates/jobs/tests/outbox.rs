@@ -4,7 +4,7 @@ mod support;
 
 use qne_jobs::{
     Backoff, ErrorClass,
-    outbox::{DeadLetter, Delivery, dead_letters, publish, redeliver},
+    outbox::{DeadLetter, Delivery, Event, EventKey, dead_letters, publish, redeliver},
 };
 
 use qne_storage::{Database, DatabaseKey};
@@ -17,11 +17,20 @@ fn database() -> (TempDir, Database) {
     (dir, database)
 }
 
+fn key(event_id: &str) -> EventKey {
+    let event = event(event_id);
+    EventKey {
+        workspace_id: event.workspace_id,
+        source_module: event.source_module,
+        event_id: event.event_id,
+    }
+}
+
 #[test]
 fn publishing_is_part_of_the_domain_transaction() {
     let (_dir, database) = database();
     let rolled_back: Result<(), qne_jobs::Error> = database.write(|tx| {
-        publish(tx, &event("e1"), &["habit"])?;
+        publish(tx, &FixedClock(0), &event("e1"), &["habit"])?;
         Err(qne_jobs::Error::NotFound)
     });
     assert!(rolled_back.is_err());
@@ -34,7 +43,10 @@ fn an_event_id_is_delivered_once_per_consumer() {
     for published in [true, false] {
         database
             .write(move |tx| {
-                assert_eq!(publish(tx, &event("e1"), &["habit", "goal"])?, published);
+                assert_eq!(
+                    publish(tx, &FixedClock(0), &event("e1"), &["habit", "goal"])?,
+                    published
+                );
                 Ok::<_, qne_jobs::Error>(())
             })
             .unwrap();
@@ -53,7 +65,7 @@ fn an_event_id_is_delivered_once_per_consumer() {
 fn a_failing_consumer_rolls_back_and_retries_with_backoff() {
     let (_dir, database) = database();
     database
-        .write(|tx| publish(tx, &event("e1"), &["habit"]))
+        .write(|tx| publish(tx, &FixedClock(0), &event("e1"), &["habit"]))
         .unwrap();
     assert_eq!(
         deliver(&database, 0, "habit", Err(ErrorClass::Transient)),
@@ -74,7 +86,7 @@ fn a_panicking_consumer_rolls_back_only_its_own_writes() {
     let (_dir, database) = database();
     let outcome = database
         .write(|tx| {
-            publish(tx, &event("e1"), &["habit"])?;
+            publish(tx, &FixedClock(0), &event("e1"), &["habit"])?;
             qne_jobs::outbox::deliver_next(
                 tx,
                 &FixedClock(0),
@@ -87,7 +99,7 @@ fn a_panicking_consumer_rolls_back_only_its_own_writes() {
             )
         })
         .unwrap();
-    assert_eq!(outcome, Some(("e1".into(), Delivery::Retry)));
+    assert_eq!(outcome, Some((key("e1"), Delivery::Retry)));
     assert_eq!(effects(&database, "habit"), 0);
 }
 
@@ -96,8 +108,8 @@ fn exhausted_and_permanent_failures_become_dead_letters_that_can_be_redelivered(
     let (_dir, database) = database();
     database
         .write(|tx| {
-            publish(tx, &event("e1"), &["habit"])?;
-            publish(tx, &event("e2"), &["goal"])
+            publish(tx, &FixedClock(0), &event("e1"), &["habit"])?;
+            publish(tx, &FixedClock(0), &event("e2"), &["goal"])
         })
         .unwrap();
     assert_eq!(
@@ -123,14 +135,60 @@ fn exhausted_and_permanent_failures_become_dead_letters_that_can_be_redelivered(
         [("goal", "e2", "permanent"), ("habit", "e1", "transient")].map(
             |(consumer, event_id, error_class)| DeadLetter {
                 consumer: consumer.into(),
-                event_id: event_id.into(),
+                key: key(event_id),
                 error_class: error_class.into(),
             }
         )
     );
     database
-        .write(|tx| redeliver(tx, &FixedClock(0), "habit", "e1"))
+        .write(|tx| redeliver(tx, &FixedClock(0), "habit", &key("e1")))
         .unwrap();
     assert_eq!(deliver(&database, 0, "habit", Ok(())), Some(Delivery::Done));
     assert_eq!(effects(&database, "habit"), 1);
+}
+
+#[test]
+fn an_event_id_is_scoped_to_its_workspace_and_module() {
+    let (_dir, database) = database();
+    database
+        .write(|tx| {
+            let other_workspace = Event {
+                workspace_id: "work".into(),
+                ..event("e1")
+            };
+            let other_module = Event {
+                source_module: "official.running".into(),
+                ..event("e1")
+            };
+            for event in [event("e1"), other_workspace, other_module] {
+                assert!(publish(tx, &FixedClock(0), &event, &["habit"])?);
+                assert!(!publish(tx, &FixedClock(0), &event, &["habit"])?);
+            }
+            Ok::<_, qne_jobs::Error>(())
+        })
+        .unwrap();
+    for _ in 0..3 {
+        assert_eq!(deliver(&database, 0, "habit", Ok(())), Some(Delivery::Done));
+    }
+    assert_eq!(deliver(&database, 0, "habit", Ok(())), None);
+    assert_eq!(effects(&database, "habit"), 3);
+}
+
+#[test]
+fn the_publisher_timestamp_does_not_decide_when_delivery_is_due() {
+    let (_dir, database) = database();
+    database
+        .write(|tx| {
+            let ahead = Event {
+                occurred_at: i64::MAX,
+                ..event("e1")
+            };
+            publish(tx, &FixedClock(10), &ahead, &["habit"])
+        })
+        .unwrap();
+    assert_eq!(deliver(&database, 9, "habit", Ok(())), None);
+    assert_eq!(
+        deliver(&database, 10, "habit", Ok(())),
+        Some(Delivery::Done)
+    );
 }

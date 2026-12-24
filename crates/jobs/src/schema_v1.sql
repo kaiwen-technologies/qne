@@ -21,9 +21,12 @@ CREATE TABLE job (
     error_class      TEXT,
     cancel_requested INTEGER NOT NULL DEFAULT 0,
     created_at       INTEGER NOT NULL,
-    updated_at       INTEGER NOT NULL,
-    UNIQUE (owner_module, workspace_id, idempotency_key)
+    updated_at       INTEGER NOT NULL
 ) STRICT;
+
+-- A cancelled job releases its key.
+CREATE UNIQUE INDEX job_idempotency ON job (owner_module, workspace_id, job_type, idempotency_key)
+    WHERE state <> 'cancelled';
 
 CREATE INDEX job_due ON job (priority DESC, next_attempt_at, id)
     WHERE state IN ('queued', 'retry_scheduled');
@@ -35,25 +38,31 @@ CREATE TABLE job_dependency (
 ) STRICT;
 
 CREATE TABLE outbox (
-    event_id      TEXT    PRIMARY KEY,
+    event_id      TEXT    NOT NULL,
     event_type    TEXT    NOT NULL,
     version       INTEGER NOT NULL,
     source_module TEXT    NOT NULL,
     workspace_id  TEXT    NOT NULL,
     payload_ref   TEXT    NOT NULL CHECK (length(payload_ref) <= 512),
-    occurred_at   INTEGER NOT NULL
+    occurred_at   INTEGER NOT NULL,
+    -- An id is chosen by its publisher, so it is only unique within that publisher.
+    PRIMARY KEY (workspace_id, source_module, event_id)
 ) STRICT;
 
 -- One row per event and consumer. It leaves 'pending' in the same transaction as the
 -- consumer's effect, which is what makes the consumer idempotent.
 CREATE TABLE inbox (
     consumer        TEXT    NOT NULL,
-    event_id        TEXT    NOT NULL REFERENCES outbox (event_id),
+    workspace_id    TEXT    NOT NULL,
+    source_module   TEXT    NOT NULL,
+    event_id        TEXT    NOT NULL,
     state           TEXT    NOT NULL CHECK (state IN ('pending', 'done', 'dead')),
     attempts        INTEGER NOT NULL DEFAULT 0,
     next_attempt_at INTEGER NOT NULL,
     error_class     TEXT,
-    PRIMARY KEY (consumer, event_id)
+    PRIMARY KEY (consumer, workspace_id, source_module, event_id),
+    FOREIGN KEY (workspace_id, source_module, event_id)
+        REFERENCES outbox (workspace_id, source_module, event_id)
 ) STRICT;
 
 CREATE INDEX inbox_due ON inbox (consumer, next_attempt_at) WHERE state = 'pending';
