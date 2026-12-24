@@ -105,6 +105,24 @@ Eighteen fix lines were reverted or weakened one at a time; a test failed each t
 
 `delete_data` previously returning `Ok` with leftovers was asserted by two tests; they now expect `DeletionIncomplete`.
 
+## Review of 37fab7f
+
+On `fix/wp-03-deletion-record`. Deleting no longer uses a journal: `deletion.json` is written first and holds a state (ADR-0006).
+
+| Finding | Fix | Regression |
+|---|---|---|
+| A journal damaged mid-deletion lost the request, and `Adopt` handed the data to the module | installing is refused while the folder may remain; `recover` removes it; never removed again afterwards | `an_interrupted_deletion_lets_nothing_move_into_the_data_folder`, `a_data_folder_that_cannot_be_removed_is_reported_and_blocks_installing`, `the_data_of_a_reinstall_is_not_removed_by_an_earlier_deletion` |
+| A damaged unsettled mark became settled | state `unverifiable`: reported every time, nothing discarded or removed | `a_damaged_unfinished_deletion_waits_for_the_user`, `a_damaged_deletion_mark_refuses_restores_and_deletes_nothing` |
+| A damaged mark blocked restores for good | `delete_data` again, or the new `keep_after_damaged_deletion` | `keeping_after_a_damaged_record_makes_snapshots_restorable_again` |
+| A retry with a lost index hid newer snapshots | the index is rebuilt from the whole list | `a_retried_deletion_with_a_lost_index_keeps_newer_snapshots_listed` |
+| Misplaced comment; partial files of an interrupted `preserve` | moved; stated in the `Migration` contract and ADR-0006 | documentation only |
+
+`no_crash_or_damage_completes_a_deletion_early_or_brings_data_back` kills the process at each step of a deletion (working hook, failing discard, retry, repeat over a damaged record), then damages or removes each record in turn and recovers with a working, non-discarding or non-listing hook. It requires that nothing remains unless a failure is reported, that neither a restore nor a plain or adopting install brings the data back, and that deleting again succeeds. Removing `deletion.json` itself is left out: it erases the request. Two records damaged at once were not tried.
+
+API additions: `keep_after_damaged_deletion`, `StoreError::DeletionUnverifiable`, `StoreError::NothingToResolve`, `DeletionIncomplete.data_remains`. A `DeleteData` journal from earlier development builds now reads as damaged; none was released.
+
+Results for this round replace the table at the top, for the two crates only: fmt clean; clippy `-D warnings` on `qne-core` and `qne-package-manager`, all targets, 0 findings; tests `qne-core` 7 + 4, `qne-package-manager` 118 passed, 1 ignored (3 to 8 minutes on this shared machine, most of it the crash and damage tests); registry interoperability at `5f2a00c` exit 0. The workspace-wide commands were not run.
+
 ## Mutations
 
 Each replaces one line or block in `src/store.rs` (or `src/trust.rs`), after which `cargo test -p qne-package-manager` must fail. All listed were caught.
@@ -115,9 +133,11 @@ After ce072c3 (10): make a failed discard during an operation fatal; forget the 
 
 After fd8ccc5 (14): report an incomplete deletion as success; count an unlisted deletion as complete; allow restoring a marked snapshot; no retry in `recover`; leave the given-number mark out of `through`; let new numbers ignore the mark; replace a damaged mark with zero; retry deletion from a damaged mark; no copy of a damaged index; no copy of a damaged data record; drop a leftover from the index; let `abandon` swallow `DeletionIncomplete`; let `confirm` discard without a list; do not write the mark before discarding.
 
+After 37fab7f (22), all caught, on a private copy: allow installing while the folder may remain; record a folder that could not be removed as removed; remove the folder again after a reinstall; report an unverifiable deletion as complete; treat a damaged record as requested; treat it as complete; allow installing over unverifiable data; let a damaged record cover nothing; let `keep_after_damaged_deletion` resolve any state; do not rebuild a lost index; report an incomplete deletion as success; count an unlisted deletion as complete; allow restoring a covered snapshot; no retry in `recover`; write the record after the work; leave the given-number mark out of `through`; let new numbers ignore the record; no copy of a damaged index; no copy of a damaged data record; drop a leftover from the index; let `abandon` swallow an incomplete deletion; let `confirm` discard without a list. 20 ran at `eeb169e`. "No copy of a damaged data record" survived there, which led to a test case (`ff048a6`), and the lost-index mutation did not compile; both were then run at `ff048a6` and caught.
+
 ## Crash injection
 
-A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 165 injected crashes:
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 164 injected crashes:
 
 | Operation | Crashes | Expected result |
 |---|---|---|
@@ -130,16 +150,18 @@ A child test process calls `std::process::abort` at a named step; the parent run
 | Rollback of a first install | 7 | same |
 | Uninstall | 5 | same |
 | Uninstall of a damaged module | 3 | same |
-| Delete data | 6 | same |
+| Delete data | 5 | old only if the deletion record was not written, else new |
 | Recovery of a damaged journal | 2 | new |
 | Restore of a preserved snapshot | 10 | old only if the journal was not written, else new |
 | Reinstall, adopting unknown data, over a damaged index and record | 20 | old (bookkeeping rebuilt) before `active.json` is replaced, new from then on |
 | Abandoning a restore, rollback or install abort | 11 | abandoned |
-| Delete data past a snapshot that cannot be discarded | 7 | old only if the journal was not written, else new |
-| Delete data over damaged records | 8 | old (bookkeeping rebuilt) only if the journal was not written, else new |
+| Delete data past a snapshot that cannot be discarded | 6 | old only if the deletion record was not written, else new |
+| Delete data over damaged records | 9 | old (bookkeeping rebuilt) only if the deletion record was not written, else new |
 | Retrying an unfinished deletion | 1 | new |
 | Dropping a restore that cannot preserve | 4 | old |
 | Replacing a damaged sequence | 2 | old, then a high number |
+
+A further 19 deletion crashes feed the damage test described under "Review of 37fab7f" (684 checked combinations).
 
 A further six kill the recovery of a half-finished update, supersede or repair a second time (expected: old), and two surround the single write of a root rotation.
 
