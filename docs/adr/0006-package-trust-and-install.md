@@ -14,8 +14,9 @@ For archives: a general ZIP library, or a strict reader of a subset. For install
 
 1. **Own reader for a ZIP subset** over `flate2`: stored or deflate, one disk, no ZIP64, no comments, entries that tile the file, local headers that agree with the central directory, ASCII names accepted by `qne_core::manifest::is_safe_relative_path`. General readers merge repeated names and tolerate hidden data, which lets two tools disagree about a package. The `zip` crate is a test dependency only, to check that another writer's output is accepted.
 2. **Files and a per-module journal.** `active.json`, replaced by rename, is the commit point. Recovery undoes an install that did not reach it and completes every other operation. One lock per store; `&mut self` serializes operations.
-3. **Migration seam.** `Migration { migrate, restore, discard }`: snapshot before changing, idempotent restore, snapshot kept until the version is confirmed. The database implements this later.
-4. **Stay with the ADR-0003 envelope for now; do not switch to `tough` yet.** Decide again before the first public or community release (WP-09 at the latest).
+3. **One damaged module never blocks the others.** Unreadable records make that module `Corrupted`: it does not run and `recover` lists it. Its dependencies are unknown, so they constrain nothing. Installing over it repairs it and `uninstall` removes it, both keeping data; the publisher and data schema that bind the data are read from the extracted manifests. A version that is not yet confirmed keeps its rollback target's dependencies alive.
+4. **Migration seam.** `Migration { migrate, restore, discard }`: snapshot before changing, idempotent restore, snapshot kept until the version is confirmed. The database implements this later.
+5. **Stay with the ADR-0003 envelope for now; do not switch to `tough` yet.** Decide again before the first public or community release (WP-09 at the latest).
 
 ### `tough` 0.24.1, as read from the published crate source
 
@@ -37,6 +38,9 @@ Gaps that remain compared with TUF:
 - **Fast-forward** is recovered as in TUF: a root update that changes the catalog role resets the version floor (ADR-0003). It needs the root keys and reaches only clients that fetch the new root, so an offline client stays stuck until it does. An app update that embeds a newer root applies the same rule, comparing only the stored and the embedded root.
 - **Freeze.** Only `expiresAt` limits how long an old catalog is served. There is no timestamp role, so the expiry must be short and the registry must re-sign on schedule.
 - **Clock.** Time is supplied by the caller; setting the clock back revives an expired catalog.
+
+- **Revocations after a catalog key change** are forgotten with the old catalog until the next one arrives. Nothing can be installed in between, but a rollback is not refused and health does not show them.
+- **Damaged records with a pending snapshot.** A repair takes a new snapshot over the old one, so data left half-migrated by the damaged operation cannot be restored.
 
 Package rules that publishers must follow: names are ASCII without spaces; no links, comments, ZIP64 or encryption.
 

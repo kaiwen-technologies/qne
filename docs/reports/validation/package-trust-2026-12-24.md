@@ -8,9 +8,9 @@ Date: 2026-12-24. Crate: `crates/package-manager`. Machine: Windows 11, Rust 1.9
 |---|---|
 | `cargo fmt --all --check` | clean |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
-| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 49 |
+| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 60 |
 
-`qne-package-manager`: 49 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
+`qne-package-manager`: 60 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
 
 ## Required evidence
 
@@ -26,6 +26,19 @@ Date: 2026-12-24. Crate: `crates/package-manager`. Machine: Windows 11, Rust 1.9
 | Crash injection | `tests/crash.rs` |
 | Failed writes | `disk_full_at_any_install_step`, `a_write_that_fails_keeps_the_old_version`, `a_failed_write_keeps_the_old_metadata` |
 | Shared vectors | `fixtures/trust/vectors.json`, 22 cases |
+
+## Review of 53e23fa
+
+The independent review found no P0 or P1. Its P2 and P3 findings are fixed, each with a regression in `tests/review.rs`. With each of eleven fix lines reverted in turn, those tests failed.
+
+| Finding | Fix |
+|---|---|
+| Rollback could restore a version with missing dependencies | checked at rollback; pending previous versions count as dependents |
+| Revocation enforced only at authorization | rechecked at install and rollback; shown by update check, plan and `health` |
+| One damaged `active.json` blocked the store, silently | that module is `Corrupted` and reported; repair and uninstall keep data |
+| Same digest under two versions reported success | version compared too |
+| Directory entry could carry compressed bytes | rejected |
+| Unreadable cached catalog failed `open` | treated as absent, floor kept |
 
 ## Crash injection
 
@@ -48,7 +61,7 @@ Failpoints exist only in the test build (`cfg(test)`).
 
 ## Registry pipeline to client
 
-qne at `ccc9e75` (branch `feat/wp-00-package-trust`), qne-registry at `5f2a00c` (branch `feat/wp-00-pipeline`, clean tree), Node 22.16.0.
+qne at `b75933b` (branch `feat/wp-00-package-trust`), qne-registry at `5f2a00c` (branch `feat/wp-00-pipeline`, clean tree), Node 22.16.0.
 
 ```
 node <qne-registry>/tests/make-interop.js <empty-dir>
