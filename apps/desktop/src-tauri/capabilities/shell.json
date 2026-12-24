@@ -8,6 +8,8 @@
     "allow-open-module",
     "allow-close-module",
     "allow-call-module-api",
+    "allow-network-access",
+    "allow-allow-network",
     "allow-check-updates",
     "allow-install-module",
     "allow-keep-update",

@@ -46,6 +46,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # Adds a certificate to the Windows account for a moment, so not part of the usual tests.
+      - run: cargo test --locked -p qne-desktop -- --ignored what_windows_distrusts
       # This variant can load the unsigned test modules. It is never published.
       - run: cargo clippy --locked -p qne-desktop --features dev-modules -- -D warnings
       - run: cargo build --release --locked -p qne-desktop --features custom-protocol,dev-modules

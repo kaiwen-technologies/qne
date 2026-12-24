@@ -2,16 +2,20 @@
 //! number of the opening it came from, and the answer depends on that module's manifest.
 #![allow(unsafe_code)]
 
-use qne_core::manifest::Capability;
+use qne_core::manifest::{Capability, PermissionRequest};
 use serde_json::{Value, json};
 use tauri::{State, WebviewWindow};
+use tokio::sync::oneshot;
 use windows::{
     ApplicationModel::DataTransfer::{Clipboard, DataPackage},
     Win32::UI::WindowsAndMessaging::GetForegroundWindow,
     core::HSTRING,
 };
 
-use crate::modules::Modules;
+use crate::{
+    modules::Modules,
+    network::{self, Network},
+};
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,58 +31,91 @@ struct WriteText {
     text: String,
 }
 
-/// Answers one message of a module. An error means that the module breaks the rules of the
-/// interface, and the shell then closes it. Not async, so it runs on the window's thread, which
-/// the clipboard needs. `acted` is whether the user has just clicked or typed in the module, which
-/// the shell knows from the browser and not from the module.
-#[tauri::command]
-pub fn call_module_api(
-    window: WebviewWindow,
-    modules: State<'_, Modules>,
-    instance: u64,
-    message: &str,
-    acted: bool,
-) -> Result<String, &'static str> {
-    answer(
-        message,
-        |capability| modules.permits(instance, capability),
-        |text| {
-            // Otherwise a module could replace at any time what the user copied elsewhere.
-            if acted && is_active(&window) {
-                write_clipboard(text).map_err(|error| {
-                    eprintln!("the clipboard was not written: {error}");
-                    "failed"
-                })
-            } else {
-                Err("inactive")
-            }
-        },
-    )
+/// What a module may do, after its permission has been checked.
+enum Call {
+    WriteText(String),
+    Fetch(network::Request),
 }
 
-fn answer(
-    message: &str,
-    permits: impl Fn(Capability) -> bool,
-    write_clipboard: impl FnOnce(&str) -> Result<(), &'static str>,
+/// Answers one message of a module. An error means that the module breaks the rules of the
+/// interface, and the shell then closes it. `acted` is whether the user has just clicked or typed
+/// in the module, which the shell knows from the browser and not from the module.
+#[tauri::command]
+pub async fn call_module_api(
+    window: WebviewWindow,
+    modules: State<'_, Modules>,
+    network: State<'_, Network>,
+    instance: u64,
+    message: String,
+    acted: bool,
 ) -> Result<String, &'static str> {
-    let Message { id, name, args } = serde_json::from_str(message).map_err(|_| "malformed")?;
-    let result = match name.as_str() {
-        "clipboard.writeText" => {
-            let WriteText { text } = serde_json::from_value(args).map_err(|_| "malformed")?;
-            if permits(Capability::ClipboardWrite) {
-                write_clipboard(&text)
-            } else {
-                Err("denied")
-            }
-        }
-        // Not a reason to close it: a newer Qne may know the call.
-        _ => Err("unknown"),
+    let (id, call) = read(&message, &modules.permissions(instance))?;
+    let result = match call {
+        Ok(Call::WriteText(text)) => copy(&window, text, acted).await.map(|()| Value::Null),
+        Ok(Call::Fetch(request)) => fetch(&modules, &network, instance, request).await,
+        Err(error) => Err(error),
     };
     Ok(match result {
-        Ok(()) => json!({ "id": id }),
+        Ok(result) => json!({ "id": id, "result": result }),
         Err(error) => json!({ "id": id, "error": error }),
     }
     .to_string())
+}
+
+/// The number of the call, and the call or why the module may not make it. An error means that the
+/// message is malformed.
+fn read(
+    message: &str,
+    permissions: &[PermissionRequest],
+) -> Result<(u32, Result<Call, &'static str>), &'static str> {
+    let Message { id, name, args } = serde_json::from_str(message).map_err(|_| "malformed")?;
+    let granted = |capability| permissions.iter().find(|p| p.capability == capability);
+    let call = match name.as_str() {
+        "clipboard.writeText" => {
+            let WriteText { text } = serde_json::from_value(args).map_err(|_| "malformed")?;
+            granted(Capability::ClipboardWrite).map(|_| Call::WriteText(text))
+        }
+        "network.fetch" => {
+            let request = serde_json::from_value(args).map_err(|_| "malformed")?;
+            granted(Capability::NetworkFetch).map(|_| Call::Fetch(request))
+        }
+        // Not a reason to close it: a newer Qne may know the call.
+        _ => return Ok((id, Err("unknown"))),
+    };
+    Ok((id, call.ok_or("denied")))
+}
+
+async fn fetch(
+    modules: &Modules,
+    network: &Network,
+    instance: u64,
+    request: network::Request,
+) -> Result<Value, &'static str> {
+    let grant = modules.network(instance).ok_or("denied")?;
+    match network.fetch(request, &grant).await {
+        Ok(response) => Ok(json!(response)),
+        Err(failure) => Err(failure.code()),
+    }
+}
+
+async fn copy(window: &WebviewWindow, text: String, acted: bool) -> Result<(), &'static str> {
+    let (done, result) = oneshot::channel();
+    let shell = window.clone();
+    // The clipboard needs the window's thread.
+    let started = window.run_on_main_thread(move || {
+        // Otherwise a module could replace at any time what the user copied elsewhere.
+        let result = if acted && is_active(&shell) {
+            write_clipboard(&text).map_err(|error| {
+                eprintln!("the clipboard was not written: {error}");
+                "failed"
+            })
+        } else {
+            Err("inactive")
+        };
+        let _ = done.send(result);
+    });
+    started.map_err(|_| "failed")?;
+    result.await.map_err(|_| "failed")?
 }
 
 /// Tauri's `is_focused` is false while WebView2 inside the window has the focus, so always.
@@ -100,45 +137,47 @@ fn write_clipboard(text: &str) -> windows::core::Result<()> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use std::cell::RefCell;
-
     use super::*;
 
-    /// The answer, and what was written to the clipboard.
-    fn ask(message: &str, granted: &[Capability]) -> (Result<String, &'static str>, Vec<String>) {
-        let written = RefCell::new(Vec::new());
-        let result = answer(
-            message,
-            |capability| granted.contains(&capability),
-            |text| {
-                written.borrow_mut().push(text.to_owned());
-                Ok(())
-            },
-        );
-        (result, written.into_inner())
+    fn permission(capability: Capability, hosts: &[&str]) -> PermissionRequest {
+        PermissionRequest {
+            capability,
+            reason_key: "reason".into(),
+            hosts: hosts.iter().map(ToString::to_string).collect(),
+        }
     }
 
     const WRITE: &str = r#"{"id":7,"name":"clipboard.writeText","args":{"text":"hi"}}"#;
+    const FETCH: &str = r#"{"id":8,"name":"network.fetch","args":{"url":"https://a.com/","method":"GET","headers":{}}}"#;
 
     #[test]
     fn a_call_needs_exactly_its_own_permission() {
-        let (answer, written) = ask(WRITE, &[Capability::ClipboardWrite]);
-        assert_eq!(
-            (answer, written),
-            (Ok(r#"{"id":7}"#.into()), vec!["hi".into()])
-        );
-        for granted in [&[][..], &[Capability::ClipboardRead]] {
-            let (answer, written) = ask(WRITE, granted);
-            assert_eq!(answer.unwrap(), r#"{"error":"denied","id":7}"#);
-            assert!(written.is_empty());
+        let write = permission(Capability::ClipboardWrite, &[]);
+        let fetch = permission(Capability::NetworkFetch, &["a.com"]);
+        let read_clipboard = permission(Capability::ClipboardRead, &[]);
+
+        let (id, call) = read(WRITE, &[fetch.clone(), write.clone()]).unwrap();
+        assert!(id == 7 && matches!(call, Ok(Call::WriteText(text)) if text == "hi"));
+        let (id, call) = read(FETCH, &[write.clone(), fetch.clone()]).unwrap();
+        assert!(id == 8 && matches!(call, Ok(Call::Fetch(_))));
+        for (message, others) in [
+            (WRITE, vec![]),
+            (WRITE, vec![read_clipboard.clone(), fetch]),
+            (FETCH, vec![]),
+            (FETCH, vec![read_clipboard, write]),
+        ] {
+            assert_eq!(read(message, &others).unwrap().1.err(), Some("denied"));
         }
     }
 
     #[test]
     fn an_unknown_call_is_answered_and_a_malformed_message_is_not() {
-        let unknown = r#"{"id":1,"name":"files.read","args":{}}"#;
-        let (answer, _) = ask(unknown, &[Capability::ClipboardWrite]);
-        assert_eq!(answer.unwrap(), r#"{"error":"unknown","id":1}"#);
+        let all = [
+            permission(Capability::ClipboardWrite, &[]),
+            permission(Capability::NetworkFetch, &["a.com"]),
+        ];
+        let (id, call) = read(r#"{"id":1,"name":"files.read","args":{}}"#, &all).unwrap();
+        assert_eq!((id, call.err()), (1, Some("unknown")));
         for message in [
             "",
             "pong",
@@ -147,10 +186,9 @@ mod tests {
             r#"{"id":1,"name":"clipboard.writeText","args":{"text":1}}"#,
             r#"{"id":1,"name":"clipboard.writeText","args":{"text":"hi","instance":2}}"#,
             r#"{"id":1,"name":"clipboard.writeText","args":{"text":"hi"},"instance":2}"#,
+            r#"{"id":1,"name":"network.fetch","args":{"url":"https://a.com/"}}"#,
         ] {
-            let (answer, written) = ask(message, &[Capability::ClipboardWrite]);
-            assert_eq!(answer, Err("malformed"), "{message}");
-            assert!(written.is_empty());
+            assert_eq!(read(message, &all).err(), Some("malformed"), "{message}");
         }
     }
 }

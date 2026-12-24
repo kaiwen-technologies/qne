@@ -1,5 +1,5 @@
 // Starts the built app and drives its real window through the DevTools protocol.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,10 +10,11 @@ export const temporaryDirectory = (name) => mkdtempSync(join(tmpdir(), `qne-${na
 /** Encoded, because PowerShell reads quotes and line breaks in a plain command incorrectly. */
 export function powershell(script) {
   const encoded = Buffer.from(script, "utf16le").toString("base64");
-  const options = { stdio: ["ignore", "pipe", "ignore"] };
-  return execFileSync("powershell", ["-NoProfile", "-EncodedCommand", encoded], options)
-    .toString()
-    .trim();
+  const options = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+  const args = ["-NoProfile", "-EncodedCommand", encoded];
+  const { status, stdout, stderr } = spawnSync("powershell", args, options);
+  if (status !== 0) throw new Error(`PowerShell ended with ${status}: ${stderr || stdout}`);
+  return stdout.trim();
 }
 
 /** Polls until `test` gives a truthy value. */
@@ -83,7 +84,10 @@ export async function attach(url) {
     const reply = new Promise((resolve) => pending.set(request, resolve));
     socket.send(JSON.stringify({ id: request, method, params }));
     const message = await Promise.race([reply, sleep(15_000)]);
-    if (!message?.result) throw new Error(`${method}: ${JSON.stringify(message ?? "timed out")}`);
+    if (!message?.result) {
+      const what = params.expression?.slice(0, 200) ?? "";
+      throw new Error(`${method} ${what}: ${JSON.stringify(message ?? "timed out")}`);
+    }
     return message.result;
   };
   const evaluate = async (expression) => {

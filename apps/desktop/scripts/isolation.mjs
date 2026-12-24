@@ -71,7 +71,8 @@ const running = (pid) => {
   }
 };
 
-/** Not at once, because the answer to the call that starts it would be lost with the page. */
+/** Not at once, because the answer to the call that starts it would be lost with the page. The same
+    holds for whatever makes Qne close a module. */
 const leaveTo = (url) => `void setTimeout(() => { location.href = "${url}"; }, 200)`;
 
 async function open(shell, port, id) {
@@ -277,10 +278,33 @@ const scenarios = {
       else console.log("api: the clipboard itself is only tested on CI");
 
       // A module that takes the port for itself, to send what module_host.js never would.
-      await granted.evaluate(`{ const { postMessage } = MessagePort.prototype;
+      assert.equal(await alert(shell), undefined, "nothing has closed it before");
+      await granted.evaluate(`void setTimeout(() => {
+        const { postMessage } = MessagePort.prototype;
         MessagePort.prototype.postMessage = function () { postMessage.call(this, "{}"); };
-        void qne.clipboard.writeText("x"); }`);
+        void qne.clipboard.writeText("x"); }, 200)`);
       await until("the module is closed", () => alert(shell));
+    });
+  },
+
+  async network(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      const reach = (url) => `qne.fetch("${url}").then((r) => r.status, (e) => e.code)`;
+      const without = await open(shell, port, "test.counter");
+      assert.equal(await without.evaluate(reach("https://qne-test.invalid/")), "denied");
+      await click(shell, "Back to home");
+      const granted = await open(shell, port, "test.network");
+      for (const [url, result] of Object.entries({
+        "https://qne-test.invalid/": "failed", // Allowed, but the host does not exist.
+        "https://other.invalid/": "denied",
+        "http://qne-test.invalid/": "denied",
+        [`http://127.0.0.1:${ports.tcp}/`]: "denied",
+        [`https://qne-test.invalid@127.0.0.1:${ports.tcp}/`]: "denied",
+      })) {
+        assert.equal(await granted.evaluate(reach(url)), result, url);
+      }
+      assert.equal(reached, 0, "nothing reached this computer");
+      assert.equal(await alert(shell), undefined);
     });
   },
 

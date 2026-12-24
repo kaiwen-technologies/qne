@@ -6,6 +6,8 @@ fn main() {
         "open_module",
         "close_module",
         "call_module_api",
+        "network_access",
+        "allow_network",
         "check_updates",
         "install_module",
         "keep_update",

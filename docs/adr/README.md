@@ -14,3 +14,4 @@ Status: **Proposed** (needs evidence or approval), **Accepted** (reversible engi
 | [0006](0006-package-trust-and-install.md) | Package verification, installation journal and TUF | Accepted |
 | [0007](0007-module-isolation.md) | Module isolation | Accepted |
 | [0008](0008-module-api.md) | Module interface | Accepted |
+| [0009](0009-module-network.md) | Network access for modules | Accepted |
