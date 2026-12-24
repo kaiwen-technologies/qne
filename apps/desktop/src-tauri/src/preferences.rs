@@ -99,15 +99,20 @@ fn load(directory: &Path) -> io::Result<Preferences> {
     }
 }
 
-/// Replaces the file in one step, so a crash leaves either the old or the new settings.
 fn save(directory: &Path, preferences: Preferences) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(&preferences)?;
+    replace(directory, "preferences.json", &bytes)
+}
+
+/// Replaces a file in one step, so a crash leaves either the old or the new content.
+pub fn replace(directory: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(directory)?;
-    let temporary = directory.join("preferences.new.json");
+    let temporary = directory.join(name).with_extension("new.json");
     let mut file = File::create(&temporary)?;
-    file.write_all(&serde_json::to_vec_pretty(&preferences)?)?;
+    file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(temporary, directory.join("preferences.json"))
+    fs::rename(temporary, directory.join(name))
 }
 
 #[cfg(test)]

@@ -4,12 +4,13 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../app";
 import i18n from "../i18n";
 import { DEFAULTS } from "../preferences";
-import type { Module } from "./api";
+import type { Module, NetworkAccess } from "./api";
 
 const URL = "http://qne-module.test.one.i1.localhost/ui/index.html";
 let calls: [string, unknown][];
 let refuse: boolean;
 let listed: Partial<Module>;
+let access: NetworkAccess | null;
 let clock = 1_000_000;
 
 beforeEach(async () => {
@@ -23,13 +24,22 @@ beforeEach(async () => {
   calls = [];
   refuse = false;
   listed = {};
+  access = null;
   let instance = 0;
   mockIPC((command, args) => {
     calls.push([command, args]);
     if (command === "list_modules") {
       const names = { en: "One", tr: "Bir" };
       const module = { id: "test.one", version: "1.0.0", names, status: "ready", publisher: "P" };
-      return { store: true, modules: [{ ...module, undoable: false, offer: null, ...listed }] };
+      return {
+        store: true,
+        modules: [{ ...module, undoable: false, offer: null, network: null, ...listed }],
+      };
+    }
+    if (command === "network_access") return access;
+    if (command === "allow_network" && access) {
+      const { allowed } = args as { allowed: boolean };
+      if (!refuse || !allowed) access = { ...access, allowed };
     }
     if (refuse) throw "rejected";
     if (command === "call_module_api") return "answer";
@@ -329,4 +339,76 @@ test("an update that never answers can be undone", async () => {
   await settle();
   expect(sent("undo_update")).toEqual([{ id: "test.one" }]);
   expect(screen.getByRole("heading", { name: "Installed modules" })).toBeInTheDocument();
+});
+
+const record = { host: "a.com", method: "GET", started: 0, sent: 0, received: 1500 };
+
+async function openNetwork() {
+  listed = { network: true };
+  access = {
+    hosts: ["a.com", "b.com"],
+    allowed: true,
+    records: [
+      { ...record, method: "POST", sent: 12, outcome: { Ok: 200 } },
+      { ...record, outcome: { Err: "ended" } },
+    ],
+  };
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Internet access of One: on" }));
+  await settle();
+  return screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "This module may use the internet",
+  });
+}
+
+test("the user sees where a module may connect and what it did, the newest first", async () => {
+  expect(await openNetwork()).toBeChecked();
+  expect(screen.getByRole("heading", { name: "Internet access of One" })).toHaveFocus();
+  expect(screen.getByText("test.one")).toBeInTheDocument();
+  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "a.com",
+    "b.com",
+  ]);
+  const rows = screen.getAllByRole("row").map((row) => row.textContent);
+  expect(rows).toHaveLength(3);
+  expect(rows[1]).toMatch(/a\.comGET01,500Stopped by Qne$/);
+  expect(rows[2]).toMatch(/a\.comPOST121,500Answered \(200\)$/);
+  expect(screen.getByText(/not proof of everything/)).toBeInTheDocument();
+});
+
+test("the user takes the network from a module and gives it back", async () => {
+  const box = await openNetwork();
+  box.focus();
+  for (const allowed of [false, true]) {
+    fireEvent.click(box);
+    await settle();
+    expect(sent("allow_network").at(-1)).toEqual({ id: "test.one", allowed });
+    expect(box.checked).toBe(allowed);
+    expect(box).toHaveFocus();
+  }
+  expect(screen.queryByRole("alert")).toBeNull();
+  listed = { network: false };
+  fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+  await settle();
+  expect(screen.getByRole("button", { name: "Internet access of One: off" })).toBeEnabled();
+});
+
+test("a choice that could not be saved says what holds now", async () => {
+  const box = await openNetwork();
+  refuse = true;
+  fireEvent.click(box);
+  await settle();
+  expect(box).not.toBeChecked();
+  expect(screen.getByRole("alert")).toHaveTextContent("access again after Qne restarts");
+  fireEvent.click(box);
+  await settle();
+  expect(box).not.toBeChecked();
+  expect(screen.getByRole("alert")).toHaveTextContent("still has no internet access");
+});
+
+test("a module that does not ask for the network has no such button", async () => {
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  expect(screen.queryByRole("button", { name: /Internet/ })).toBeNull();
 });

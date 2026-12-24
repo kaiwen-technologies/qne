@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { Module } from "./modules/api";
 import { Library } from "./modules/library";
 import { ModulePage } from "./modules/module-page";
+import { NetworkPage } from "./modules/network-page";
 import { changePreferences, type Preferences } from "./preferences";
 import { Settings } from "./settings";
 import { useTheme } from "./theme/theme";
@@ -10,6 +11,7 @@ import { useTheme } from "./theme/theme";
 export function App({ initial }: { initial: Preferences }) {
   const { t, i18n } = useTranslation();
   const [page, setPage] = useState<"home" | "settings" | Module>("home");
+  const [network, setNetwork] = useState<Module>();
   const [preferences, setPreferences] = useState(initial);
   const [saveFailed, setSaveFailed] = useState(false);
   const unsaved = useRef<Partial<Preferences>>({});
@@ -42,6 +44,7 @@ export function App({ initial }: { initial: Preferences }) {
       />
     );
   }
+  if (network) return <NetworkPage module={network} onClose={() => setNetwork(undefined)} />;
   if (page !== "home") return <ModulePage module={page} onClose={() => setPage("home")} />;
   return (
     <div className="flex min-h-screen flex-col">
@@ -55,7 +58,7 @@ export function App({ initial }: { initial: Preferences }) {
           {t("settings.title")}
         </button>
       </header>
-      <Library onOpen={setPage} />
+      <Library onOpen={setPage} onNetwork={setNetwork} />
     </div>
   );
 }

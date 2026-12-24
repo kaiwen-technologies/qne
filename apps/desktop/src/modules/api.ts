@@ -15,6 +15,28 @@ export interface Module {
   undoable: boolean;
   /** The version that can be installed now, and what it asks for that the installed one did not. */
   offer: { version: string; permissions: Permission[] } | null;
+  /** Whether it may use the network. Null if it does not ask for it or cannot run. */
+  network: boolean | null;
+}
+
+/** One finished request. Path, headers and content are never recorded. */
+export interface NetworkRecord {
+  host: string;
+  method: string;
+  /** Milliseconds since 1970. */
+  started: number;
+  /** Bytes. */
+  sent: number;
+  received: number;
+  /** The status of the answer, or why there was none. */
+  outcome: { Ok: number } | { Err: string };
+}
+
+export interface NetworkAccess {
+  hosts: string[];
+  allowed: boolean;
+  /** The newest last. */
+  records: NetworkRecord[];
 }
 
 export interface Overview {
@@ -33,6 +55,10 @@ export const closeModule = (instance: number) => invoke<void>("close_module", { 
 /** Passes on a module's message unread. Rejects if the module must be closed. */
 export const callModuleApi = (instance: number, message: string, acted: boolean) =>
   invoke<string>("call_module_api", { instance, message, acted });
+export const networkAccess = (id: string) => invoke<NetworkAccess | null>("network_access", { id });
+/** Rejects if the choice could not be saved. */
+export const allowNetwork = (id: string, allowed: boolean) =>
+  invoke<void>("allow_network", { id, allowed });
 export const checkUpdates = () => invoke<void>("check_updates");
 export const installModule = (id: string, version: string) =>
   invoke<void>("install_module", { id, version });

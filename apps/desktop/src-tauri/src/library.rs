@@ -84,6 +84,8 @@ pub struct Listed {
     /// Whether the user still has to keep or undo an update.
     undoable: bool,
     offer: Option<Offer>,
+    /// Whether it may use the network. None if it does not ask for it or cannot run.
+    network: Option<bool>,
 }
 
 /// A version that can be installed now.
@@ -188,6 +190,7 @@ impl Library {
                     undoable: false,
                     publisher: None,
                     offer: None,
+                    network: package.hosts().map(|_| modules.may_use_network(id)),
                 })
                 .collect(),
         };
@@ -365,6 +368,8 @@ impl Store {
                 undoable: active.is_some_and(|a| !a.confirmed),
                 publisher,
                 offer,
+                network: (runnable.get(id).and_then(Package::hosts))
+                    .map(|_| modules.may_use_network(id)),
             })
         });
         Ok(listed.collect())
