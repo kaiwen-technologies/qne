@@ -441,6 +441,14 @@ fn only_leftovers_are_removed_and_a_leftover_in_use_does_not_stop_opening() {
     )
     .unwrap();
 
+    // The pointer is fine but the live generation cannot be opened.
+    let os_key = live.join("key.dpapi");
+    let protected = fs::read(&os_key).unwrap();
+    flip_byte(&os_key, 40);
+    assert!(Profile::open(&dir, &[SCHEMA]).is_err());
+    assert!(leftover.exists());
+    fs::write(&os_key, protected).unwrap();
+
     // Opened without sharing, so it cannot be deleted.
     let held = fs::File::options()
         .read(true)
