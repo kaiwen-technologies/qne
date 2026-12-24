@@ -5,7 +5,7 @@ use tauri::{
     webview::{NewWindowResponse, PageLoadEvent},
 };
 
-use crate::{leave_key, modules::Modules};
+use crate::{leave_key, memory_guard, modules::Modules};
 
 /// WebRTC ignores the content security policy, so it is removed from every frame.
 const REMOVE_WEBRTC: &str =
@@ -47,8 +47,9 @@ pub fn open(app: &App) -> tauri::Result<()> {
         .initialization_script_for_all_frames(ANSWER_HEARTBEAT)
         .on_page_load(|window, payload| {
             // A reloaded shell has forgotten what it had open.
-            if payload.event() == PageLoadEvent::Started {
-                window.state::<Modules>().close_all();
+            match payload.event() {
+                PageLoadEvent::Started => window.state::<Modules>().close_all(),
+                PageLoadEvent::Finished => memory_guard::refresh(&window),
             }
         })
         .additional_browser_args(&browser_args())

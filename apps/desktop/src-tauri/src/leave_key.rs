@@ -1,5 +1,5 @@
 //! F6 leaves a module. WebView2 reports the key to the host before any page sees it, so a module
-//! can neither block nor imitate it, even while it hangs. The only `unsafe` in this crate.
+//! can neither block nor imitate it, even while it hangs.
 #![allow(unsafe_code)]
 
 use tauri::WebviewWindow;

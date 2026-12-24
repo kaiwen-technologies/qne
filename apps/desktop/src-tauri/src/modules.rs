@@ -16,9 +16,11 @@ use qne_core::{
     manifest::{self, Manifest, is_safe_relative_path},
 };
 use tauri::{
-    Manager as _, Runtime, State, UriSchemeContext, UriSchemeResponder,
+    AppHandle, Manager as _, Runtime, State, UriSchemeContext, UriSchemeResponder, WebviewWindow,
     http::{Method, Request, Response, StatusCode, header},
 };
+
+use crate::memory_guard;
 
 /// WebView2 serves a custom scheme from `http://<scheme>.<host>`, and Tauri treats exactly
 /// `<scheme>.localhost` as its own. Here the host is `<module>.i<instance>.localhost`: Chromium
@@ -78,8 +80,15 @@ pub struct Opened {
 }
 
 #[tauri::command]
-pub fn open_module(modules: State<'_, Modules>, id: ModuleId) -> Result<Opened, &'static str> {
-    modules.open(&id).ok_or("not installed")
+pub fn open_module(
+    window: WebviewWindow,
+    modules: State<'_, Modules>,
+    id: ModuleId,
+) -> Result<Opened, &'static str> {
+    memory_guard::refresh(&window);
+    let opened = modules.open(&id).ok_or("not installed")?;
+    memory_guard::watch(window.app_handle().clone(), opened.instance);
+    Ok(opened)
 }
 
 #[tauri::command]
@@ -120,6 +129,10 @@ impl Modules {
 
     fn close(&self, instance: u64) {
         self.lock().modules.remove(&instance);
+    }
+
+    pub fn is_current(&self, instance: u64) -> bool {
+        self.lock().modules.contains_key(&instance)
     }
 
     pub fn close_all(&self) {
@@ -164,6 +177,15 @@ fn parse_host(host: &str) -> Option<(ModuleId, u64)> {
     Some((id.parse().ok()?, instance.parse().ok()?))
 }
 
+/// Closes an opening that used too much, and tells the shell.
+pub fn overloaded<R: Runtime>(app: &AppHandle<R>, instance: u64) {
+    app.state::<Modules>().close(instance);
+    if let Some(shell) = app.get_webview_window("main") {
+        let event = format!("new CustomEvent('qne:overload', {{ detail: {instance} }})");
+        let _ = shell.eval(format!("window.dispatchEvent({event})"));
+    }
+}
+
 pub fn serve<R: Runtime>(
     context: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
@@ -174,11 +196,8 @@ pub fn serve<R: Runtime>(
     tauri::async_runtime::spawn_blocking(move || {
         let host = request.uri().host().unwrap_or_default();
         let access = app.state::<Modules>().access(host, Instant::now());
-        if let Access::Overload(instance) = access
-            && let Some(shell) = app.get_webview_window("main")
-        {
-            let event = format!("new CustomEvent('qne:overload', {{ detail: {instance} }})");
-            let _ = shell.eval(format!("window.dispatchEvent({event})"));
+        if let Access::Overload(instance) = access {
+            overloaded(&app, instance);
         }
         responder.respond(respond(access, &request));
     });
