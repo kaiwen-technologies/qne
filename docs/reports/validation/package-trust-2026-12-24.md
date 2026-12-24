@@ -1,0 +1,153 @@
+# G03 validation: signed catalog and package installation
+
+Date: 2026-12-24. Crate: `crates/package-manager`. Machine: Windows 11, Rust 1.99.1. Design and TUF comparison: [ADR-0006](../../adr/0006-package-trust-and-install.md). This records evidence; it does not close the gate.
+
+## Commands and results
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check` | clean |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
+| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 70 |
+
+`qne-package-manager`: 70 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
+
+## Required evidence
+
+| WP-00 item | Where |
+|---|---|
+| Bad signature, thresholds, duplicate signatures and keys | `tests/trust.rs` |
+| Key rotation: old and new threshold, version step, restart | `root_rotation` |
+| Expiry, rollback, same version with other bytes | `tests/trust.rs` |
+| Stolen catalog key: floor reset only when every catalog key is replaced, online and by app update | `replacing_the_catalog_keys_recovers_from_a_stolen_key`, `the_floor_is_forgotten_only_when_every_catalog_key_is_replaced`, `a_surviving_key_cannot_replay_an_older_catalog` |
+| Process killed before and after the single write of a root rotation | `a_crash_during_rotation_keeps_root_and_floor_together` |
+| Revocation | `revoked_prerelease_and_unknown_releases_are_not_authorized` |
+| Hostile archives, built in the test | `tests/archive.rs`, `tests/store.rs` |
+| Crash injection | `tests/crash.rs` |
+| Failed writes | `disk_full_at_any_install_step`, `a_write_that_fails_keeps_the_old_version`, `a_failed_write_keeps_the_old_metadata` |
+| Shared vectors | `fixtures/trust/vectors.json`, 23 cases |
+
+## Review of 53e23fa
+
+The independent review found no P0 or P1. Its P2 and P3 findings are fixed, each with a regression in `tests/review.rs`. With each of eleven fix lines reverted in turn, those tests failed.
+
+| Finding | Fix |
+|---|---|
+| Rollback could restore a version with missing dependencies | checked at rollback; pending previous versions count as dependents |
+| Revocation enforced only at authorization | rechecked at install and rollback; shown by update check, plan and `health` |
+| One damaged `active.json` blocked the store, silently | that module is `Corrupted` and reported; repair and uninstall keep data |
+| Same digest under two versions reported success | version compared too |
+| Directory entry could carry compressed bytes | rejected |
+| Unreadable cached catalog failed `open` | treated as absent, floor kept |
+
+## Re-review of 53e23fa..b118e84
+
+Five items, each with a regression that failed with its fix line reverted.
+
+| Item | Fix | Regression |
+|---|---|---|
+| A repair could overwrite the interrupted update's snapshot | numbered snapshots; cut-off ones are preserved and reported | `a_repair_never_touches_the_interrupted_updates_snapshot` |
+| Folders of a failed repair decided the data's version | the recorded version does; the abort removes its folder | `a_failed_repair_leaves_no_trace_of_its_version` |
+| Revocations were lost with the cached catalog | stored on their own, later made permanent | `revocations_outlive_the_catalog_that_listed_them` |
+| Any catalog role change reset the floor | only when no key survives | `a_surviving_key_cannot_replay_an_older_catalog` |
+| A revoked pending version could not be replaced | superseded, keeping the original snapshot | `a_revoked_pending_version_can_be_superseded` |
+
+`Migration` now keeps snapshots by number, and `recover` returns `Recovery { failed, preserved }`.
+
+## Third follow-up
+
+| Item | Fix | Regression |
+|---|---|---|
+| A damaged `snapshots.json` forced uninstall and data deletion | copied aside and rebuilt; unprovable data is `Unknown` | `a_damaged_snapshot_list_never_blocks_a_module`, `reinstall_over_damaged_bookkeeping` |
+| Preserved snapshots could not be restored | journalled `restore_preserved`, which preserves the current data first | `restoring_is_explicit_and_keeps_what_it_replaces`, `restore_of_a_preserved_snapshot` |
+| A damaged journal assumed the last recorded data version | recorded as `Unknown` | `a_damaged_journal_leaves_the_data_version_unknown` |
+| A later catalog lifted a revocation | accepted revocations accumulate | `revocations_outlive_the_catalog_that_listed_them`, `a_release_stays_revoked_when_a_later_catalog_lists_it_again` |
+| The manifest parser accepted duplicate keys | rejected at any depth | `duplicate_object_keys_are_rejected` (`qne-core`) |
+
+Envelope, root and catalog already rejected duplicates. The store's own records and `state.json` are written by this client; duplicate map keys inside them are not checked.
+
+The interoperability run below was repeated at `8bf2ea4` and `46efda8` with registry `5f2a00c` and exited 0 both times.
+
+## Review of 945dc1a
+
+| Finding | Fix | Regression |
+|---|---|---|
+| Another publisher could take over data with a damaged record | unknown data is refused without `UnknownData::Adopt`; an unaccounted-for data folder is unknown | `unaccounted_data_needs_the_users_choice` |
+| A hook that kept failing wedged a module | a restore that cannot preserve is dropped; `abandon` for restore, rollback and install abort | `a_restore_that_cannot_*`, `a_rollback_or_install_that_cannot_be_undone_can_be_abandoned`, `abandoning_what_cannot_finish` |
+| Forged revocations were permanent and could fill the set | restart after a full catalog key replacement; a full set blocks nothing | `only_replacing_every_catalog_key_restarts_the_revocations`, `a_full_set_never_blocks_a_catalog` |
+| Snapshot numbers were reused | high-water mark | `a_discarded_number_is_never_given_out_again`, `an_unlisted_snapshot_is_never_overwritten` |
+| Rollback without its snapshot succeeded | refused | `a_rollback_without_its_snapshot_is_refused` |
+| A newer app's journal read as damage | journals carry a format number | `a_journal_from_a_newer_app_is_left_alone` |
+
+This replaces two statements under the third follow-up: unknown data no longer installs without consent, and revocations are not permanent across a full key replacement.
+
+Eighteen fix lines were reverted or weakened one at a time; a test failed each time.
+
+## Crash injection
+
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 143 injected crashes:
+
+| Operation | Crashes | Expected result |
+|---|---|---|
+| First install | 16 | old before `active.json` is replaced, new from then on |
+| Update with data migration | 16 | same |
+| Superseding a revoked pending version | 17 | same |
+| Repair of a damaged module | 16 | same |
+| Confirm | 6 | old only if the journal was not written, else new |
+| Rollback of an update | 8 | same |
+| Rollback of a first install | 7 | same |
+| Uninstall | 5 | same |
+| Uninstall of a damaged module | 3 | same |
+| Delete data | 3 | same |
+| Recovery of a damaged journal | 2 | new |
+| Restore of a preserved snapshot | 10 | old only if the journal was not written, else new |
+| Reinstall, adopting unknown data, over a damaged index and record | 20 | old (bookkeeping rebuilt) before `active.json` is replaced, new from then on |
+| Abandoning a restore, rollback or install abort | 8 | abandoned |
+| Dropping a restore that cannot preserve | 4 | old |
+| Replacing a damaged sequence | 2 | old, then a high number |
+
+A further six kill the recovery of a half-finished update, supersede or repair a second time (expected: old), and two surround the single write of a root rotation.
+
+Steps: every temporary-file rename, staging, copy, each extracted file, journal, directory move, half-way through the migration hook, activation, cleanup, each restore stage, the quarantine of a damaged record, and each recovery stage.
+
+Failpoints exist only in the test build (`cfg(test)`).
+
+## Registry pipeline to client
+
+qne at `f408de6` (branch `feat/wp-00-package-trust`), qne-registry at `5f2a00c` (branch `feat/wp-00-pipeline`, clean tree), Node 22.16.0.
+
+```
+node <qne-registry>/tests/make-interop.js <empty-dir>
+cargo run -q --locked -p qne-package-manager --example verify_registry -- <empty-dir>
+```
+
+Both a freshly generated set and the set already in `%TEMP%\qne-interop` (registry commit not recorded for that one) exited 0 and printed:
+
+```
+official.counter 1.0.0 active
+official.notes-lite 1.0.0 active
+```
+
+The same fresh set with one byte appended to a package exited 1 (`package size or digest does not match the catalog`). No deviation from ADR-0003 appeared on either side. The example uses the public API only and passes the whole `root.dsse.json` envelope as the embedded root: the client's anchor is a self-signed envelope, not the bare payload. One sample module requests `storage.module`; neither has dependencies, several releases, revocations or a root rotation.
+
+## Not proven
+
+- **Power loss.** An aborted process leaves the OS cache intact. Files are flushed (`FlushFileBuffers`), but directories are not, so the order of renames after a power cut rests on NTFS metadata journaling.
+- **A real full disk.** Failures are injected at the named steps, plus one real failure from a blocked file name. A failure in the middle of a single write was not produced.
+- **Antivirus and open files.** The rename retry and best-effort deletion were not exercised against a process holding files open.
+- **Second process.** Locking was tested with two handles in one process.
+- **Symlinks on disk.** The store does not check for links or junctions planted in its own directory; that attacker runs as the same user (outside the threat model).
+- **Archive parser.** Single-byte corruption and truncation of one small archive produced no panic. No fuzzing was done.
+- **Registry interoperability beyond the two sample modules.** The vectors were run by this crate only, and the run below covers a first install of two small packages.
+- **No independent security review.**
+
+## Contract questions for the registry
+
+The catalog shape leaves these open. This crate chose the strict reading.
+
+1. `releases[].permissions` uses the manifest's objects (`capability`, `reasonKey`, `hosts`) and must equal the manifest's list, in order.
+2. `sdkRange`, `coreRange`, `platforms` must equal the manifest's.
+3. Ranges use Rust `semver` syntax: comparators separated by commas, no `||`, and a bare `1.2.3` means `^1.2.3`. In a revocation write `=1.2.3` for one version.
+4. Releases carry no `dependencies`. The resolver therefore needs each candidate's verified manifest (`DependenciesUnknown`). Adding the field to the catalog would let one resolution pass plan everything.
+5. Prereleases are never offered or authorized. Two releases that differ only in build metadata are rejected.
+6. Unknown fields are rejected in envelopes too.

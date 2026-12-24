@@ -10,6 +10,7 @@ use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::unique_keys::UniqueKeys;
 use crate::{ContributionId, ModuleId};
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -203,6 +204,7 @@ impl Manifest {
         if bytes.len() > MAX_BYTES {
             return Err(ManifestError::TooLarge);
         }
+        serde_json::from_slice::<UniqueKeys>(bytes)?;
         let manifest: Self = serde_json::from_slice(bytes)?;
         let problems = manifest.problems();
         if problems.is_empty() {
