@@ -1,0 +1,67 @@
+# G03 validation: signed catalog and package installation
+
+Date: 2026-12-24. Crate: `crates/package-manager`. Machine: Windows 11, Rust 1.99.1. Design and TUF comparison: [ADR-0006](../../adr/0006-package-trust-and-install.md). This records evidence; it does not close the gate.
+
+## Commands and results
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check` | clean |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
+| `cargo test --workspace --locked` | passed: `qne-core` 10, `qne-package-manager` 45 |
+
+`qne-package-manager`: 45 tests passed, 1 ignored (`regenerate`, which rewrites the vectors). The package's tests took 20 to 40 s on a machine that was also running other builds; most of it is the crash tests.
+
+## Required evidence
+
+| WP-00 item | Where |
+|---|---|
+| Bad signature, thresholds, duplicate signatures and keys | `tests/trust.rs` |
+| Key rotation: old and new threshold, version step, restart | `root_rotation` |
+| Expiry, rollback, same version with other bytes | `tests/trust.rs` |
+| Revocation | `revoked_prerelease_and_unknown_releases_are_not_authorized` |
+| Hostile archives, built in the test | `tests/archive.rs`, `tests/store.rs` |
+| Crash injection | `tests/crash.rs` |
+| Failed writes | `disk_full_at_any_install_step`, `a_write_that_fails_keeps_the_old_version`, `a_failed_write_keeps_the_old_metadata` |
+| Shared vectors | `fixtures/trust/vectors.json`, 18 cases |
+
+## Crash injection
+
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data, snapshot) with the complete old or complete new state. 52 injected crashes:
+
+| Operation | Crashes | Expected result |
+|---|---|---|
+| First install | 13 | old before `active.json` is replaced, new from then on |
+| Update with data migration | 13 | same |
+| Confirm | 5 | old only if the journal was not written, else new |
+| Rollback of an update | 6 | same |
+| Rollback of a first install | 5 | same |
+| Uninstall | 5 | same |
+| Delete data | 3 | same |
+| Second crash while undoing an update | 2 | old |
+
+Steps: every temporary-file rename, staging, copy, each extracted file, journal, directory move, half-way through the migration hook, activation, cleanup, and each recovery stage.
+
+Failpoints exist only in the test build (`cfg(test)`).
+
+## Not proven
+
+- **Power loss.** An aborted process leaves the OS cache intact. Files are flushed (`FlushFileBuffers`), but directories are not, so the order of renames after a power cut rests on NTFS metadata journaling.
+- **A real full disk.** Failures are injected at the named steps, plus one real failure from a blocked file name. A failure in the middle of a single write was not produced.
+- **Antivirus and open files.** The rename retry and best-effort deletion were not exercised against a process holding files open.
+- **Second process.** Locking was tested with two handles in one process.
+- **Symlinks on disk.** The store does not check for links or junctions planted in its own directory; that attacker runs as the same user (outside the threat model).
+- **Archive parser.** Single-byte corruption and truncation of one small archive produced no panic. No fuzzing was done.
+- **Registry interoperability.** The vectors were run by this crate only. No archive produced by a Node tool was tested.
+- **No independent security review.**
+
+## Contract questions for the registry
+
+The catalog shape leaves these open. This crate chose the strict reading.
+
+1. `releases[].permissions` uses the manifest's objects (`capability`, `reasonKey`, `hosts`) and must equal the manifest's list, in order.
+2. `sdkRange`, `coreRange`, `platforms` must equal the manifest's.
+3. Ranges use Rust `semver` syntax: comparators separated by commas, no `||`, and a bare `1.2.3` means `^1.2.3`. In a revocation write `=1.2.3` for one version.
+4. Releases carry no `dependencies`. The resolver therefore needs each candidate's verified manifest (`DependenciesUnknown`). Adding the field to the catalog would let one resolution pass plan everything.
+5. Prereleases are never offered or authorized. Two releases that differ only in build metadata are rejected.
+6. Unknown fields are rejected in envelopes too.
