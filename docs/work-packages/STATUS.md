@@ -8,7 +8,7 @@ Last updated: 2026-12-24. All evidence comes from draft pull requests; nothing i
 |---|---|---|
 | WP-00 | in progress | [WP-00](WP-00.md). Spikes built; the last package-trust fixes are under review |
 | WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; installer, signing, SBOM and dependency audit are not started |
-| WP-02 | not started | Libraries exist from G02 and G06; nothing is connected to the app |
+| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved; encrypted profiles and jobs are not connected |
 | WP-03 | not started | Libraries exist from G01 and G03; the app has no module host |
 | WP-04 | not started | The resolver exists from G08; the SDK does not |
 | WP-05 | not started | |
@@ -23,7 +23,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 |---|---|---|---|
 | G01 | evidence recorded | [Isolation report](../reports/validation/module-isolation-2026-12-24.md), [ADR-0007](../adr/0007-module-isolation.md) | Memory exhaustion, clipboard, DNS and UI spoofing untested; independent review; owner accepts ADR-0007 |
 | G02 | in progress | [Storage report](../reports/validation/storage-2026-12-24.md), [ADR-0004](../adr/0004-encrypted-storage-and-key-recovery.md) | Two review rounds fixed; the final crash-safe publication change was read by the lead agent only. Power loss, full disk, kills during migration or mid-copy; passphrase policy and change |
-| G03 | in progress | [Package trust report](../reports/validation/package-trust-2026-12-24.md), [ADR-0006](../adr/0006-package-trust-and-install.md) | Final recheck of the third-round fixes; a module whose data hook keeps failing in `discard` or `list` has no way out; a signed way to lift a revocation; fuzzing, power loss, concurrent processes |
+| G03 | in progress | [Package trust report](../reports/validation/package-trust-2026-12-24.md), [ADR-0006](../adr/0006-package-trust-and-install.md) | The final AI recheck found nothing that blocks merging; a module whose data hook keeps failing in `discard` or `list` has no way out; a signed way to lift a revocation; fuzzing, power loss, concurrent processes |
 | G04 | in progress | Registry pull request 2: validators and a separate signing step | Upload, SBOM and provenance; the plan may not enforce branch and environment protection |
 | G05 | in progress | Both sample modules packed by the registry install in the package manager; a tampered one is refused | Module SDK; Store display fields missing from the catalog contract |
 | G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Worker loop; job purge; fencing of external effects is left to handlers |
