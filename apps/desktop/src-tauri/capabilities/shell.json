@@ -2,5 +2,5 @@
   "identifier": "shell",
   "description": "What the main window may call.",
   "windows": ["main"],
-  "permissions": ["allow-app-info"]
+  "permissions": ["allow-app-info", "allow-load-preferences", "allow-save-preferences"]
 }

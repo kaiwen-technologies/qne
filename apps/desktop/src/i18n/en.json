@@ -10,6 +10,7 @@
     "theme": "Theme",
     "themes": { "system": "Use Windows setting", "light": "Light", "dark": "Dark" },
     "language": "Language",
+    "saveFailed": "Your change could not be saved and will be lost when Qne closes.",
     "version": "Version",
     "versionUnavailable": "Unavailable"
   }

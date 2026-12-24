@@ -9,7 +9,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const [exe, screenshot] = process.argv.slice(2);
-const port = 9333;
+const heading = "document.querySelector('h1')?.textContent";
+const dataDirectory = mkdtempSync(join(tmpdir(), "qne-smoke-data-"));
 
 // Counts connections, not requests: a bare connection is already a leak.
 let connections = 0;
@@ -19,27 +20,36 @@ const canary = createServer((socket) => {
 });
 await new Promise((resolve) => canary.listen(0, "127.0.0.1", resolve));
 
-const app = spawn(exe, [], {
-  stdio: "ignore",
-  env: {
-    ...process.env,
-    WEBVIEW2_USER_DATA_FOLDER: mkdtempSync(join(tmpdir(), "qne-smoke-")),
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
-  },
-});
 let failed = false;
 try {
-  await check();
+  await run(9333, check);
+  await run(9334, checkRestart);
 } catch (error) {
   failed = true;
   console.error(error);
-} finally {
-  app.kill();
 }
 process.exit(failed ? 1 : 0);
 
-async function check() {
-  const socket = new WebSocket((await findPage()).webSocketDebuggerUrl);
+/** Each run has fresh WebView data, but shares the Qne data. */
+async function run(port, test) {
+  const app = spawn(exe, [], {
+    stdio: "ignore",
+    env: {
+      ...process.env,
+      QNE_DATA_DIR: dataDirectory,
+      WEBVIEW2_USER_DATA_FOLDER: mkdtempSync(join(tmpdir(), "qne-smoke-")),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    },
+  });
+  try {
+    await test(await connect(port));
+  } finally {
+    app.kill();
+  }
+}
+
+async function connect(port) {
+  const socket = new WebSocket((await findPage(port)).webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     socket.onopen = resolve;
     socket.onerror = reject;
@@ -69,15 +79,24 @@ async function check() {
     return result.value;
   };
 
-  const heading = "document.querySelector('h1')?.textContent";
   for (let i = 0; i < 50 && !(await evaluate(heading)); i++) await sleep(100);
   assert.ok(
     await evaluate(heading),
     `the page rendered: ${await evaluate("location.href + document.documentElement.outerHTML")}`,
   );
+  return { send, evaluate };
+}
+
+async function check({ send, evaluate }) {
   const info = await evaluate("window.__TAURI_INTERNALS__.invoke('app_info')");
   assert.match(info.version, /^\d+\.\d+\.\d+$/);
   assert.equal(await evaluate("typeof RTCPeerConnection"), "undefined", "WebRTC is removed");
+
+  const save = (theme) =>
+    evaluate(`window.__TAURI_INTERNALS__.invoke("save_preferences",
+      { preferences: { theme: "${theme}", language: "tr" } }).then(() => "ok", () => "refused")`);
+  assert.equal(await save("dark"), "ok");
+  assert.equal(await save("purple"), "refused", "only known values are saved");
 
   const url = `http://127.0.0.1:${canary.address().port}/`;
   await evaluate(`fetch("${url}").then(() => "ok", () => "blocked")`);
@@ -98,7 +117,13 @@ async function check() {
   console.log("smoke test passed", info);
 }
 
-async function findPage() {
+async function checkRestart({ evaluate }) {
+  const shown = "[document.documentElement.dataset.theme, document.documentElement.lang].join()";
+  assert.equal(await evaluate(shown), "dark,tr", "preferences survive a restart");
+  console.log("restart test passed");
+}
+
+async function findPage(port) {
   for (let i = 0; i < 100; i++) {
     try {
       const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();

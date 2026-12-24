@@ -5,6 +5,7 @@ import tr from "./tr.json";
 
 /** Each language is listed by its own name, whatever the current language is. */
 export const LANGUAGES = { en: "English", tr: "Türkçe" } as const;
+export type Language = keyof typeof LANGUAGES;
 
 i18next.on("languageChanged", (language) => {
   document.documentElement.lang = language;

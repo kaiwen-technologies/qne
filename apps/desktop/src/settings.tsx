@@ -1,16 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { LANGUAGES } from "./i18n";
+import { LANGUAGES, type Language } from "./i18n";
+import type { Preferences } from "./preferences";
 import { THEMES, type Theme } from "./theme/theme";
 
 interface Props {
   theme: Theme;
-  onThemeChange: (theme: Theme) => void;
+  saveFailed: boolean;
+  onChange: (changed: Partial<Preferences>) => void;
   onClose: () => void;
 }
 
-export function Settings({ theme, onThemeChange, onClose }: Props) {
+export function Settings({ theme, saveFailed, onChange, onClose }: Props) {
   const { t, i18n } = useTranslation();
   const heading = useRef<HTMLHeadingElement>(null);
   const [version, setVersion] = useState<string | null>();
@@ -39,7 +41,7 @@ export function Settings({ theme, onThemeChange, onClose }: Props) {
       <Select
         label={t("settings.theme")}
         value={theme}
-        onChange={(value) => onThemeChange(value as Theme)}
+        onChange={(value) => onChange({ theme: value as Theme })}
       >
         {THEMES.map((name) => (
           <option key={name} value={name}>
@@ -50,7 +52,7 @@ export function Settings({ theme, onThemeChange, onClose }: Props) {
       <Select
         label={t("settings.language")}
         value={i18n.resolvedLanguage ?? "en"}
-        onChange={(value) => i18n.changeLanguage(value)}
+        onChange={(value) => onChange({ language: value as Language })}
       >
         {Object.entries(LANGUAGES).map(([code, name]) => (
           <option key={code} value={code} lang={code}>
@@ -58,6 +60,11 @@ export function Settings({ theme, onThemeChange, onClose }: Props) {
           </option>
         ))}
       </Select>
+      {saveFailed && (
+        <p role="alert" className="py-3">
+          {t("settings.saveFailed")}
+        </p>
+      )}
       {version !== undefined && (
         <p className="flex justify-between py-3">
           <span>{t("settings.version")}</span>

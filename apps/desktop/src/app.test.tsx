@@ -6,6 +6,7 @@ import { App } from "./app";
 import i18n from "./i18n";
 import en from "./i18n/en.json";
 import tr from "./i18n/tr.json";
+import { DEFAULTS } from "./preferences";
 
 let systemDark = false;
 let notifySystem = () => {};
@@ -36,7 +37,7 @@ test("both languages define the same texts", () => {
 });
 
 test("changing the language updates the page and the document language", async () => {
-  render(<App />);
+  render(<App initial={DEFAULTS} />);
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   await userEvent.selectOptions(screen.getByLabelText("Language"), "Türkçe");
   expect(await screen.findByRole("heading", { name: "Ayarlar" })).toBeVisible();
@@ -44,7 +45,7 @@ test("changing the language updates the page and the document language", async (
 });
 
 test("the theme follows Windows until the user picks one", async () => {
-  render(<App />);
+  render(<App initial={DEFAULTS} />);
   expect(document.documentElement.dataset.theme).toBe("light");
   systemDark = true;
   act(() => notifySystem());
@@ -55,7 +56,7 @@ test("the theme follows Windows until the user picks one", async () => {
 });
 
 test("settings can be reached and left with the keyboard", async () => {
-  render(<App />);
+  render(<App initial={DEFAULTS} />);
   await userEvent.tab();
   await userEvent.keyboard("{Enter}");
   expect(screen.getByRole("heading", { name: "Settings" })).toHaveFocus();
@@ -67,7 +68,33 @@ test("settings can be reached and left with the keyboard", async () => {
 
 test("a failed version lookup is shown, not hidden", async () => {
   mockIPC(() => Promise.reject(new Error("no")));
-  render(<App />);
+  render(<App initial={DEFAULTS} />);
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(await screen.findByText("Unavailable")).toBeVisible();
+});
+
+test("a saved theme applies at start, and each change saves every setting", async () => {
+  const saved: unknown[] = [];
+  mockIPC((command, args) => {
+    if (command === "app_info") return { version: "1.2.3" };
+    if (command === "save_preferences") saved.push(args);
+  });
+  render(<App initial={{ theme: "dark", language: null }} />);
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await userEvent.selectOptions(screen.getByLabelText("Language"), "Türkçe");
+  await userEvent.selectOptions(await screen.findByLabelText("Tema"), "Açık");
+  expect(saved).toEqual([
+    { preferences: { theme: "dark", language: "tr" } },
+    { preferences: { theme: "light", language: "tr" } },
+  ]);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a failed save is announced", async () => {
+  mockIPC(() => Promise.reject(new Error("disk full")));
+  render(<App initial={DEFAULTS} />);
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await userEvent.selectOptions(screen.getByLabelText("Theme"), "Dark");
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be saved");
 });

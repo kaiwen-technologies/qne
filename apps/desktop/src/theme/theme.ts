@@ -1,12 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 export const THEMES = ["system", "light", "dark"] as const;
 export type Theme = (typeof THEMES)[number];
 
 /** Applies the theme to the document and follows Windows while set to "system". */
-export function useTheme() {
-  const [theme, setTheme] = useState<Theme>("system");
-
+export function useTheme(theme: Theme) {
   useEffect(() => {
     const dark = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
@@ -17,6 +15,4 @@ export function useTheme() {
     dark.addEventListener("change", apply);
     return () => dark.removeEventListener("change", apply);
   }, [theme]);
-
-  return [theme, setTheme] as const;
 }
