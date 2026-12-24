@@ -66,7 +66,7 @@ Five items, each with a regression that failed with its fix line reverted.
 
 Envelope, root and catalog already rejected duplicates. The store's own records and `state.json` are written by this client; duplicate map keys inside them are not checked.
 
-The interoperability run below was repeated at `8bf2ea4` and `46efda8` with registry `5f2a00c` and exited 0 both times.
+The interoperability run below was repeated at `8bf2ea4`, `46efda8` and `3718aaf` with registry `5f2a00c` and exited 0 each time.
 
 ## Review of 945dc1a
 
@@ -83,9 +83,20 @@ This replaces two statements under the third follow-up: unknown data no longer i
 
 Eighteen fix lines were reverted or weakened one at a time; a test failed each time.
 
+## Follow-ups after the recheck of ce072c3
+
+| Finding | Fix | Regression |
+|---|---|---|
+| A failing `discard` or `list` wedged a module | a snapshot that cannot be discarded stays indexed and preserved; no operation needs a list to finish | `a_snapshot_that_cannot_be_discarded_holds_nothing_up`, `a_hook_that_cannot_list_keeps_a_verified_version_running`, `deleting_data_past_a_snapshot_that_cannot_be_discarded` |
+| `abandon` threw away good data when only tidying up had failed | nothing is left unfinished then; `abandon` also retries recovery first | `an_undone_update_is_not_left_to_abandon`, `abandoning_tries_to_recover_first` |
+| A missing `sequence.json` reused numbers | clock floor for a module with records | `a_missing_sequence_of_a_known_module_restarts_far_above` |
+| Compromise recovery and cumulative revocations were unstated | ADR-0003 | documentation only |
+
+`a_failing_hook_blocks_only_its_module` now fails a `restore`: a failing `discard` no longer blocks anything. Ten fix lines were reverted one at a time; a test failed each time.
+
 ## Crash injection
 
-A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 143 injected crashes:
+A child test process calls `std::process::abort` at a named step; the parent runs recovery twice and compares everything observable (active record, version folders and their files, data record, snapshot list, data, snapshots) with the complete old or complete new state. 150 injected crashes:
 
 | Operation | Crashes | Expected result |
 |---|---|---|
@@ -102,7 +113,8 @@ A child test process calls `std::process::abort` at a named step; the parent run
 | Recovery of a damaged journal | 2 | new |
 | Restore of a preserved snapshot | 10 | old only if the journal was not written, else new |
 | Reinstall, adopting unknown data, over a damaged index and record | 20 | old (bookkeeping rebuilt) before `active.json` is replaced, new from then on |
-| Abandoning a restore, rollback or install abort | 8 | abandoned |
+| Abandoning a restore, rollback or install abort | 11 | abandoned |
+| Delete data past a snapshot that cannot be discarded | 4 | old only if the journal was not written, else new |
 | Dropping a restore that cannot preserve | 4 | old |
 | Replacing a damaged sequence | 2 | old, then a high number |
 
