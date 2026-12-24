@@ -538,3 +538,21 @@ fn a_revoked_pending_version_can_be_superseded() {
     assert_eq!(w.data(A).as_deref(), Some("1.0.0 1"));
     assert!(snapshots(&w.store.data_dir(&id(A))).is_empty());
 }
+
+/// A damaged snapshot list must not leave a module stuck for good.
+#[test]
+fn a_damaged_snapshot_list_can_still_be_cleared() {
+    let mut w = World::new();
+    w.add(&a("1.0.0"));
+    w.install(&a("2.0.0")).unwrap();
+    fs::write(w.record(A, "snapshots.json"), "{").unwrap();
+    w.store.confirm(&id(A), &mut Data).unwrap();
+    // No safe number for another snapshot.
+    assert!(matches!(
+        w.install(&a("3.0.0")),
+        Err(StoreError::Corrupted(_))
+    ));
+    w.store.uninstall(&id(A), &mut Data).unwrap();
+    w.store.delete_data(&id(A), &mut Data).unwrap();
+    w.add(&a("3.0.0"));
+}

@@ -379,7 +379,12 @@ impl PackageStore {
         migration: &mut dyn Migration,
     ) -> Result<(), StoreError> {
         migration.discard(step)?;
-        let mut held = self.snapshots(id)?;
+        // A damaged list is reported by `recover`; it must not wedge the
+        // operation that is finishing.
+        let mut held = match self.snapshots(id) {
+            Err(StoreError::Corrupted(_)) => return Ok(()),
+            held => held?,
+        };
         if held.contains(&step.snapshot) {
             held.retain(|n| *n != step.snapshot);
             self.write_record(id, "snapshots.json", &held)?;
@@ -920,7 +925,12 @@ impl PackageStore {
             }
             Journal::DeleteData => {
                 failpoint("delete.journal")?;
-                for snapshot in self.snapshots(id)? {
+                // Snapshots in the data folder go with it either way.
+                let held = match self.snapshots(id) {
+                    Err(StoreError::Corrupted(_)) => Vec::new(),
+                    held => held?,
+                };
+                for snapshot in held {
                     let step = MigrationStep {
                         module: id.clone(),
                         data_dir: self.data_dir(id),
