@@ -1,6 +1,6 @@
 # ADR-0007: Module isolation
 
-Status: Proposed. Date: 2026-12-24. Evidence: [module isolation report](../reports/validation/module-isolation-2026-12-24.md).
+Status: Accepted. Accepted by the owner on 2026-12-24. Evidence: [module isolation report](../reports/validation/module-isolation-2026-12-24.md).
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0005: Durable jobs and transactional outbox
 
-Status: Proposed (awaiting review of the G06 evidence). Date: 2026-12-24.
+Status: Accepted. Accepted by the owner on 2026-12-24.
 
 ## Context
 
