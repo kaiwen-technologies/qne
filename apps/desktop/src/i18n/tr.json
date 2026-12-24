@@ -10,6 +10,7 @@
     "theme": "Tema",
     "themes": { "system": "Windows ayarını kullan", "light": "Açık", "dark": "Koyu" },
     "language": "Dil",
+    "saveFailed": "Değişikliğiniz kaydedilemedi, Qne kapanınca kaybolacak.",
     "version": "Sürüm",
     "versionUnavailable": "Alınamadı"
   }
