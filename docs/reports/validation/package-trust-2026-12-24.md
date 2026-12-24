@@ -133,6 +133,8 @@ Results for this round replace the table at the top, for the two crates only: fm
 | After a partial removal and `keep`, data passed as a known version | marked `Unknown` before removal | `data_left_by_a_partial_removal_is_unknown` |
 | `deletion.json` had no format number | format 1; newer is refused and left unchanged | `a_deletion_record_from_a_newer_app_is_left_alone` |
 
+Run at `2ba66de` on a private copy: fmt clean; clippy `-D warnings` (both crates, all targets) 0 findings; tests `qne-core` 7 + 4, `qne-package-manager` 122 passed, 1 ignored; registry interoperability at `5f2a00c` exit 0. Six mutations, all caught: the `requested` refusal removed (the sweep alone fails with "data came back", and so do two review tests), no `Unknown` mark before removal, never settle, settle despite held snapshots, a newer format taken for damage. The 22 mutations of the previous section were not rerun.
+
 ## Mutations
 
 Each replaces one line or block in `src/store.rs` (or `src/trust.rs`), after which `cargo test -p qne-package-manager` must fail. All listed were caught.
