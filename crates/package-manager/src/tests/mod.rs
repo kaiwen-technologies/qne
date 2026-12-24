@@ -1,7 +1,11 @@
 //! Unit tests live inside the crate so that the failpoints exist only in the
 //! test build. Keys are generated at run time.
 
+mod archive;
+mod crash;
 mod kit;
+mod resolve;
+mod store;
 mod trust;
 mod vectors;
 
@@ -54,6 +58,11 @@ pub(crate) mod failpoints {
     pub(crate) fn arm(step: &str, nth: usize, action: Action) {
         assert!(STEPS.contains(&step), "unknown step {step}");
         ARMED.set(Some((step.to_owned(), nth, action)));
+    }
+
+    /// Whether the armed failpoint is still waiting.
+    pub(crate) fn disarm() -> bool {
+        ARMED.take().is_some()
     }
 
     pub(crate) fn hit(name: &str) -> io::Result<()> {

@@ -11,7 +11,7 @@ use std::{
 use qne_core::{ModuleId, manifest::Platform};
 use semver::Version;
 
-use crate::{Catalog, Publisher, Release, envelope::Envelope, fsutil, metadata::Root};
+use crate::{Catalog, Publisher, Release, Timestamp, envelope::Envelope, fsutil, metadata::Root};
 
 pub const MAX_ROOT_BYTES: usize = 64 * 1024;
 pub const MAX_CATALOG_BYTES: usize = 8 * 1024 * 1024;
@@ -106,6 +106,7 @@ pub struct Authorized {
     pub(crate) module: ModuleId,
     pub(crate) publisher: Publisher,
     pub(crate) release: Release,
+    pub(crate) expires_at: Timestamp,
 }
 
 impl Authorized {
@@ -290,6 +291,7 @@ impl TrustStore {
             module: module.clone(),
             publisher: publisher.clone(),
             release: release.clone(),
+            expires_at: catalog.expires_at.min(self.root.expires_at),
         })
     }
 }

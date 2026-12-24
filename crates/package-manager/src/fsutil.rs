@@ -76,3 +76,18 @@ pub(crate) fn read_optional(path: &Path, max: usize) -> io::Result<Option<Vec<u8
     }
     Ok(Some(bytes))
 }
+
+pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
+    ignore_missing(fs::remove_file(path))
+}
+
+pub(crate) fn remove_dir(path: &Path) -> io::Result<()> {
+    ignore_missing(fs::remove_dir_all(path))
+}
+
+fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}

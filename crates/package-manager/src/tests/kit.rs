@@ -1,6 +1,7 @@
-//! Builders for keys, signed metadata and packages.
+//! Builders for keys, signed metadata, packages and a module data hook.
 
 use std::{
+    fs, io,
     io::Write,
     path::Path,
     time::{Duration, SystemTime},
@@ -14,8 +15,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Environment, TrustStore,
+    Authorized, Environment, Migration, MigrationStep, TrustStore,
     envelope::{hex, key_id, pae},
+    fsutil::failpoint,
 };
 
 pub const ROOT: &str = "application/vnd.qne.root.v1+json";
@@ -154,6 +156,11 @@ impl Spec {
         }
     }
 
+    pub fn with(mut self, field: &str, value: Value) -> Self {
+        self.manifest[field] = value;
+        self
+    }
+
     pub fn module(&self) -> &str {
         self.manifest["id"].as_str().unwrap()
     }
@@ -261,6 +268,63 @@ impl Registry {
         let catalog = self.catalog(&catalog_payload(version, modules, vec![]));
         trust.update_catalog(&catalog, now()).unwrap();
         trust
+    }
+
+    pub fn authorize(&self, package: &Package) -> Authorized {
+        let dir = tempfile::tempdir().unwrap();
+        authorize(&self.trust(dir.path(), 1, &[package]), package)
+    }
+}
+
+pub fn authorize(trust: &TrustStore, package: &Package) -> Authorized {
+    trust
+        .authorize(
+            &id(package.spec.module()),
+            &package.spec.version().parse().unwrap(),
+            &environment(),
+            now(),
+        )
+        .unwrap()
+}
+
+/// Keeps one text file of "module data" and snapshots it as the contract of
+/// [`Migration`] requires.
+pub struct Data;
+
+pub const STATE: &str = "state.txt";
+pub const SNAPSHOT: &str = "snapshot";
+
+fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
+    let temporary = path.with_extension("new");
+    let mut file = fs::File::create(&temporary)?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    drop(file);
+    crate::fsutil::rename(&temporary, path)
+}
+
+impl Migration for Data {
+    fn migrate(&mut self, step: &MigrationStep) -> io::Result<()> {
+        let state = step.data_dir.join(STATE);
+        let old = fs::read_to_string(&state).unwrap_or_default();
+        replace(&step.data_dir.join(SNAPSHOT), old.as_bytes())?;
+        fs::write(&state, "half-migrated")?;
+        failpoint("hook.mid-migrate")?;
+        replace(&state, format!("{} {}", step.to.0, step.to.1).as_bytes())
+    }
+
+    fn restore(&mut self, step: &MigrationStep) -> io::Result<()> {
+        match fs::read(step.data_dir.join(SNAPSHOT)) {
+            // There was no state before.
+            Ok(old) if old.is_empty() => crate::fsutil::remove_file(&step.data_dir.join(STATE)),
+            Ok(old) => replace(&step.data_dir.join(STATE), &old),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn discard(&mut self, step: &MigrationStep) -> io::Result<()> {
+        crate::fsutil::remove_file(&step.data_dir.join(SNAPSHOT))
     }
 }
 
