@@ -249,7 +249,15 @@ fn migrate(connection: &mut Connection, schemas: &[Schema]) -> Result<(), Error>
             [schema.owner],
             |row| row.get(0),
         )?;
-        for migration in schema.migrations.iter().skip(applied as usize) {
+        let pending = schema
+            .migrations
+            .get(applied as usize..)
+            .unwrap_or_default();
+        // Nothing is written, and nothing synced, when the schema is current.
+        if pending.is_empty() {
+            continue;
+        }
+        for migration in pending {
             transaction.execute_batch(migration)?;
         }
         transaction.execute(
