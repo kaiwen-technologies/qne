@@ -25,7 +25,7 @@ For archives: a general ZIP library, or a strict reader of a subset. For install
 
      | State | Meaning | Effect |
      |---|---|---|
-     | `requested` | The data folder may still be there | Install, `Adopt` included, and restore are refused. `recover` discards snapshots and removes the folder |
+     | `requested` | The data folder may still be there | Install, `Adopt` included, is refused; every snapshot is covered, so none can be restored. `recover` discards snapshots and removes the folder |
      | `data-removed` | Folder gone, hook may hold snapshots | `recover` retries the hook. The folder is never removed again, so a reinstall's data is safe |
      | `complete` | Nothing left | None |
      | `unverifiable` | The record was damaged | `recover` reports `DeletionUnverifiable` every time and nothing is discarded or removed |

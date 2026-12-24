@@ -950,9 +950,6 @@ impl PackageStore {
         if found.delete_requested {
             return Err(StoreError::DeletionRequested);
         }
-        // Restoring creates the data folder, which a pending deletion removes.
-        // A damaged record only bars what it covers, above.
-        self.refuse_during_deletion(id, true)?;
         let current = self.data_state(id)?;
         let mut source = found.data;
         source.publisher = source.publisher.or_else(|| current.publisher.clone());
