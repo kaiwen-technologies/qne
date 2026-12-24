@@ -1264,8 +1264,10 @@ fn a_damaged_deletion_mark_refuses_restores_and_deletes_nothing() {
     fs::write(w.record(A, "deletion.json"), "{").unwrap();
     hook.discard = false;
     deleted_data_stays_deleted(&mut w, &mut hook);
-    assert!(w.store.recover(&mut hook).unwrap().failed.is_empty());
-    assert!(hook.dir.join("2").exists());
+    for _ in 0..2 {
+        unverifiable(&mut w, &mut hook);
+        assert!(hook.dir.join("2").exists());
+    }
     let aside = w.record(A, "deletion.json.damaged-1");
     assert_eq!(fs::read_to_string(aside).unwrap(), "{");
     // Snapshots taken afterwards are not covered by the guess.
@@ -1321,8 +1323,8 @@ fn an_update_that_cannot_be_checked_can_wait_or_be_confirmed_safely() {
     }
 }
 
-/// The mark is on disk before anything is discarded, so even losing the
-/// journal mid-deletion does not bring the data back.
+/// A damaged journal beside an unfinished deletion loses nothing: the record
+/// alone says what is left, and the data does not come back.
 #[test]
 fn a_deletion_whose_journal_is_damaged_still_refuses_restoring() {
     let (mut w, mut hook) = kept_private();
@@ -1338,4 +1340,179 @@ fn a_deletion_whose_journal_is_damaged_still_refuses_restoring() {
     hook.discard = false;
     assert!(w.store.recover(&mut hook).unwrap().failed.is_empty());
     assert!(!hook.dir.join("2").exists());
+}
+
+fn unverifiable(w: &mut World, hook: &mut dyn Migration) {
+    let failed = w.store.recover(hook).unwrap().failed;
+    assert!(
+        matches!(&failed[..], [(_, StoreError::DeletionUnverifiable(_))]),
+        "{failed:?}"
+    );
+}
+
+/// Alpha uninstalled, keeping private data.
+fn uninstalled() -> World {
+    let mut w = World::new();
+    w.add(&a("1.0.0"));
+    w.store.uninstall(&id(A), &mut Data).unwrap();
+    fs::write(w.store.data_dir(&id(A)).join("secret.txt"), "DELETE ME").unwrap();
+    w
+}
+
+fn secret(w: &World) -> bool {
+    w.store.data_dir(&id(A)).join("secret.txt").exists()
+}
+
+fn try_adopt(w: &mut World) -> Result<crate::Installed, StoreError> {
+    let package = a("1.0.0").package();
+    let offer = w.registry.offer(&package);
+    w.store.install_with(
+        &offer.release,
+        &offer.trust,
+        &package.bytes[..],
+        now(),
+        UnknownData::Adopt,
+        &mut Data,
+    )
+}
+
+fn data_remains(result: Result<(), StoreError>) -> bool {
+    matches!(
+        result,
+        Err(StoreError::DeletionIncomplete {
+            data_remains: true,
+            ..
+        })
+    )
+}
+
+/// The request is on disk before anything is touched, and needs no journal.
+#[test]
+fn an_interrupted_deletion_lets_nothing_move_into_the_data_folder() {
+    for step in ["delete.marked", "delete.discarded"] {
+        let mut w = uninstalled();
+        failpoints::arm(step, 1, Action::Fail);
+        assert!(w.store.delete_data(&id(A), &mut Data).is_err());
+        assert!(!w.record(A, "journal.json").exists());
+        assert!(secret(&w), "{step}");
+        assert!(data_remains(try_adopt(&mut w).map(drop)), "{step}");
+        assert!(w.store.recover(&mut Data).unwrap().failed.is_empty());
+        assert!(!w.store.data_dir(&id(A)).exists(), "{step}");
+        w.install(&a("1.0.0")).unwrap();
+    }
+}
+
+#[test]
+fn a_data_folder_that_cannot_be_removed_is_reported_and_blocks_installing() {
+    let mut w = uninstalled();
+    let held = w.store.data_dir(&id(A)).join("secret.txt");
+    // Readable by others, but not deletable while open.
+    let open =
+        std::os::windows::fs::OpenOptionsExt::share_mode(fs::OpenOptions::new().read(true), 1)
+            .open(&held)
+            .unwrap();
+    assert!(data_remains(w.store.delete_data(&id(A), &mut Data)));
+    assert_eq!(w.store.recover(&mut Data).unwrap().failed.len(), 1);
+    assert!(data_remains(try_adopt(&mut w).map(drop)));
+    drop(open);
+    assert!(w.store.recover(&mut Data).unwrap().failed.is_empty());
+    assert!(!secret(&w));
+}
+
+#[test]
+fn the_data_of_a_reinstall_is_not_removed_by_an_earlier_deletion() {
+    let (mut w, mut hook) = kept_private();
+    incomplete(w.store.delete_data(&id(A), &mut hook));
+    w.adopt(&a("1.0.0"), &mut hook).unwrap();
+    hook.discard = false;
+    let data = w.data(A);
+    assert!(data.is_some());
+    assert!(w.store.recover(&mut hook).unwrap().failed.is_empty());
+    assert_eq!(w.data(A), data);
+}
+
+/// Nobody knows whether the damaged record had done its work, so data that is
+/// there is neither removed nor handed to anyone without the user's word.
+#[test]
+fn a_damaged_unfinished_deletion_waits_for_the_user() {
+    for keep in [false, true] {
+        let mut w = uninstalled();
+        failpoints::arm("delete.marked", 1, Action::Fail);
+        assert!(w.store.delete_data(&id(A), &mut Data).is_err());
+        fs::write(w.record(A, "deletion.json"), "{").unwrap();
+        unverifiable(&mut w, &mut Data);
+        assert!(secret(&w));
+        assert!(matches!(
+            try_adopt(&mut w),
+            Err(StoreError::DeletionUnverifiable(_))
+        ));
+        if keep {
+            w.store.keep_after_damaged_deletion(&id(A)).unwrap();
+            assert!(w.store.recover(&mut Data).unwrap().failed.is_empty());
+            try_adopt(&mut w).unwrap();
+        } else {
+            w.store.delete_data(&id(A), &mut Data).unwrap();
+            assert!(w.store.recover(&mut Data).unwrap().failed.is_empty());
+        }
+        assert_eq!(secret(&w), keep);
+        assert!(matches!(
+            w.store.keep_after_damaged_deletion(&id(A)),
+            Err(StoreError::NothingToResolve)
+        ));
+    }
+}
+
+#[test]
+fn keeping_after_a_damaged_record_makes_snapshots_restorable_again() {
+    let mut w = set_aside();
+    w.store.delete_data(&id(A), &mut Data).unwrap();
+    w.adopt(&a("1.0.0"), &mut Data).unwrap();
+    w.store.confirm(&id(A), &mut Data).unwrap();
+    w.install(&v2()).unwrap();
+    fs::write(w.record(A, "journal.json"), "{").unwrap();
+    w.store.recover(&mut Data).unwrap();
+    w.store.uninstall(&id(A), &mut Data).unwrap();
+    fs::write(w.record(A, "deletion.json"), "{").unwrap();
+    let number = listed(&mut w)[0].0;
+    assert!(matches!(
+        w.store.restore_preserved(&id(A), number, &mut Data),
+        Err(StoreError::DeletionRequested)
+    ));
+    w.store.keep_after_damaged_deletion(&id(A)).unwrap();
+    w.store
+        .restore_preserved(&id(A), number, &mut Data)
+        .unwrap();
+}
+
+/// Losing the index during an unfinished deletion must not hide what was taken
+/// after it.
+#[test]
+fn a_retried_deletion_with_a_lost_index_keeps_newer_snapshots_listed() {
+    for damage in [Some("{"), None] {
+        let (mut w, mut hook) = kept_private();
+        incomplete(w.store.delete_data(&id(A), &mut hook));
+        w.adopt(&a("1.0.0"), &mut hook).unwrap();
+        w.store.confirm(&id(A), &mut hook).unwrap();
+        w.store.uninstall(&id(A), &mut hook).unwrap();
+        let newer: u64 = fs::read_to_string(w.record(A, "sequence.json"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(hook.dir.join(newer.to_string()).exists());
+        match damage {
+            Some(bytes) => fs::write(w.record(A, "snapshots.json"), bytes).unwrap(),
+            None => fs::remove_file(w.record(A, "snapshots.json")).unwrap(),
+        }
+        let failed = w.store.recover(&mut hook).unwrap().failed;
+        assert!(
+            matches!(&failed[..], [(_, StoreError::DeletionIncomplete { .. })]),
+            "{failed:?}"
+        );
+        let held = w.store.preserved(&id(A), &mut hook).unwrap();
+        assert!(
+            held.iter()
+                .any(|s| s.number == newer && !s.delete_requested),
+            "{held:?}"
+        );
+    }
 }
