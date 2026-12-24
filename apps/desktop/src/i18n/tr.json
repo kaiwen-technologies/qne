@@ -61,7 +61,7 @@
     "problems": {
       "unavailable": "Bu modül açılamadı.",
       "unresponsive": "Bu modül yanıt vermediği için Qne tarafından kapatıldı.",
-      "misbehaved": "Bu modül Qne'yi aşırı yüklediği veya kabul edilmeyen bir ileti gönderdiği için kapatıldı."
+      "misbehaved": "Bu modül açıkken Qne aşırı yüklendi veya kabul etmediği bir ileti aldı, bu yüzden modül kapatıldı."
     }
   },
   "settings": {

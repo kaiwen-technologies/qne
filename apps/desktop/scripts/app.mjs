@@ -1,11 +1,20 @@
 // Starts the built app and drives its real window through the DevTools protocol.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export const temporaryDirectory = (name) => mkdtempSync(join(tmpdir(), `qne-${name}-`));
+
+/** Encoded, because PowerShell reads quotes and line breaks in a plain command incorrectly. */
+export function powershell(script) {
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const options = { stdio: ["ignore", "pipe", "ignore"] };
+  return execFileSync("powershell", ["-NoProfile", "-EncodedCommand", encoded], options)
+    .toString()
+    .trim();
+}
 
 /** Polls until `test` gives a truthy value. */
 export async function until(what, test, ms = 20_000) {

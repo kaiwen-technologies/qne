@@ -28,12 +28,18 @@ use windows::{
     Win32::{
         Foundation::HANDLE,
         System::{
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
+                JOBOBJECT_BASIC_LIMIT_INFORMATION, JobObjectBasicLimitInformation,
+                SetInformationJobObject,
+            },
             ProcessStatus::{
                 GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
             },
             Threading::{
-                OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-                PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+                BELOW_NORMAL_PRIORITY_CLASS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess,
+                WaitForSingleObject,
             },
         },
     },
@@ -69,6 +75,11 @@ struct Processes {
 }
 
 impl Guard {
+    /// Whether a process of an open module, or of one just closed, still runs.
+    pub fn has_modules(&self) -> bool {
+        (self.lock().renderers.values()).any(|(_, owner)| owner.is_some())
+    }
+
     fn lock(&self) -> MutexGuard<'_, Processes> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -91,8 +102,13 @@ impl Processes {
             }
         }
         // Without an open module it is a spare one, which the next module may get.
-        for (_, owner) in self.renderers.values_mut() {
-            *owner = owner.or(newest);
+        for (process, owner) in self.renderers.values_mut() {
+            if owner.is_none() && newest.is_some() {
+                *owner = newest;
+                if let Err(error) = process.yield_to_qne() {
+                    eprintln!("a module keeps its normal priority: {error}");
+                }
+            }
         }
     }
 
@@ -205,12 +221,12 @@ pub fn watch<R: Runtime>(window: &WebviewWindow<R>, instance: u64) -> bool {
         while app.state::<Modules>().is_current(instance) {
             silent += 1;
             // The question takes the same way as the user's input, and waits behind the same queue.
+            // Asked every time, because a single answer can get lost.
             if answered.swap(false, Ordering::Relaxed) {
                 silent = 0;
-                let answered = Arc::clone(&answered);
-                let _ =
-                    shell.eval_with_callback("0", move |_| answered.store(true, Ordering::Relaxed));
             }
+            let answer = Arc::clone(&answered);
+            let _ = shell.eval_with_callback("0", move |_| answer.store(true, Ordering::Relaxed));
             let used = browser.private_memory();
             let modules = processes(&app);
             // Without a process to end, closing the module would change nothing.
@@ -240,7 +256,10 @@ struct Process(Arc<OwnedHandle>);
 
 impl Process {
     fn open(id: u32) -> Option<Self> {
-        let rights = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
+        let rights = PROCESS_QUERY_LIMITED_INFORMATION
+            | PROCESS_TERMINATE
+            | PROCESS_SYNCHRONIZE
+            | PROCESS_SET_QUOTA;
         // SAFETY: the new handle is owned by nothing else.
         let handle =
             unsafe { OwnedHandle::from_raw_handle(OpenProcess(rights, false, id).ok()?.0) };
@@ -249,6 +268,30 @@ impl Process {
 
     fn handle(&self) -> HANDLE {
         HANDLE(self.0.as_raw_handle())
+    }
+
+    /// Lets Qne and WebView2 go first when the processor is busy. A job object, because the browser
+    /// process sets the priority of its renderers again and again, and a job overrules it.
+    fn yield_to_qne(&self) -> windows::core::Result<()> {
+        let limits = JOBOBJECT_BASIC_LIMIT_INFORMATION {
+            LimitFlags: JOB_OBJECT_LIMIT_PRIORITY_CLASS,
+            PriorityClass: BELOW_NORMAL_PRIORITY_CLASS.0,
+            ..Default::default()
+        };
+        let size = size_of::<JOBOBJECT_BASIC_LIMIT_INFORMATION>() as u32;
+        // SAFETY: both handles are open, and Windows reads `size` bytes from `limits`. The job lives
+        // on after its handle is closed, for as long as it has a process.
+        unsafe {
+            let job = OwnedHandle::from_raw_handle(CreateJobObjectW(None, None)?.0);
+            let job = HANDLE(job.as_raw_handle());
+            SetInformationJobObject(
+                job,
+                JobObjectBasicLimitInformation,
+                (&raw const limits).cast(),
+                size,
+            )?;
+            AssignProcessToJobObject(job, self.handle())
+        }
     }
 
     /// Zero for a process that has ended.
@@ -282,6 +325,8 @@ mod tests {
 
     use std::process::{Child, Command, Stdio};
 
+    use windows::Win32::System::Threading::GetPriorityClass;
+
     use super::*;
 
     fn child() -> Child {
@@ -298,6 +343,10 @@ mod tests {
         let mut child = child();
         let process = Process::open(child.id()).unwrap();
         assert!(process.private_memory() > 0);
+        process.yield_to_qne().unwrap();
+        // SAFETY: the handle is open.
+        let priority = unsafe { GetPriorityClass(process.handle()) };
+        assert_eq!(priority, BELOW_NORMAL_PRIORITY_CLASS.0);
         process.end();
         assert_eq!(child.wait().unwrap().code(), Some(1));
         process.end();

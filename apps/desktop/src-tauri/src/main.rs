@@ -6,6 +6,7 @@ mod memory_guard;
 mod modules;
 mod preferences;
 mod shell_window;
+mod single_instance;
 
 use std::path::{Path, PathBuf};
 
@@ -74,13 +75,17 @@ fn main() {
                 Some(_) => return Err("QNE_DATA_DIR must be an absolute path".into()),
                 None => app.path().app_local_data_dir()?,
             };
+            let claim = single_instance::claim_or_exit(&directory)?;
+            let data = directory.clone();
             let modules = modules()?;
             let library = library::Library::open(registry()?, &directory.join("modules"), &modules);
             app.manage(preferences::Directory(directory));
             app.manage(modules);
             app.manage(library);
             app.manage(memory_guard::Guard::default());
-            shell_window::open(app)?;
+            shell_window::open(app, data)?;
+            // Only now, so that a call that came earlier finds a window.
+            claim.hold(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())
