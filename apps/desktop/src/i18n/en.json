@@ -5,7 +5,39 @@
     "emptyBody": "Modules you install will appear here.",
     "listFailed": "The module list could not be loaded."
   },
+  "library": {
+    "installed": "Installed modules",
+    "available": "Available modules",
+    "check": "Check for updates",
+    "checked": "The module list is up to date.",
+    "install": "Install",
+    "installLabel": "Install {{name}}",
+    "added": "{{name}} was installed.",
+    "update": "Update to {{version}}",
+    "updateLabel": "Update {{name}} to {{version}}",
+    "updated": "{{name}} was updated.",
+    "undo": "Undo update",
+    "undoLabel": "Undo the update of {{name}}",
+    "undone": "{{name}} is back on its previous version.",
+    "uninstall": "Uninstall",
+    "uninstallLabel": "Uninstall {{name}}",
+    "uninstalled": "{{name}} was uninstalled. Its data was kept.",
+    "asksFor": "Asks for: {{list}}",
+    "status": {
+      "damaged": "Damaged",
+      "revoked": "Withdrawn for safety reasons",
+      "missing-dependency": "Needs another module"
+    },
+    "problems": {
+      "open": "Close the module first.",
+      "required": "Another installed module needs this one.",
+      "rejected": "Nothing was changed: the module or the module list did not pass Qne's safety checks.",
+      "failed": "This did not work. Try again."
+    }
+  },
   "module": {
+    "undo": "Go back to the previous version",
+    "undoFailed": "The previous version could not be restored.",
     "hidden": "The module is hidden but still running.",
     "show": "Show module",
     "leaveHint": "F6 leaves the module",

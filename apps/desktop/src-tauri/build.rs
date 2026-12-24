@@ -5,6 +5,11 @@ fn main() {
         "list_modules",
         "open_module",
         "close_module",
+        "check_updates",
+        "install_module",
+        "confirm_module",
+        "undo_update",
+        "uninstall_module",
         "load_preferences",
         "change_preferences",
     ]);

@@ -4,10 +4,12 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../app";
 import i18n from "../i18n";
 import { DEFAULTS } from "../preferences";
+import type { Module } from "./api";
 
 const URL = "http://qne-module.test.one.localhost/ui/index.html";
 let calls: [string, unknown][];
 let refuse: boolean;
+let listed: Partial<Module>;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -18,14 +20,17 @@ beforeEach(async () => {
   }));
   calls = [];
   refuse = false;
+  listed = {};
   let instance = 0;
   mockIPC((command, args) => {
     calls.push([command, args]);
     if (command === "list_modules") {
-      return [{ id: "test.one", version: "1.0.0", names: { en: "One", tr: "Bir" } }];
+      const names = { en: "One", tr: "Bir" };
+      const module = { id: "test.one", version: "1.0.0", names, status: "ready", managed: true };
+      return [{ ...module, undoable: false, offer: null, ...listed }];
     }
+    if (refuse) throw "rejected";
     if (command !== "open_module") return;
-    if (refuse) throw "not installed";
     return { instance: ++instance, url: URL };
   });
   await act(() => i18n.changeLanguage("en"));
@@ -185,4 +190,61 @@ test("a module that cannot be opened says so", async () => {
   fireEvent.click(screen.getByRole("button", { name: "One" }));
   await settle();
   expect(screen.getByRole("alert")).toHaveTextContent("could not be opened");
+});
+
+const sent = (name: string) =>
+  calls.filter(([command]) => command === name).map(([, args]) => args);
+
+test("a module is installed only in the version and with the permissions that were shown", async () => {
+  const permissions = [{ capability: "network.fetch", hosts: ["example.com"] }];
+  const offer = { version: "1.2.0", permissions };
+  listed = { status: "not-installed", version: null, names: {}, offer };
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  expect(screen.getByText("Asks for: network.fetch (example.com)")).toBeInTheDocument();
+  listed = {};
+  fireEvent.click(screen.getByRole("button", { name: "Install test.one" }));
+  await settle();
+  expect(sent("install_module")).toEqual([{ id: "test.one", version: "1.2.0" }]);
+  expect(screen.getByRole("status")).toHaveTextContent("test.one was installed.");
+  expect(screen.getByRole("button", { name: "One" })).toBeEnabled();
+  expect(screen.getByRole("heading", { name: "Installed modules" })).toHaveFocus();
+});
+
+test("a refused change says why, and the list stays", async () => {
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  refuse = true;
+  fireEvent.click(screen.getByRole("button", { name: "Uninstall One" }));
+  await settle();
+  expect(sent("uninstall_module")).toEqual([{ id: "test.one" }]);
+  expect(screen.getByRole("alert")).toHaveTextContent("Nothing was changed");
+  expect(screen.getByRole("button", { name: "Uninstall One" })).toBeEnabled();
+});
+
+test("a module that must not run cannot be opened", async () => {
+  listed = { status: "revoked" };
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  expect(screen.getByRole("button", { name: "One" })).toBeDisabled();
+  expect(screen.getByText("Withdrawn for safety reasons")).toBeInTheDocument();
+});
+
+test("an update is accepted once, when the module first answers", async () => {
+  const { port } = await open();
+  expect(sent("confirm_module")).toEqual([]);
+  port.onmessage = () => port.postMessage("pong");
+  await tick(3);
+  expect(sent("confirm_module")).toEqual([{ id: "test.one" }]);
+});
+
+test("an update that never answers can be undone", async () => {
+  listed = { undoable: true };
+  await open();
+  await tick(4);
+  expect(sent("confirm_module")).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Go back to the previous version" }));
+  await settle();
+  expect(sent("undo_update")).toEqual([{ id: "test.one" }]);
+  expect(screen.getByRole("heading", { name: "Installed modules" })).toBeInTheDocument();
 });

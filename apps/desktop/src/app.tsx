@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { listModules, type Module, moduleName } from "./modules/api";
+import type { Module } from "./modules/api";
+import { Library } from "./modules/library";
 import { ModulePage } from "./modules/module-page";
 import { changePreferences, type Preferences } from "./preferences";
 import { Settings } from "./settings";
@@ -9,14 +10,10 @@ import { useTheme } from "./theme/theme";
 export function App({ initial }: { initial: Preferences }) {
   const { t, i18n } = useTranslation();
   const [page, setPage] = useState<"home" | "settings" | Module>("home");
-  const [modules, setModules] = useState<Module[] | "failed">([]);
   const [preferences, setPreferences] = useState(initial);
   const [saveFailed, setSaveFailed] = useState(false);
   const unsaved = useRef<Partial<Preferences>>({});
   useTheme(preferences.theme);
-  useEffect(() => {
-    listModules().then(setModules, () => setModules("failed"));
-  }, []);
 
   function change(changed: Partial<Preferences>) {
     setPreferences({ ...preferences, ...changed });
@@ -58,34 +55,7 @@ export function App({ initial }: { initial: Preferences }) {
           {t("settings.title")}
         </button>
       </header>
-      {modules === "failed" || modules.length === 0 ? (
-        <main className="grid flex-1 place-content-center gap-1 p-6 text-center">
-          {modules === "failed" ? (
-            <p role="alert">{t("home.listFailed")}</p>
-          ) : (
-            <>
-              <h2 className="font-medium">{t("home.emptyTitle")}</h2>
-              <p className="text-muted">{t("home.emptyBody")}</p>
-            </>
-          )}
-        </main>
-      ) : (
-        <main className="p-6">
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-3">
-            {modules.map((module) => (
-              <li key={module.id}>
-                <button
-                  type="button"
-                  className="w-full truncate rounded-md border border-border p-4 text-left hover:bg-surface"
-                  onClick={() => setPage(module)}
-                >
-                  {moduleName(module, i18n.language)}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </main>
-      )}
+      <Library onOpen={setPage} />
     </div>
   );
 }

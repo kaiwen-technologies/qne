@@ -13,6 +13,7 @@ tauri-build = "2"
 
 [dependencies]
 qne-core.workspace = true
+qne-package-manager.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = "2"
@@ -23,6 +24,7 @@ webview2-com = "0.39"
 tempfile.workspace = true
 
 [features]
-# Runs unsigned modules from QNE_DEV_MODULES. Never enable it in a release.
+# Runs unsigned modules from QNE_DEV_MODULES, or signed ones from the test registry in
+# QNE_DEV_STORE, whose root it trusts. Never enable it in a release.
 dev-modules = []
 custom-protocol = ["tauri/custom-protocol"]

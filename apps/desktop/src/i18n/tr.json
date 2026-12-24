@@ -5,7 +5,39 @@
     "emptyBody": "Yüklediğiniz modüller burada görünür.",
     "listFailed": "Modül listesi yüklenemedi."
   },
+  "library": {
+    "installed": "Yüklü modüller",
+    "available": "Yüklenebilir modüller",
+    "check": "Güncellemeleri denetle",
+    "checked": "Modül listesi güncel.",
+    "install": "Yükle",
+    "installLabel": "{{name}} modülünü yükle",
+    "added": "{{name}} yüklendi.",
+    "update": "{{version}} sürümüne güncelle",
+    "updateLabel": "{{name}} modülünü {{version}} sürümüne güncelle",
+    "updated": "{{name}} güncellendi.",
+    "undo": "Güncellemeyi geri al",
+    "undoLabel": "{{name}} güncellemesini geri al",
+    "undone": "{{name}} önceki sürümüne döndü.",
+    "uninstall": "Kaldır",
+    "uninstallLabel": "{{name}} modülünü kaldır",
+    "uninstalled": "{{name}} kaldırıldı. Verileri duruyor.",
+    "asksFor": "İstediği izinler: {{list}}",
+    "status": {
+      "damaged": "Hasarlı",
+      "revoked": "Güvenlik nedeniyle geri çekildi",
+      "missing-dependency": "Başka bir modül gerekiyor"
+    },
+    "problems": {
+      "open": "Önce modülü kapatın.",
+      "required": "Yüklü başka bir modül buna ihtiyaç duyuyor.",
+      "rejected": "Hiçbir şey değişmedi: modül veya modül listesi Qne'nin güvenlik denetiminden geçmedi.",
+      "failed": "İşlem yapılamadı. Yeniden deneyin."
+    }
+  },
   "module": {
+    "undo": "Önceki sürüme dön",
+    "undoFailed": "Önceki sürüme dönülemedi.",
     "hidden": "Modül gizlendi ama hâlâ çalışıyor.",
     "show": "Modülü göster",
     "leaveHint": "Modülden çıkmak için F6",
