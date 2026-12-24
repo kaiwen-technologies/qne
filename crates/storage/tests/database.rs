@@ -112,7 +112,12 @@ fn connections_use_wal_and_enforce_foreign_keys_and_readers_cannot_write() {
             let journal: String = tx.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
             let foreign_keys: i64 = tx.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
             let timeout: i64 = tx.query_row("PRAGMA busy_timeout", [], |r| r.get(0))?;
-            assert_eq!((journal.as_str(), foreign_keys, timeout), ("wal", 1, 5000));
+            // 2 is FULL.
+            let synchronous: i64 = tx.query_row("PRAGMA synchronous", [], |r| r.get(0))?;
+            assert_eq!(
+                (journal.as_str(), synchronous, foreign_keys, timeout),
+                ("wal", 2, 1, 5000)
+            );
             Ok::<_, Error>(())
         })
         .unwrap();
@@ -147,6 +152,55 @@ fn a_failed_migration_leaves_the_previous_version_intact() {
     let database = Database::open(&path, &key, &[NOTES]).unwrap();
     assert_eq!(count(&database, "note"), 1);
     assert_eq!(count(&database, "pragma_table_info('note')"), 2);
+}
+
+#[test]
+fn rebuilding_a_parent_table_keeps_its_children_and_orphans_are_refused() {
+    const PARENT: &str = "CREATE TABLE parent (id INTEGER PRIMARY KEY) STRICT;
+         CREATE TABLE child (parent_id INTEGER NOT NULL
+             REFERENCES parent (id) ON DELETE CASCADE) STRICT;
+         INSERT INTO parent VALUES (1);
+         INSERT INTO child VALUES (1);";
+    const REBUILD: &str = "CREATE TABLE parent_new (id INTEGER PRIMARY KEY, name TEXT) STRICT;
+         INSERT INTO parent_new (id) SELECT id FROM parent;
+         DROP TABLE parent;
+         ALTER TABLE parent_new RENAME TO parent;";
+    const BEFORE: Schema = Schema {
+        owner: "tree",
+        migrations: &[PARENT],
+    };
+    const AFTER: Schema = Schema {
+        owner: "tree",
+        migrations: &[PARENT, REBUILD],
+    };
+    const ORPHANING: Schema = Schema {
+        owner: "tree",
+        migrations: &[PARENT, REBUILD, "DELETE FROM parent;"],
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.db");
+    let key = DatabaseKey::generate().unwrap();
+    drop(Database::create(&path, &key, &[BEFORE]).unwrap());
+
+    let database = Database::open(&path, &key, &[AFTER]).unwrap();
+    assert_eq!(count(&database, "child"), 1);
+    drop(database);
+
+    assert!(matches!(
+        Database::open(&path, &key, &[ORPHANING]),
+        Err(Error::ForeignKeyViolation)
+    ));
+    let database = Database::open(&path, &key, &[AFTER]).unwrap();
+    assert_eq!(
+        (count(&database, "parent"), count(&database, "child")),
+        (1, 1)
+    );
+    // Enforcement is back on after migrating.
+    let orphan: Result<(), Error> = database.write(|tx| {
+        tx.execute("INSERT INTO child VALUES (99)", [])?;
+        Ok(())
+    });
+    assert!(orphan.is_err());
 }
 
 #[test]

@@ -233,7 +233,18 @@ pub(crate) fn check_versions(connection: &Connection, schemas: &[Schema]) -> Res
 }
 
 /// Applies every pending migration in one transaction: all of them or none.
+///
+/// Foreign keys are off meanwhile, so that rebuilding a parent table does not cascade into its
+/// children. SQLite ignores that pragma inside a transaction, so it is set around it, and the
+/// keys are checked before the commit.
 fn migrate(connection: &mut Connection, schemas: &[Schema]) -> Result<(), Error> {
+    connection.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    let migrated = apply_pending(connection, schemas);
+    connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+    migrated
+}
+
+fn apply_pending(connection: &mut Connection, schemas: &[Schema]) -> Result<(), Error> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_version (
@@ -243,6 +254,7 @@ fn migrate(connection: &mut Connection, schemas: &[Schema]) -> Result<(), Error>
     )?;
     // Another process may have migrated since the first check.
     check_versions(&transaction, schemas)?;
+    let mut migrated = false;
     for schema in schemas {
         let applied: u32 = transaction.query_row(
             "SELECT coalesce(max(version), 0) FROM schema_version WHERE owner = ?1",
@@ -257,6 +269,7 @@ fn migrate(connection: &mut Connection, schemas: &[Schema]) -> Result<(), Error>
         if pending.is_empty() {
             continue;
         }
+        migrated = true;
         for migration in pending {
             transaction.execute_batch(migration)?;
         }
@@ -266,6 +279,9 @@ fn migrate(connection: &mut Connection, schemas: &[Schema]) -> Result<(), Error>
             (schema.owner, schema.migrations.len() as u32),
         )?;
     }
+    if migrated && has_rows(&transaction, "PRAGMA foreign_key_check")? {
+        return Err(Error::ForeignKeyViolation);
+    }
     transaction.commit()?;
     Ok(())
 }
@@ -273,14 +289,85 @@ fn migrate(connection: &mut Connection, schemas: &[Schema]) -> Result<(), Error>
 /// Every page authenticates, the structure is sound and no foreign key dangles.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn verify(connection: &Connection) -> Result<(), Error> {
-    let fails = |sql| -> Result<bool, rusqlite::Error> { connection.prepare(sql)?.exists([]) };
-    let intact = !fails("PRAGMA cipher_integrity_check")?
+    let intact = !has_rows(connection, "PRAGMA cipher_integrity_check")?
         && connection.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))?
             == "ok"
-        && !fails("PRAGMA foreign_key_check")?;
+        && !has_rows(connection, "PRAGMA foreign_key_check")?;
     if intact {
         Ok(())
     } else {
         Err(Error::IntegrityCheckFailed)
+    }
+}
+
+fn has_rows(connection: &Connection, sql: &str) -> Result<bool, rusqlite::Error> {
+    connection.prepare(sql)?.exists([])
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    const ONE: Schema = Schema {
+        owner: "t",
+        migrations: &["CREATE TABLE item (body BLOB) STRICT;"],
+    };
+
+    /// Another process can migrate between the first version check and the transaction.
+    #[test]
+    fn migration_rechecks_versions_inside_its_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let key = DatabaseKey::generate().unwrap();
+        drop(Database::create(&path, &key, &[ONE]).unwrap());
+        let mut connection = connect(&path, &key, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+        let older = Schema {
+            owner: "t",
+            migrations: &[],
+        };
+        assert!(matches!(
+            migrate(&mut connection, &[older]),
+            Err(Error::NewerSchema { .. })
+        ));
+    }
+
+    /// Damage in a free page, which `integrity_check` never reads.
+    #[test]
+    fn verification_authenticates_pages_that_hold_no_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.db");
+        let key = DatabaseKey::generate().unwrap();
+        let database = Database::create(&path, &key, &[ONE]).unwrap();
+        database
+            .write(|tx| {
+                for _ in 0..50 {
+                    tx.execute("INSERT INTO item VALUES (zeroblob(3000))", [])?;
+                }
+                Ok::<_, Error>(())
+            })
+            .unwrap();
+        database
+            .write(|tx| {
+                tx.execute("DELETE FROM item", [])?;
+                Ok::<_, Error>(())
+            })
+            .unwrap();
+        drop(database);
+
+        let mut bytes = fs::read(&path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0xff;
+        fs::write(&path, bytes).unwrap();
+
+        let connection = connect(&path, &key, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+        let structure: String = connection
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(structure, "ok", "the damaged page must be a free one");
+        assert!(matches!(
+            verify(&connection),
+            Err(Error::IntegrityCheckFailed)
+        ));
     }
 }
