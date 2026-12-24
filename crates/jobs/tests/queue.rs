@@ -367,3 +367,18 @@ fn a_cancelled_job_releases_its_idempotency_key_as_do_its_dependents() {
         );
     });
 }
+
+#[test]
+fn a_key_whose_job_is_being_cancelled_is_refused_until_it_stops() {
+    scenario(|tx, clock| {
+        let id = add(tx, clock, job("a"));
+        let lease = next(tx, clock).unwrap();
+        cancel(tx, clock, id).unwrap();
+        assert!(matches!(
+            enqueue(tx, clock, &job("a")),
+            Err(Error::CancelPending(pending)) if pending == id
+        ));
+        acknowledge_cancel(tx, clock, &lease).unwrap();
+        assert_ne!(add(tx, clock, job("a")), id);
+    });
+}

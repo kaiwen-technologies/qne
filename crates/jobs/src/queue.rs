@@ -68,13 +68,14 @@ impl Lease {
 }
 
 /// Adds a job, or returns the one already holding the idempotency key, as it was first
-/// enqueued.
+/// enqueued. While that one is still being cancelled, this fails with
+/// [`Error::CancelPending`]: it will not do the work, and it has not released the key.
 pub fn enqueue(tx: &Transaction<'_>, clock: &impl Clock, job: &NewJob) -> Result<JobId, Error> {
     // So that a job doomed by a cancelled dependency no longer holds its key.
     cancel_dependents(tx, clock.now_ms())?;
     let existing = tx
         .query_row(
-            "SELECT id FROM job
+            "SELECT id, state = 'running' AND cancel_requested FROM job
              WHERE owner_module = ?1 AND workspace_id = ?2 AND job_type = ?3
                  AND idempotency_key = ?4 AND state <> 'cancelled'",
             [
@@ -83,11 +84,13 @@ pub fn enqueue(tx: &Transaction<'_>, clock: &impl Clock, job: &NewJob) -> Result
                 &job.job_type,
                 &job.idempotency_key,
             ],
-            |row| row.get(0),
+            |row| Ok((JobId(row.get(0)?), row.get::<_, bool>(1)?)),
         )
         .optional()?;
-    if let Some(id) = existing {
-        return Ok(JobId(id));
+    match existing {
+        Some((id, true)) => return Err(Error::CancelPending(id)),
+        Some((id, false)) => return Ok(id),
+        None => {}
     }
     let now = clock.now_ms();
     tx.execute(
