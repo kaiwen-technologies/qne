@@ -20,6 +20,7 @@ tauri = "2"
 # Both must stay the versions that Tauri uses.
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
+    "ApplicationModel_DataTransfer",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",

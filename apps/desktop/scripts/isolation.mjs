@@ -1,6 +1,7 @@
 // Attacks the module boundary of ADR-0007 from inside real modules, in the real window.
 // Usage: node scripts/isolation.mjs <qne-desktop.exe built with the dev-modules feature> [scenario...]
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { readFileSync, writeFileSync } from "node:fs";
 import { connect as connectTcp, createServer } from "node:net";
@@ -42,6 +43,15 @@ reached = 0;
 const click = (shell, name) =>
   shell.evaluate(`[...document.querySelectorAll("button")]
     .find((button) => button.textContent === "${name}").click()`);
+/** Clicks like a mouse, which the browser counts as input of the user. */
+async function clickAt(shell, selector) {
+  const { x, y } = await shell.evaluate(
+    `(({ x, y }) => ({ x: x + 10, y: y + 10 }))(document.querySelector("${selector}").getBoundingClientRect())`,
+  );
+  const at = { x, y, button: "left", clickCount: 1 };
+  await shell.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
+  await shell.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+}
 const alert = (shell) => shell.evaluate("document.querySelector('[role=alert]')?.textContent");
 const frames = async (port) => (await targets(port)).filter((t) => t.type === "iframe");
 
@@ -60,6 +70,9 @@ const running = (pid) => {
     return false;
   }
 };
+
+/** Not at once, because the answer to the call that starts it would be lost with the page. */
+const leaveTo = (url) => `void setTimeout(() => { location.href = "${url}"; }, 200)`;
 
 async function open(shell, port, id) {
   await until("the module list", () =>
@@ -83,7 +96,8 @@ async function contentAfterLeaving(port) {
   const [left] = await frames(port);
   if (!left) return "";
   const page = await connect(port, "iframe", left.url);
-  return page.evaluate("document.documentElement.outerHTML");
+  // A refused page may be entirely empty.
+  return page.evaluate("document.documentElement?.outerHTML ?? ''");
 }
 
 async function counterWorks(shell, port) {
@@ -128,7 +142,7 @@ const scenarios = {
       // Last, because each destroys the page.
       const address = `http://127.0.0.1:${ports.tcp}/x`;
       const leave = [
-        `void (location.href = "${address}")`,
+        leaveTo(address),
         `void Object.assign(document.createElement("a"), { href: "${address}", download: "x" }).click()`,
       ];
       for (const [index, expression] of leave.entries()) {
@@ -146,7 +160,7 @@ const scenarios = {
   async shellInsideModule(port) {
     await run(exe, port, isolated(), async (shell) => {
       const frame = await open(shell, port, "test.hostile");
-      await frame.evaluate(`void (location.href = "http://tauri.localhost/")`);
+      await frame.evaluate(leaveTo("http://tauri.localhost/"));
       await sleep(1500);
       assert.ok(!(await contentAfterLeaving(port)).includes('id="root"'), "Qne is not framed");
       assert.equal(await shell.evaluate(HEADING), "test.hostile");
@@ -181,12 +195,7 @@ const scenarios = {
         // A real click, because a frame may take the focus by itself only after one. Repeated,
         // because a frame that has just appeared may not receive input yet.
         await until("the click arrives", async () => {
-          const { x, y } = await shell.evaluate(
-            "(({ x, y }) => ({ x: x + 20, y: y + 20 }))(document.querySelector('iframe').getBoundingClientRect())",
-          );
-          const at = { x, y, button: "left", clickCount: 1 };
-          await shell.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
-          await shell.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
+          await clickAt(shell, "iframe");
           return frame.evaluate("navigator.userActivation.hasBeenActive");
         });
         await frame.evaluate(`document.querySelector("#add").focus(); ${trap}; 0`);
@@ -225,13 +234,53 @@ const scenarios = {
       await until("the page rendered", () => shell.evaluate(HEADING));
       const frame = await open(shell, port, "test.hostile");
       const other = "http://qne-module.test.counter.i1.localhost/ui/index.html";
-      await frame.evaluate(`void (location.href = "${other}")`);
+      await frame.evaluate(leaveTo(other));
       await sleep(1500);
       assert.ok(!(await contentAfterLeaving(port)).includes('id="add"'), "it is not served");
       // The shell may have moved to a new process, which must not be ended with a module's.
       await click(shell, "Back to home");
       await sleep(3000);
       assert.equal(await shell.evaluate(HEADING), "Home", "Qne survives");
+    });
+  },
+
+  async api(port) {
+    const env = isolated();
+    await run(exe, port, env, async (shell) => {
+      const look = `(async () => { const { theme, language } = await qne.ready;
+        const color = getComputedStyle(document.documentElement).getPropertyValue("--qne-background");
+        return [theme, language, color].join(); })()`;
+      const write = `qne.clipboard.writeText("Qne test").then(() => "written", (e) => e.code)`;
+      const without = await open(shell, port, "test.counter");
+      assert.equal(await without.evaluate(look), "dark,en,#0f0f0f", "it knows how Qne looks");
+      assert.equal(await without.evaluate(write), "denied", "without the permission");
+      // More at once than the shell accepts: they wait their turn, and the module stays.
+      const burst = `Promise.all(Array.from({ length: 25 }, () => ${write})).then((all) =>
+        all.filter((result) => result === "denied").length)`;
+      assert.equal(await without.evaluate(burst), 25);
+      const mistakes = ["x".repeat(70_000), "\ud83d"].map((text) =>
+        without.evaluate(`qne.clipboard.writeText(${JSON.stringify(text)}).catch((e) => e.code)`),
+      );
+      assert.deepEqual(await Promise.all(mistakes), ["too-long", "denied"]);
+      assert.equal(await alert(shell), undefined, "neither a burst nor a mistake closes it");
+      await click(shell, "Back to home");
+
+      const recent = () => shell.evaluate("navigator.userActivation.isActive");
+      const granted = await open(shell, port, "test.clipboard");
+      await sleep(1000);
+      assert.equal(await recent(), false, "opening it by script is no input");
+      await clickAt(shell, "iframe");
+      assert.equal(await recent(), true, "a click in the module is");
+      await until("the click is forgotten", async () => !(await recent()), 8000);
+      // Only on CI, because a mistake here replaces what the user has copied.
+      if (process.env.CI) await clipboard(shell, granted, write, env);
+      else console.log("api: the clipboard itself is only tested on CI");
+
+      // A module that takes the port for itself, to send what module_host.js never would.
+      await granted.evaluate(`{ const { postMessage } = MessagePort.prototype;
+        MessagePort.prototype.postMessage = function () { postMessage.call(this, "{}"); };
+        void qne.clipboard.writeText("x"); }`);
+      await until("the module is closed", () => alert(shell));
     });
   },
 
@@ -293,6 +342,25 @@ public static class Keys {
 [Keys]::Press(${pid})`;
   const sent = powershell(script);
   assert.ok(Number(sent) > 0, "the app has a WebView window");
+}
+
+/** Only a click in the module itself lets it write. */
+async function clipboard(shell, module, write, env) {
+  // Starting Qne again brings its window to the front, where other scenarios' may be.
+  const front = () => execFileSync(exe, { env: { ...process.env, ...env }, timeout: 10_000 });
+  front();
+  assert.equal(await module.evaluate(write), "inactive", "not without a click");
+  await clickAt(shell, "h1");
+  front();
+  assert.equal(await module.evaluate(write), "inactive", "a click in Qne does not count");
+  await until("the clipboard is written", async () => {
+    front();
+    await clickAt(shell, "iframe");
+    const result = await module.evaluate(write);
+    assert.ok(["written", "inactive"].includes(result), result);
+    return result === "written";
+  });
+  assert.equal(powershell("Get-Clipboard"), "Qne test");
 }
 
 /** Its own data, with settings that the attacks would change. */

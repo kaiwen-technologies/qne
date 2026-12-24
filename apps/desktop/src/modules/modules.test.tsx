@@ -10,9 +10,11 @@ const URL = "http://qne-module.test.one.i1.localhost/ui/index.html";
 let calls: [string, unknown][];
 let refuse: boolean;
 let listed: Partial<Module>;
+let clock = 1_000_000;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.stubGlobal("navigator", { userActivation: { isActive: false } });
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener() {},
@@ -30,12 +32,17 @@ beforeEach(async () => {
       return { store: true, modules: [{ ...module, undoable: false, offer: null, ...listed }] };
     }
     if (refuse) throw "rejected";
+    if (command === "call_module_api") return "answer";
     if (command !== "open_module") return;
     return { instance: ++instance, url: URL };
   });
   await act(() => i18n.changeLanguage("en"));
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const closed = () => calls.filter(([command]) => command === "close_module");
 // The library's own find* functions wait with the faked timers.
@@ -81,7 +88,7 @@ test("a module opens in a frame with scripts and nothing else, and closing it un
 
 test("a module that answers keeps running", async () => {
   const { port } = await open();
-  port.onmessage = () => port.postMessage("pong");
+  port.onmessage = ({ data }) => data === "ping" && port.postMessage("pong");
   await tick(8);
   expect(screen.getByTitle("One")).toBeInTheDocument();
 });
@@ -115,7 +122,7 @@ test("a module that stops answering is closed, and can be started again", async 
 
 test.each(["port", "window"])("a flood through the %s closes the module", async (way) => {
   const { frame, port } = await open();
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 30; i++) {
     if (way === "port") port.postMessage("x");
     else
       window.dispatchEvent(new MessageEvent("message", { data: "x", source: frame.contentWindow }));
@@ -124,7 +131,7 @@ test.each(["port", "window"])("a flood through the %s closes the module", async 
   expect(screen.getByRole("alert")).toHaveTextContent("overloaded");
 });
 
-test.each([["x".repeat(1001)], [{}]])(
+test.each([["x".repeat(65_537)], [{}]])(
   "one oversized or structured message closes it",
   async (data) => {
     const { port } = await open();
@@ -133,6 +140,67 @@ test.each([["x".repeat(1001)], [{}]])(
     expect(screen.getByRole("alert")).toHaveTextContent("overloaded");
   },
 );
+
+test("a module learns how Qne looks, also when that changes", async () => {
+  const { port } = await open();
+  const seen: { theme: string; language: string }[] = [];
+  port.onmessage = ({ data }) => data !== "ping" && seen.push(JSON.parse(data).context);
+  await settle();
+  expect(seen).toEqual([expect.objectContaining({ theme: "light", language: "en" })]);
+  document.documentElement.dataset.theme = "dark";
+  await settle();
+  expect(seen[1]).toMatchObject({ theme: "dark" });
+});
+
+test("a call goes to the host with the number of the opening, unread", async () => {
+  const { port } = await open();
+  const answers: unknown[] = [];
+  port.onmessage = ({ data }) => answers.push(data);
+  port.postMessage("anything");
+  await settle();
+  const args = { instance: 1, message: "anything", acted: false };
+  expect(calls).toContainEqual(["call_module_api", args]);
+  expect(answers).toContain("answer");
+  expect(screen.getByTitle("One")).toBeInTheDocument();
+});
+
+test.each([
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "touchend",
+  "keydown",
+  "qne:leave",
+  "qne:overload",
+])("%s in the shell does not count as input in the module", async (type) => {
+  const { port } = await open();
+  const now = vi.spyOn(performance, "now");
+  const acted = async () => {
+    port.postMessage("anything");
+    await settle();
+    return calls.at(-1)?.[1];
+  };
+  // The shell remembers its last input, so each case starts later than the one before.
+  clock += 100_000;
+  now.mockReturnValue(clock);
+  expect(await acted()).toMatchObject({ acted: false });
+  vi.stubGlobal("navigator", { ...navigator, userActivation: { isActive: true } });
+  expect(await acted()).toMatchObject({ acted: true });
+  act(() => void window.dispatchEvent(new Event(type)));
+  expect(await acted()).toMatchObject({ acted: false });
+  now.mockReturnValue(clock + 5000);
+  expect(await acted()).toMatchObject({ acted: false });
+  now.mockReturnValue(clock + 5300);
+  expect(await acted()).toMatchObject({ acted: true });
+});
+
+test("a call that the host refuses to read closes the module", async () => {
+  const { port } = await open();
+  refuse = true;
+  port.postMessage("nonsense");
+  await settle();
+  expect(screen.getByRole("alert")).toHaveTextContent("overloaded");
+});
 
 test("F6 hides the module without closing it, and it can be shown again", async () => {
   const { frame } = await open();
@@ -235,7 +303,7 @@ test("a module that must not run cannot be opened", async () => {
 test("only the user keeps an update, however well the module answers", async () => {
   listed = { undoable: true };
   const { port } = await open();
-  port.onmessage = () => port.postMessage("pong");
+  port.onmessage = ({ data }) => data === "ping" && port.postMessage("pong");
   await tick(5);
   fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
   await settle();

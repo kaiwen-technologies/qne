@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { closeModule, type Module, moduleName, openModule, undoUpdate } from "./api";
+import { actedInModule } from "./acted";
+import { callModuleApi, closeModule, type Module, moduleName, openModule, undoUpdate } from "./api";
 import { type Stop, supervise } from "./supervise";
 
 /** Shows one module. The header belongs to Qne, so a module cannot hide whose content this is. */
@@ -151,10 +152,11 @@ function ModuleFrame({ id, title, onProblem, hidden }: FrameProps) {
 
   // A layout effect, so that it listens before the frame can finish loading.
   useLayoutEffect(() => {
-    if (!url || !frame.current) return;
+    if (!opened || !frame.current) return;
+    const call = (message: string) => callModuleApi(opened.instance, message, actedInModule());
     // At once: an ordinary update would wait in the same queue as the messages of a flood.
-    return supervise(frame.current, (reason) => flushSync(() => onProblem(reason)));
-  }, [url, onProblem]);
+    return supervise(frame.current, call, (reason) => flushSync(() => onProblem(reason)));
+  }, [opened, onProblem]);
 
   // The host has closed this opening because it asked for too many files.
   useEffect(() => {
@@ -174,7 +176,7 @@ function ModuleFrame({ id, title, onProblem, hidden }: FrameProps) {
       // Never add anything here: this gives the module an origin of its own (ADR-0007).
       sandbox="allow-scripts"
       // Not merely invisible: only a frame that is not rendered cannot take the focus.
-      className={hidden ? "hidden" : "w-full flex-1 bg-white"}
+      className={hidden ? "hidden" : "w-full flex-1"}
     />
   );
 }

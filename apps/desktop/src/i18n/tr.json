@@ -32,7 +32,7 @@
       "storage-module": "kendi verilerini saklama",
       "notifications-show": "bildirim gösterme",
       "clipboard-read": "panoyu okuma",
-      "clipboard-write": "panoyu değiştirme",
+      "clipboard-write": "içinde tıkladıktan veya yazdıktan sonra panoyu değiştirme",
       "network-fetch": "internete bağlanma",
       "jobs-enqueue": "arka planda çalışma"
     },

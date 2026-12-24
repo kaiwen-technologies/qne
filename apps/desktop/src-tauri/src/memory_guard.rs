@@ -18,6 +18,7 @@ use std::{
 
 use tauri::{AppHandle, Manager as _, Runtime, WebviewWindow};
 use webview2_com::{
+    CallDevToolsProtocolMethodCompletedHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_PROCESS_KIND, COREWEBVIEW2_PROCESS_KIND_BROWSER,
         COREWEBVIEW2_PROCESS_KIND_RENDERER, ICoreWebView2Environment, ICoreWebView2Environment8,
@@ -43,7 +44,7 @@ use windows::{
             },
         },
     },
-    core::Interface as _,
+    core::{Interface as _, w},
 };
 
 use crate::modules::{self, Modules};
@@ -225,8 +226,7 @@ pub fn watch<R: Runtime>(window: &WebviewWindow<R>, instance: u64) -> bool {
             if answered.swap(false, Ordering::Relaxed) {
                 silent = 0;
             }
-            let answer = Arc::clone(&answered);
-            let _ = shell.eval_with_callback("0", move |_| answer.store(true, Ordering::Relaxed));
+            ask(&shell, Arc::clone(&answered));
             let used = browser.private_memory();
             let modules = processes(&app);
             // Without a process to end, closing the module would change nothing.
@@ -249,6 +249,30 @@ pub fn watch<R: Runtime>(window: &WebviewWindow<R>, instance: u64) -> bool {
         processes(&app).iter().for_each(Process::end);
     });
     true
+}
+
+/// Sets `answered` once the shell's page has run a script. Not with `eval`: WebView2 counts that as
+/// input of the user, and the shell could no longer tell whether a module may write the clipboard.
+fn ask<R: Runtime>(shell: &WebviewWindow<R>, answered: Arc<AtomicBool>) {
+    let _ = shell.with_webview(move |webview| {
+        let handler =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, _| {
+                if result.is_ok() {
+                    answered.store(true, Ordering::Relaxed);
+                }
+                Ok(())
+            }));
+        // SAFETY: called on the window's thread with a live controller, which keeps the handler.
+        let asked = unsafe {
+            webview.controller().CoreWebView2().and_then(|view| {
+                let (method, script) = (w!("Runtime.evaluate"), w!(r#"{"expression":"0"}"#));
+                view.CallDevToolsProtocolMethod(method, script, &handler)
+            })
+        };
+        if let Err(error) = asked {
+            eprintln!("the shell's page could not be asked: {error}");
+        }
+    });
 }
 
 #[derive(Clone)]
