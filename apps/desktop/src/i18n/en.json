@@ -61,7 +61,7 @@
     "problems": {
       "unavailable": "This module could not be opened.",
       "unresponsive": "This module stopped responding, so Qne closed it.",
-      "misbehaved": "This module overloaded Qne or sent it something it does not accept, so Qne closed it."
+      "misbehaved": "Qne was overloaded or received something it does not accept while this module was open, so it closed the module."
     }
   },
   "settings": {

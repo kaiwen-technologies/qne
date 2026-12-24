@@ -1,6 +1,7 @@
 // Attacks the module boundary of ADR-0007 from inside real modules, in the real window.
 // Usage: node scripts/isolation.mjs <qne-desktop.exe built with the dev-modules feature> [scenario...]
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { readFileSync, writeFileSync } from "node:fs";
 import { connect as connectTcp, createServer } from "node:net";
@@ -215,6 +216,11 @@ const scenarios = {
       };
       assert.ok(!(await reload()), "no reload while a module is open");
       assert.equal(await counter.evaluate("add.textContent"), "1", "the module is untouched");
+      // The refused reload must not have taken the module's process out of the host's sight.
+      await counter.evaluate(
+        "void setTimeout(() => { for (;;) parent.postMessage('x'.repeat(1000), '*'); })",
+      );
+      await until("the module is closed", () => alert(shell));
       await click(shell, "Back to home");
       await until("a reload without a module", reload);
       await until("the page rendered", () => shell.evaluate(HEADING));
@@ -231,7 +237,8 @@ const scenarios = {
   },
 
   async api(port) {
-    await run(exe, port, isolated(), async (shell) => {
+    const env = isolated();
+    await run(exe, port, env, async (shell) => {
       const look = `(async () => { const { theme, language } = await qne.ready;
         const color = getComputedStyle(document.documentElement).getPropertyValue("--qne-background");
         return [theme, language, color].join(); })()`;
@@ -249,7 +256,13 @@ const scenarios = {
       const granted = await open(shell, port, "test.clipboard");
       // Elsewhere this would replace what the user has copied.
       if (process.env.CI) {
-        assert.equal(await granted.evaluate(write), "written");
+        await until("the clipboard is written", async () => {
+          // Starting Qne again brings its window to the front, where other scenarios' may be.
+          execFileSync(exe, { env: { ...process.env, ...env }, timeout: 10_000 });
+          const result = await granted.evaluate(write);
+          assert.ok(["written", "inactive"].includes(result), result);
+          return result === "written";
+        });
         assert.equal(powershell("Get-Clipboard"), "Qne test");
       } else console.log("api: writing the clipboard is only tested on CI");
 
@@ -258,6 +271,18 @@ const scenarios = {
         MessagePort.prototype.postMessage = function () { postMessage.call(this, "{}"); };
         void qne.clipboard.writeText("x"); }`);
       await until("the module is closed", () => alert(shell));
+    });
+  },
+
+  async stalled(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      await open(shell, port, "test.counter");
+      await shell.evaluate(`void setTimeout(() => {
+        const end = Date.now() + 7000; while (Date.now() < end); })`);
+      await until("the module is closed", () => alert(shell));
+      assert.ok((await alert(shell)).includes("overloaded"));
+      await click(shell, "Back to home");
+      await open(shell, port, "test.counter");
     });
   },
 
@@ -331,7 +356,8 @@ async function closes(port, id, message) {
     const hangs = id === "test.hung";
     if (hangs) await connect(port, "iframe", `qne-module.${id}.i1.`);
     const own = hangs ? (await renderers(port)).filter((pid) => !before.includes(pid)) : [];
-    const text = await until(`${id} is closed`, () => alert(shell));
+    // Filling the memory took up to 18 s on two slow cores.
+    const text = await until(`${id} is closed`, () => alert(shell), 40_000);
     const closed = Date.now();
     assert.ok(text.includes(message), text);
     await until("its frame is gone", async () => (await frames(port)).length === 0);
