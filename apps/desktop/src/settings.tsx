@@ -89,7 +89,7 @@ function Select({ label, value, onChange, children }: SelectProps) {
       <label htmlFor={id}>{label}</label>
       <select
         id={id}
-        className="rounded-md border border-border bg-background px-3 py-1.5"
+        className="rounded-md border border-control bg-background px-3 py-1.5"
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >

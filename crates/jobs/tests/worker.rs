@@ -17,7 +17,8 @@ use std::{
 use qne_jobs::{
     Backoff, Clock, Error, ErrorClass, JobId, JobRecord, JobState, MAX_OPEN_JOBS, NewJob, SCHEMA,
     SystemClock, cancel, enqueue, get,
-    outbox::{dead_letters, publish},
+    outbox::{dead_letters, publish, redeliver},
+    resume,
     worker::{Attempt, Delivery, Done, Failure, Options, Registry, Workers},
 };
 use qne_storage::{Database, DatabaseKey};
@@ -893,16 +894,13 @@ fn fill(setup: &Setup) {
         .unwrap();
 }
 
-/// Waiting for room is not a failure: it must not use up the attempts and lose the work.
+/// Jobs that can only end by adding others would try for ever, and with them what they do outside.
 #[test]
-fn a_full_queue_only_delays_what_wants_to_add_to_it() {
+fn a_full_queue_neither_loses_work_nor_repeats_it_for_ever() {
     let setup = real();
     let id = setup.add(MODULE, "split", "split");
     (setup.database)
-        .write(|tx| {
-            tx.execute("UPDATE job SET max_attempts = 1", [])?;
-            publish(tx, &SystemClock, &event("e"), &["timeline"])
-        })
+        .write(|tx| publish(tx, &SystemClock, &event("e"), &["timeline"]))
         .unwrap();
     fill(&setup);
     let mut registry = Registry::default();
@@ -923,17 +921,21 @@ fn a_full_queue_only_delays_what_wants_to_add_to_it() {
             Ok(())
         }))
     });
-    let heard = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&heard);
-    registry.consumer("timeline", move |delivery, _| {
-        count.fetch_add(1, Ordering::SeqCst);
+    registry.consumer("timeline", |delivery, _| {
         delivery.enqueue(&follow_up())?;
         Ok(())
     });
+    let started = Instant::now();
     let workers = setup.start(registry, options());
-    // More often than a job or an event is tried after an error.
-    let enough = |count: &AtomicUsize| count.load(Ordering::SeqCst) > 12;
-    until(|| (enough(&runs) && enough(&heard)).then_some(()));
+    setup.reaches(id, JobState::Failed);
+    let attempts = 3;
+    assert_eq!(runs.load(Ordering::SeqCst), attempts as usize);
+    assert!(
+        started.elapsed() >= options().backoff.cap * (attempts - 1),
+        "the longest delay"
+    );
+    let letters = || (setup.database).read(dead_letters).unwrap();
+    until(|| (letters().len() == 1).then_some(()));
     let count = |job_type: &'static str| {
         let sql = "SELECT count(*) FROM job WHERE job_type = ?1";
         let count = |c: &rusqlite::Connection| c.query_row(sql, [job_type], |row| row.get(0));
@@ -942,10 +944,20 @@ fn a_full_queue_only_delays_what_wants_to_add_to_it() {
             .unwrap()
     };
     assert_eq!(count("follow-up"), 0, "all or nothing");
-    let make_room = "UPDATE job SET state = 'cancelled' WHERE job_type = 'never'";
+
+    // Nothing is lost: with room, the user can let both go on.
+    let letter = letters().remove(0);
     (setup.database)
-        .write(move |tx| Ok::<_, Error>(tx.execute(make_room, [])?))
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE job SET state = 'cancelled' WHERE job_type = 'never'",
+                [],
+            )?;
+            resume(tx, &SystemClock, id)?;
+            redeliver(tx, &SystemClock, &letter.consumer, &letter.key)
+        })
         .unwrap();
+    workers.wake();
     setup.reaches(id, JobState::Completed);
     until(|| (count("follow-up") == 3).then_some(()));
     assert!(workers.stop(LONG));
