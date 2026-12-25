@@ -173,6 +173,24 @@ pub fn deliver_next(
     Ok(Some((key, delivery)))
 }
 
+/// When a delivery to one of `consumers` becomes due, after `now`.
+pub(crate) fn next_due(
+    connection: &Connection,
+    consumers: &[String],
+    now: i64,
+) -> Result<Option<i64>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT min(next_attempt_at) FROM inbox
+         WHERE consumer = ?1 AND state = 'pending' AND next_attempt_at > ?2",
+    )?;
+    let mut first: Option<i64> = None;
+    for consumer in consumers {
+        let next: Option<i64> = statement.query_row(params![consumer, now], |row| row.get(0))?;
+        first = [first, next].into_iter().flatten().min();
+    }
+    Ok(first)
+}
+
 pub fn dead_letters(connection: &Connection) -> Result<Vec<DeadLetter>, Error> {
     let letters = connection
         .prepare(

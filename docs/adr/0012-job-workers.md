@@ -1,0 +1,34 @@
+# ADR-0012: Running jobs and delivering events
+
+Status: Proposed.
+
+## Context
+
+ADR-0005 keeps jobs and events in the profile database, but nothing runs them. The specification (section 22) asks for a bounded worker pool, cancellation, recovery and no busy polling.
+
+## Decision
+
+1. **A few ordinary threads** in `qne-jobs`, four for jobs by default, one that delivers events, and one that renews leases. No async runtime: a handler that needs one can wait for it inside its own thread.
+2. **A handler belongs to one module and one job type.** Jobs and events for which nothing is registered wait, so a module that is not loaded loses nothing.
+3. **One module runs at most two jobs at once** by default, so it cannot use all threads.
+4. **A local effect applies once.** The handler returns it, and it commits together with the completion. Whoever lost the lease cannot write any more. An effect outside the database can still repeat (ADR-0005).
+5. **Stopping is asked for, not forced.** A handler learns that it was cancelled, that its lease was lost or that Qne closes, and ends itself. When Qne closes, such a job is queued again without using up an attempt. A handler that does not listen is left behind after a grace period; its lease expires.
+6. **A panic is a failed attempt.** It is tried again with backoff like any other error, and ends as failed.
+7. **Threads sleep until something is due**, at most 60 seconds because the clock can jump. Whoever changes jobs or events from outside calls `wake`.
+
+## Consequences
+
+- A rule that depends on the owner's passphrase decision is not needed here: the workers take any open database.
+- A handler that never looks at `should_stop` keeps its thread and the profile open until the process ends. Rust cannot end a thread from outside.
+- A consumer of events runs on the database's writer thread and holds up all writes meanwhile (ADR-0005).
+- Limits for CPU, battery and metered connections do not exist yet. They need a resource governor.
+- Finished jobs and events are still never removed, because the retention rule is missing.
+
+## Alternatives
+
+- **Tokio tasks:** the database is synchronous, and cancelling a task at any await point would make the rules about leases harder to keep. It can still be used inside a handler.
+- **One thread per job type:** more threads, most of them asleep.
+
+## Reversal
+
+The module `worker` can be removed without touching stored jobs.
