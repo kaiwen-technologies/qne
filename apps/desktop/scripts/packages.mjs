@@ -396,7 +396,7 @@ const scenarios = {
         { id: "${ONE}", version: "1.1.0" }).then(() => "installed", (error) => error)`);
       assert.equal(other, "open", "an open module is not loaded for nothing");
       await leave();
-      assert.ok(await has("Stop"), "the download goes on on another page");
+      await until("the download goes on on another page", () => has("Stop"));
       await act("Stop", "status", "Stopped");
       await until("the connection is closed", () => loading.closed, 5000);
       assert.ok(await has("Update Test one to 1.1.0"));
@@ -405,6 +405,32 @@ const scenarios = {
       assert.equal(await openAndRead("Test one", ONE), "1.1.0");
       await leave();
       assert.deepEqual(parts(), []);
+
+      // The window is loaded again during a download, which is then given up for a newer version.
+      await act("Keep the update of Test one", "status", "was kept");
+      registry.add(ONE, "1.2.0");
+      registry.publish();
+      await act("Check for updates", "status", "up to date");
+      next.package = half();
+      await press("Update Test one to 1.2.0");
+      await until("it can be stopped", () => has("Stop"));
+      await shell.evaluate("globalThis.before = true");
+      // Qne refuses while the process of the module that was open has not ended.
+      await until("the window is new", async () => {
+        await shell.send("Page.reload");
+        await sleep(500);
+        return shell.evaluate("!globalThis.before");
+      });
+      await press("Stop");
+      await until("it has stopped", async () => !(await has("Stop")));
+      assert.equal(parts().length, 1);
+      writeFileSync(join(env.QNE_DATA_DIR, "modules/downloads/unknown.part"), "x");
+      registry.add(ONE, "1.3.0");
+      registry.publish();
+      await act("Check for updates", "status", "up to date");
+      assert.equal(parts().length, 1, "only parts that the list names stay");
+      await act("Update Test one to 1.3.0", "status", "was updated");
+      assert.deepEqual(parts(), [], "the version that was skipped is gone");
     });
   },
 

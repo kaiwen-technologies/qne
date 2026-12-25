@@ -306,9 +306,9 @@ test("a module is installed only in the version and with the permissions that we
 
 test("a download shows how far it is, goes on elsewhere, and can be stopped", async () => {
   listed = { offer: { version: "1.2.0", size: 3 * 1024 * 1024, permissions: [] } };
-  progress = { id: "test.one", received: 1024 * 1024, total: 3 * 1024 * 1024 };
   waits = true;
   await open();
+  progress = { id: "test.one", received: 1024 * 1024, total: 3 * 1024 * 1024 };
   fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
   await settle();
   const update = () => screen.getByRole("button", { name: "Update One to 1.2.0" });
@@ -332,6 +332,23 @@ test("a download shows how far it is, goes on elsewhere, and can be stopped", as
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(update()).toBeEnabled();
+});
+
+test("a download that was running before the window was loaded can be stopped", async () => {
+  listed = { offer: { version: "1.2.0", size: 10, permissions: [] } };
+  progress = { id: "test.one", received: 1, total: 10 };
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  const update = () => screen.getByRole("button", { name: "Update One to 1.2.0" });
+  expect(update()).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(sent("cancel_download")).toHaveLength(1);
+  screen.getByRole("button", { name: "One" }).focus();
+  progress = null;
+  await tick(1);
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(update()).toBeEnabled();
+  expect(screen.getByRole("button", { name: "One" })).toHaveFocus();
 });
 
 test("a refused change says why, and the list stays", async () => {

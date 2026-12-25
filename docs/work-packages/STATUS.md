@@ -8,7 +8,7 @@ Last updated: 2026-12-25.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4 and 6 to [16](https://github.com/kaiwen-technologies/qne/pull/16) | none. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4 and 6 to [16](https://github.com/kaiwen-technologies/qne/pull/16) | [17](https://github.com/kaiwen-technologies/qne/pull/17): downloads, draft. 3 and 5 were closed without merging, because 6 contains them |
 | qore | none | [1](https://github.com/kaiwen-technologies/qore/pull/1), [2](https://github.com/kaiwen-technologies/qore/pull/2): drafts, not approved |
 | qne-registry | none | [1](https://github.com/kaiwen-technologies/qne-registry/pull/1), [2](https://github.com/kaiwen-technologies/qne-registry/pull/2): drafts, not approved |
 

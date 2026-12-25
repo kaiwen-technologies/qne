@@ -57,6 +57,7 @@
       "offLabel": "{{name}} internet erişimi: kapalı"
     },
     "loading": "{{id}} indiriliyor: {{received}} / {{total}}",
+    "installing": "{{id}} denetleniyor ve kuruluyor",
     "stop": "Durdur",
     "listFrom": "Modül listesinin tarihi: {{date}}.",
     "listExpired": "{{date}} tarihli modül listesi kurulum için çok eski. Güncellemeleri denetleyin.",

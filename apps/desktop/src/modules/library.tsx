@@ -35,10 +35,11 @@ export function Library({
     return forget;
   }, [load, forget]);
 
-  // The button that was pressed may be gone.
+  // The button that was pressed may be gone. Whoever has moved on meanwhile stays there.
   const wasBusy = useRef(false);
   useEffect(() => {
-    if (wasBusy.current && !busy) heading.current?.focus();
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (wasBusy.current && !busy && lost) heading.current?.focus();
     wasBusy.current = busy;
   }, [busy]);
 
@@ -93,7 +94,7 @@ export function Library({
             : t("library.noList")}
         </p>
       )}
-      {progress && (
+      {progress && progress.received < progress.total && (
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex flex-1 items-center gap-3">
             {t("library.loading", {
@@ -107,6 +108,9 @@ export function Library({
             {t("library.stop")}
           </button>
         </div>
+      )}
+      {progress && progress.received >= progress.total && (
+        <p>{t("library.installing", { id: progress.id })}</p>
       )}
       {installed.length === 0 && (
         <div className="grid flex-1 place-content-center gap-1 text-center">

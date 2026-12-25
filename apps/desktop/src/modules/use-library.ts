@@ -22,6 +22,7 @@ export function useLibrary() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [message, setMessage] = useState<{ problem?: Refusal; text: string }>();
   const running = useRef(false);
+  const adopted = useRef(false);
 
   const load = useCallback(() => listModules().then(setOverview, () => setOverview("failed")), []);
 
@@ -31,13 +32,37 @@ export function useLibrary() {
     setMessage(undefined);
   }, []);
 
+  // The window was loaded again during a download, which goes on in the host.
+  useEffect(() => {
+    downloadProgress().then(
+      (found) => {
+        if (!found || running.current) return;
+        running.current = true;
+        adopted.current = true;
+        setProgress(found);
+        setBusy("loading");
+      },
+      () => {},
+    );
+  }, []);
+
   useEffect(() => {
     if (busy !== "loading") return;
     let current = true;
     const timer = setInterval(
       () =>
         downloadProgress().then(
-          (found) => current && setProgress(found),
+          (found) => {
+            if (!current) return;
+            setProgress(found);
+            if (found || !adopted.current) return;
+            // Nobody waits for its result, but the list shows it.
+            adopted.current = false;
+            load().then(() => {
+              setBusy(undefined);
+              running.current = false;
+            });
+          },
           () => {},
         ),
       PROGRESS_MS,
@@ -47,7 +72,7 @@ export function useLibrary() {
       clearInterval(timer);
       setProgress(null);
     };
-  }, [busy]);
+  }, [busy, load]);
 
   /**
    * One change at a time. The list always comes from the host afterwards. `loads` says that it may

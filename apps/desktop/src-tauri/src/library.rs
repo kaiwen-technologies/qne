@@ -298,6 +298,10 @@ impl Library {
         if modules.is_open(id) {
             return Err(Error::Open);
         }
+        self.with(|store| {
+            store.remove_other_parts(id, &file);
+            Ok(())
+        })?;
         let done = downloads.package(id, &url, size, &file, || {
             let result = install();
             // Otherwise it is needed for the next attempt.
@@ -410,6 +414,17 @@ impl Store {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.ends_with(".part") && !known.contains(&name) {
                 let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// So that versions which nobody will finish loading do not add up.
+    fn remove_other_parts(&self, id: &ModuleId, keep: &Path) {
+        let module = self.trust.catalog().and_then(|catalog| catalog.module(id));
+        for release in module.into_iter().flat_map(|module| &module.releases) {
+            let part = self.part(release);
+            if part != keep {
+                let _ = fs::remove_file(part);
             }
         }
     }

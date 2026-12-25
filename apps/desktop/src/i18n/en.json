@@ -57,6 +57,7 @@
       "offLabel": "Internet access of {{name}}: off"
     },
     "loading": "Loading {{id}}: {{received}} of {{total}}",
+    "installing": "Checking and installing {{id}}",
     "stop": "Stop",
     "listFrom": "Module list of {{date}}.",
     "listExpired": "The module list of {{date}} is too old to install from. Check for updates.",
