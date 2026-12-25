@@ -86,15 +86,25 @@ if (location.hostname.startsWith("qne-module.")) {
     },
     /** Like the browser's fetch, for text, and only to the hosts in the manifest. */
     async fetch(url, { method = "GET", headers = {}, body } = {}) {
+      let named;
+      try {
+        named = Object.fromEntries(new Headers(headers));
+      } catch {
+        throw failure("invalid");
+      }
       const { status, ...answer } = await call("network.fetch", {
         url: String(url).toWellFormed(),
         method: String(method).toUpperCase().toWellFormed(),
-        headers: Object.fromEntries(new Headers(headers)),
+        headers: named,
         body: body == null ? undefined : String(body).toWellFormed(),
       });
       // These must not have a body, not even an empty one.
       const empty = [204, 205, 304].includes(status);
-      return new Response(empty ? null : answer.body, { status, headers: answer.headers });
+      try {
+        return new Response(empty ? null : answer.body, { status, headers: answer.headers });
+      } catch {
+        throw failure("failed"); // a status that a Response cannot have
+      }
     },
     clipboard: Object.freeze({
       async writeText(text) {

@@ -14,7 +14,7 @@ export interface QneContext {
  *
  * - `denied`: no permission in the manifest, an address that is not listed there, or a permission
  *   that the user has taken away.
- * - `inactive`: the user has not just clicked or typed in the module.
+ * - `inactive`: the user has not just clicked or typed in the module, or Qne's window is not in front.
  * - `invalid`: an address, method or header that is not allowed.
  * - `busy`: too many requests are waiting.
  * - `too-long`: the call or the answer is too large.
@@ -51,7 +51,8 @@ export interface Qne {
   onContext(listener: (context: QneContext) => void): () => void;
   /**
    * Needs `network.fetch` in the manifest, and reaches only the hosts listed there, over HTTPS.
-   * Text only: 64 KB to send and 1 MB to receive. Redirects are returned, not followed.
+   * Text only. The whole call, written as JSON, can have 64 K characters, so quotes and line breaks
+   * count twice; an answer can have 1 MB. Redirects are returned, not followed.
    */
   fetch(url: string | URL, request?: QneRequest): Promise<Response>;
   readonly clipboard: {

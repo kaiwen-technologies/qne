@@ -6,6 +6,8 @@ import sdk from "../../../../packages/module-sdk/package.json";
 import api from "../../src-tauri/src/module_api.rs?raw";
 import script from "../../src-tauri/src/module_host.js?raw";
 import network from "../../src-tauri/src/network.rs?raw";
+import { LANGUAGES } from "../i18n";
+import { THEMES } from "../theme/theme";
 
 const HOST = "http://qne-module.1.test";
 
@@ -70,17 +72,36 @@ test("the types name every error that the host and the script can give", () => {
     unknown: true,
     failed: true,
   };
-  // How the host writes them: Err("x"), ok_or("x"), map_err(|_| "x"), and Failure::code.
+  // Every such word in the host's code, however it is returned, except these.
+  const others = ["id", "result", "error", "malformed"]; // the last one closes the module
   const calls = api.split("#[cfg(test)]")[0] ?? "";
   const failures = /fn code\(self\)[\s\S]*?\n {4}}/.exec(network)?.[0] ?? "";
   const given = [
-    ...calls.matchAll(/(?:Err\(|ok_or\(|\|_\| )"([a-z-]+)"/g),
+    ...calls.matchAll(/"([a-z-]+)"/g),
     ...failures.matchAll(/=> "([a-z-]+)"/g),
     ...script.matchAll(/failure\("([a-z-]+)"\)/g),
   ].map((match) => match[1]);
-  // This one never reaches the module: it is closed.
-  const codes = new Set(given.filter((code) => code !== "malformed"));
+  const codes = new Set(given.filter((code) => !others.includes(code ?? "")));
   expect([...codes].sort()).toEqual(Object.keys(known).sort());
+});
+
+test("the types name every theme and language of the shell", () => {
+  const themes: Record<QneContext["theme"], true> = { light: true, dark: true };
+  const languages: Record<QneContext["language"], true> = { en: true, tr: true };
+  expect(THEMES.filter((theme) => theme !== "system").sort()).toEqual(Object.keys(themes).sort());
+  expect(Object.keys(LANGUAGES).sort()).toEqual(Object.keys(languages).sort());
+});
+
+test("what the browser refuses is an error of the interface as well", async () => {
+  const { qne, sent, connect, answer } = open();
+  connect();
+  const bad = qne.fetch("https://a.example/", { headers: { "not a name": "1" } });
+  await expect(bad).rejects.toMatchObject({ code: "invalid" });
+  expect(sent).toEqual([]);
+  const odd = qne.fetch("https://a.example/");
+  await vi.advanceTimersByTimeAsync(0);
+  answer({ id: sent[0]?.id, result: { status: 101, headers: {}, body: "" } });
+  await expect(odd).rejects.toMatchObject({ code: "failed" });
 });
 
 test("the version is the one that manifests are compared with", () => {
