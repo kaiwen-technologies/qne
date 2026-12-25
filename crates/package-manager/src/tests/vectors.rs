@@ -7,6 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -15,6 +16,17 @@ use crate::TrustStore;
 
 fn path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/trust/vectors.json")
+}
+
+/// The same key in base64 whose unused last bits are not zero.
+fn stray_bits(key: &str) -> String {
+    let mut text = key.as_bytes().to_vec();
+    // The character before "=" encodes four bits, so the next letter only changes unused ones.
+    text[42] = match text[42] {
+        b'8' => b'9',
+        letter => letter + 1,
+    };
+    String::from_utf8(text).unwrap()
 }
 
 fn outcome(case: &Value) -> String {
@@ -44,7 +56,7 @@ fn outcome(case: &Value) -> String {
 fn vectors_hold() {
     let file: Value = serde_json::from_slice(&fs::read(path()).unwrap()).unwrap();
     let cases = file["cases"].as_array().unwrap();
-    assert!(cases.len() >= 23);
+    assert!(cases.len() >= 42);
     for case in cases {
         assert_eq!(outcome(case), case["expect"], "{}", case["name"]);
     }
@@ -92,6 +104,54 @@ fn regenerate() {
     stale["expiresAt"] = json!("2026-12-01T00:00:00Z");
     let mut wrong_type = good(2);
     wrong_type["envelope"]["payloadType"] = json!(ROOT);
+
+    // Signed as asked, but breaking a rule that a JSON schema or another JSON reader may not know.
+    let changed = |change: &dyn Fn(&mut Value)| {
+        let mut payload = listed(2);
+        change(&mut payload);
+        vec![cat(&payload, &[&catalog])]
+    };
+    let release = |change: &dyn Fn(&mut Value)| {
+        changed(&|c: &mut Value| change(&mut c["modules"][0]["releases"][0]))
+    };
+    let twice = |list: &'static str| {
+        changed(&move |c: &mut Value| {
+            let first = c[list][0].clone();
+            c[list].as_array_mut().unwrap().push(first);
+        })
+    };
+    // `payload` with `from` replaced in its text.
+    let written = |kind: &str, payload: &Value, key: &Key, from: &str, to: &str| {
+        let text = payload.to_string();
+        let changed = text.replacen(from, to, 1);
+        assert_ne!(text, changed);
+        let payload_type = if kind == "root" { ROOT } else { CATALOG };
+        let signature = key.signature(payload_type, changed.as_bytes());
+        let bytes = envelope(payload_type, changed.as_bytes(), vec![signature]);
+        vec![json!({"kind": kind, "envelope": value(bytes)})]
+    };
+    let next_root = root_payload(2, (&[&root], 1), (&[&catalog], 1));
+    let other_root = |change: &dyn Fn(&mut Value)| {
+        let mut payload = next_root.clone();
+        change(&mut payload);
+        vec![rot(&payload, &[&root])]
+    };
+    // A key that nobody uses is checked as well.
+    let extra_key = |raw: [u8; 32]| {
+        other_root(&move |r: &mut Value| {
+            r["keys"][sha256(&raw)] =
+                json!({"algorithm": "ed25519", "publicKey": STANDARD.encode(raw)});
+        })
+    };
+    let mut identity = [0; 32];
+    identity[0] = 1;
+    let mut off_curve = [0; 32];
+    off_curve[0] = 2;
+    let mut numeric = good(2);
+    let mut signature = numeric["envelope"]["signatures"][0].clone();
+    signature["keyid"] = json!(5);
+    let signatures = numeric["envelope"]["signatures"].as_array_mut();
+    signatures.unwrap().push(signature);
 
     let case = |name: &str, trusted: &Value, steps: Vec<Value>, expect: &str| {
         json!({"name": name, "now": "2026-12-24T00:00:00Z", "trustedRoot": trusted,
@@ -240,6 +300,139 @@ fn regenerate() {
             &trusted,
             vec![rot(&one, &[&root])],
             "root-version",
+        ),
+        case(
+            "two spaces are not a range",
+            &trusted,
+            release(&|r| r["sdkRange"] = json!(">=0.1.0 <2.0.0")),
+            "malformed",
+        ),
+        case(
+            "alternatives are not a range",
+            &trusted,
+            release(&|r| r["coreRange"] = json!("1 || 2")),
+            "malformed",
+        ),
+        case(
+            "unreadable revocation",
+            &trusted,
+            changed(&|c| c["revocations"][0]["versions"] = json!("all")),
+            "malformed",
+        ),
+        case(
+            "duplicate publisher",
+            &trusted,
+            twice("publishers"),
+            "invalid",
+        ),
+        case("duplicate module", &trusted, twice("modules"), "invalid"),
+        case(
+            "duplicate release",
+            &trusted,
+            changed(&|c| {
+                let releases = c["modules"][0]["releases"].as_array_mut().unwrap();
+                releases.push(releases[0].clone());
+            }),
+            "invalid",
+        ),
+        case(
+            "unknown publisher",
+            &trusted,
+            changed(&|c| c["modules"][0]["publisher"] = json!("ghost")),
+            "invalid",
+        ),
+        case(
+            "catalog expires on a day that does not exist",
+            &trusted,
+            changed(&|c| c["expiresAt"] = json!("2098-02-30T00:00:00Z")),
+            "malformed",
+        ),
+        case(
+            "release of a day that does not exist",
+            &trusted,
+            release(&|r| r["publishedAt"] = json!("2026-02-30T00:00:00Z")),
+            "malformed",
+        ),
+        case(
+            "catalog version written as 2.0",
+            &trusted,
+            written(
+                "catalog",
+                &listed(2),
+                &catalog,
+                "\"version\":2",
+                "\"version\":2.0",
+            ),
+            "malformed",
+        ),
+        case(
+            "half a character",
+            &trusted,
+            written(
+                "catalog",
+                &listed(2),
+                &catalog,
+                "\"displayName\":\"",
+                "\"displayName\":\"\\ud800",
+            ),
+            "malformed",
+        ),
+        case(
+            "numeric keyid of another signature",
+            &trusted,
+            vec![numeric],
+            "malformed",
+        ),
+        case(
+            "next root",
+            &trusted,
+            vec![rot(&next_root, &[&root])],
+            "accept",
+        ),
+        case(
+            "threshold written as 1.0",
+            &trusted,
+            written(
+                "root",
+                &next_root,
+                &root,
+                "\"threshold\":1",
+                "\"threshold\":1.0",
+            ),
+            "malformed",
+        ),
+        case(
+            "root expires on a day that does not exist",
+            &trusted,
+            other_root(&|r| r["expiresAt"] = json!("2098-02-30T00:00:00Z")),
+            "malformed",
+        ),
+        case(
+            "identity as a public key",
+            &trusted,
+            extra_key(identity),
+            "invalid",
+        ),
+        case(
+            "public key that is not on the curve",
+            &trusted,
+            extra_key(off_curve),
+            "invalid",
+        ),
+        case(
+            "public key with stray bits in its base64",
+            &trusted,
+            other_root(&|r| {
+                let key = &mut r["keys"][catalog.id()]["publicKey"];
+                *key = json!(stray_bits(key.as_str().unwrap()));
+            }),
+            "invalid",
+        ),
+        case(
+            "threshold above the number of keys",
+            &trusted,
+            other_root(&|r| r["roles"]["catalog"]["threshold"] = json!(2)),
+            "invalid",
         ),
     ];
     let file = json!({
