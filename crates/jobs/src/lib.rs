@@ -11,19 +11,20 @@ mod clock;
 pub mod outbox;
 mod queue;
 mod retry;
+pub mod worker;
 
 use qne_storage::Schema;
 
 pub use clock::{Clock, SystemClock};
 pub use queue::{JobId, JobRecord, JobState, Lease, NewJob, claim, enqueue, get};
 pub use queue::{acknowledge_cancel, cancel, checkpoint, complete, fail, heartbeat};
-pub use queue::{network_restored, pause, recover_expired, resume};
+pub use queue::{network_restored, pause, recover_expired, release, resume};
 pub use retry::{Backoff, ErrorClass};
 
 /// Pass this to the database so the tables exist.
 pub const SCHEMA: Schema = Schema {
     owner: "jobs",
-    migrations: &[include_str!("schema_v1.sql")],
+    migrations: &[include_str!("schema_v1.sql"), include_str!("schema_v2.sql")],
 };
 
 #[derive(Debug, thiserror::Error)]

@@ -31,6 +31,12 @@ impl From<rusqlite::Error> for ErrorClass {
     }
 }
 
+impl From<crate::Error> for ErrorClass {
+    fn from(_: crate::Error) -> Self {
+        Self::Transient
+    }
+}
+
 /// Exponential backoff with jitter. The defaults follow specification section 22.
 #[derive(Debug, Clone, Copy)]
 pub struct Backoff {

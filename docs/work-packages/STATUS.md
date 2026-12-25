@@ -20,7 +20,7 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 |---|---|---|
 | WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25 |
 | WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; installer, signing, SBOM and dependency audit are not started |
-| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved; encrypted profiles and jobs are not connected |
+| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved; the library can run jobs (ADR-0012, proposed); encrypted profiles and jobs are not connected to the app |
 | WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Real modules wait for the root key; module storage and downloads are missing |
 | WP-04 | not started | The resolver exists from G08; the SDK does not |
 | WP-05 | in progress | [WP-05](WP-05.md). Only the network permission and access history of modules |
@@ -38,7 +38,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G03 | in progress | [Package trust report](../reports/validation/package-trust-2026-12-24.md), [ADR-0006](../adr/0006-package-trust-and-install.md) | The final AI recheck found nothing that blocks merging; a module whose data hook keeps failing in `discard` or `list` has no way out; a signed way to lift a revocation; fuzzing, power loss, concurrent processes |
 | G04 | in progress | Registry pull request 2: validators and a separate signing step | Upload, SBOM and provenance; the plan may not enforce branch and environment protection |
 | G05 | in progress | Both sample modules packed by the registry install in the package manager; a tampered one is refused | Module SDK; Store display fields missing from the catalog contract |
-| G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Worker loop; job purge; fencing of external effects is left to handlers |
+| G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Review of the worker loop (ADR-0012); job purge; fencing of external effects is left to handlers |
 | G07 | in progress | Process-tree meter and first numbers in the isolation and WP-01 reports | Clean-machine baseline, soak and scale runs. The 100 MB background target is at risk: 5 modules used 130 MB |
 | G08 | in progress | Qore pull request 2: rule-based results only | Four low-risk wrong executions in 665 author commands; larger corpus; embedding accuracy is blocked on model approval |
 | G09 | blocked | - | Model download approval |
