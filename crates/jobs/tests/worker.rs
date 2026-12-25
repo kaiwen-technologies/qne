@@ -15,8 +15,8 @@ use std::{
 };
 
 use qne_jobs::{
-    Backoff, Clock, Error, ErrorClass, JobId, JobRecord, JobState, NewJob, SCHEMA, SystemClock,
-    cancel, enqueue, get,
+    Backoff, Clock, Error, ErrorClass, JobId, JobRecord, JobState, MAX_OPEN_JOBS, NewJob, SCHEMA,
+    SystemClock, cancel, enqueue, get,
     outbox::{dead_letters, publish},
     worker::{Attempt, Delivery, Done, Failure, Options, Registry, Workers},
 };
@@ -778,11 +778,20 @@ fn a_backlog_is_removed_while_events_keep_coming() {
 /// Jobs are looked up one kind at a time, and that must not show.
 #[test]
 fn the_order_holds_across_kinds_of_jobs() {
-    let setup = setup(Arc::new(ManualClock::default()));
+    let manual = Arc::new(ManualClock::default());
+    let setup = setup(manual.clone());
     let kinds = ["a", "b", "c"];
-    // The most urgent first, then the one that came first.
-    let expected = ["3 c", "3 a", "2 b", "1 a", "1 c", "0 b"];
-    for name in ["1 a", "0 b", "3 c", "1 c", "2 b", "3 a"] {
+    // The most urgent first, then the one that is due longest, whatever was added first.
+    let expected = ["3 c", "3 a", "2 b", "1 c", "1 a", "0 b"];
+    for (due, name) in [
+        (5, "1 a"),
+        (0, "0 b"),
+        (3, "3 c"),
+        (1, "1 c"),
+        (2, "2 b"),
+        (4, "3 a"),
+    ] {
+        manual.0.store(due, Ordering::SeqCst);
         let (priority, kind) = name.split_once(' ').unwrap();
         let job = NewJob {
             job_type: kind.into(),
@@ -796,6 +805,7 @@ fn the_order_holds_across_kinds_of_jobs() {
             .write(move |tx| enqueue(tx, &clock, &job))
             .unwrap();
     }
+    manual.0.store(10, Ordering::SeqCst);
     let mut registry = Registry::default();
     let order = Arc::new(Mutex::new(Vec::new()));
     for kind in kinds {
@@ -865,5 +875,81 @@ fn a_full_disk_loses_nothing_and_work_goes_on_when_there_is_room() {
     assert!(workers.stop(LONG));
     for error in setup.errors.lock().unwrap().drain(..) {
         assert!(error.contains("full"), "{error}");
+    }
+}
+
+/// Fills the queue of the module up to its limit with copies of a job that nothing runs.
+fn fill(setup: &Setup) {
+    setup.add(MODULE, "never", "never");
+    let copy =
+        "INSERT INTO job (job_type, owner_module, workspace_id, payload_ref, state, priority,
+             max_attempts, next_attempt_at, idempotency_key, created_at, updated_at)
+         WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n
+             WHERE i < ?1 - (SELECT count(*) FROM job))
+         SELECT job_type, owner_module, workspace_id, payload_ref, state, 0, 3, 0, 'n' || i, 0, 0
+         FROM n, job WHERE job_type = 'never'";
+    (setup.database)
+        .write(move |tx| Ok::<_, Error>(tx.execute(copy, [MAX_OPEN_JOBS])?))
+        .unwrap();
+}
+
+/// Waiting for room is not a failure: it must not use up the attempts and lose the work.
+#[test]
+fn a_full_queue_only_delays_what_wants_to_add_to_it() {
+    let setup = real();
+    let id = setup.add(MODULE, "split", "split");
+    (setup.database)
+        .write(|tx| {
+            tx.execute("UPDATE job SET max_attempts = 1", [])?;
+            publish(tx, &SystemClock, &event("e"), &["timeline"])
+        })
+        .unwrap();
+    fill(&setup);
+    let mut registry = Registry::default();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&runs);
+    registry.job(MODULE, "split", move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        // Ending the job makes room for one, but not for both.
+        Ok(Done::with(|tx| {
+            for part in ["part 1", "part 2"] {
+                let idempotency_key = part.into();
+                let part = NewJob {
+                    idempotency_key,
+                    ..follow_up()
+                };
+                enqueue(tx, &SystemClock, &part)?;
+            }
+            Ok(())
+        }))
+    });
+    let heard = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&heard);
+    registry.consumer("timeline", move |delivery, _| {
+        count.fetch_add(1, Ordering::SeqCst);
+        delivery.enqueue(&follow_up())?;
+        Ok(())
+    });
+    let workers = setup.start(registry, options());
+    // More often than a job or an event is tried after an error.
+    let enough = |count: &AtomicUsize| count.load(Ordering::SeqCst) > 12;
+    until(|| (enough(&runs) && enough(&heard)).then_some(()));
+    let count = |job_type: &'static str| {
+        let sql = "SELECT count(*) FROM job WHERE job_type = ?1";
+        let count = |c: &rusqlite::Connection| c.query_row(sql, [job_type], |row| row.get(0));
+        (setup.database)
+            .read(|c| Ok::<i64, Error>(count(c)?))
+            .unwrap()
+    };
+    assert_eq!(count("follow-up"), 0, "all or nothing");
+    let make_room = "UPDATE job SET state = 'cancelled' WHERE job_type = 'never'";
+    (setup.database)
+        .write(move |tx| Ok::<_, Error>(tx.execute(make_room, [])?))
+        .unwrap();
+    setup.reaches(id, JobState::Completed);
+    until(|| (count("follow-up") == 3).then_some(()));
+    assert!(workers.stop(LONG));
+    for error in setup.errors.lock().unwrap().drain(..) {
+        assert!(error.contains("too many jobs"), "{error}");
     }
 }

@@ -15,8 +15,8 @@ ADR-0005 keeps jobs and events in the profile database, but nothing runs them. T
 5. **Stopping is asked for, not forced.** A handler learns that it was cancelled, that its lease was lost or that Qne closes, and ends itself. When Qne closes, such a job is queued again without using up an attempt. From then on the lease is not renewed, so a handler that does not listen loses its job when the lease ends. It is left behind after a grace period.
 6. **One process never runs a job twice at once.** If a lease is lost while the handler still runs, for example after the computer slept, the job waits until that handler has ended.
 7. **A panic is a failed attempt.** It is tried again with backoff like any other error, and ends as failed.
-8. **What happens for every job or event does not read all of them.** Such queries name the index they need and fail without it. Two still grow with the work that is open: enqueueing counts the open jobs of the module, up to the limit below, and claiming passes over jobs that wait for another one.
-9. **A module may have at most 10,000 jobs that have not ended**, failed ones included. Enqueueing more fails. Larger work belongs into fewer jobs with checkpoints.
+8. **What happens for every job or event does not read all of them.** Such queries name the index they need and fail without it. Some work still grows with what is open: enqueueing counts the open jobs of the module, up to the limit below; claiming passes over more urgent jobs that wait for another one or for their next attempt; and delivering passes over events that wait for their next attempt.
+9. **A module may have at most 10,000 jobs that have not ended**, failed ones included. Enqueueing more fails. A handler or consumer that wanted to is tried again after the longest delay, 5 minutes, without using up an attempt. Larger work belongs into fewer jobs with checkpoints.
 10. **Threads sleep until something is due**, at most 60 seconds because the clock can jump. Whoever changes jobs or events from outside calls `wake`.
 
 ## Consequences

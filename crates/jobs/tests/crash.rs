@@ -290,7 +290,12 @@ fn workers_that_are_killed_again_and_again_do_every_job_once() {
 
     let done = |database: &Database| effects(database, "job");
     let mut seen = vec![0];
-    for round in 0..6 {
+    let partly = |seen: &[i64]| seen.iter().any(|done| (1..JOBS as i64).contains(done));
+    // On a slow computer the first ones die before they have done anything.
+    for round in 0..30 {
+        if round >= 6 && partly(&seen) {
+            break;
+        }
         let mut child = Command::new(env::current_exe().unwrap())
             .args(["running_workers", "--exact", "--ignored", "--nocapture"])
             .env(PROFILE_ENV, &path)
@@ -308,6 +313,7 @@ fn workers_that_are_killed_again_and_again_do_every_job_once() {
         seen.is_sorted(),
         "nothing that was done is undone: {seen:?}"
     );
+    assert!(partly(&seen), "no kill fell into the work: {seen:?}");
 
     let (profile, workers) = workers(open(&path));
     let database = profile.database();

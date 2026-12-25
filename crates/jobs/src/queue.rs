@@ -343,7 +343,8 @@ pub fn release(tx: &Transaction<'_>, clock: &impl Clock, lease: &Lease) -> Resul
 }
 
 /// Records a failed attempt. `retry_after`, such as from an HTTP `Retry-After` header, replaces
-/// the backoff delay. Waiting for the network or for authorization does not use up an attempt.
+/// the backoff delay. Waiting for the network, for authorization or for room in the queue does not
+/// use up an attempt.
 pub fn fail(
     tx: &Transaction<'_>,
     clock: &impl Clock,
@@ -361,10 +362,12 @@ pub fn fail(
         _ if cancel_requested => (JobState::Cancelled, attempt),
         ErrorClass::Network => (JobState::WaitingNetwork, attempt.saturating_sub(1)),
         ErrorClass::Auth => (JobState::AuthRequired, attempt.saturating_sub(1)),
+        ErrorClass::Full => (JobState::RetryScheduled, attempt.saturating_sub(1)),
         ErrorClass::Transient if attempt < max_attempts => (JobState::RetryScheduled, attempt),
         ErrorClass::Transient | ErrorClass::Permanent => (JobState::Failed, attempt),
     };
     let delay = match state {
+        JobState::RetryScheduled if class == ErrorClass::Full => backoff.cap,
         JobState::RetryScheduled => retry_after.unwrap_or_else(|| backoff.delay(attempt)),
         _ => Duration::ZERO,
     };
