@@ -13,6 +13,8 @@ try {
 }
 ```
 
+`cargo run -p qne-module-cli -- create example.timer my-module` writes a module to start from, and `check` finds common mistakes.
+
 Every permission has to be in the module's manifest. See ADR-0008 and ADR-0009 in `docs/adr`.
 
 The package is not published. Its version is that of Qne, which `sdkRange` in the manifest is compared with.
