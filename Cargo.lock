@@ -2851,6 +2851,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "qne-module-cli"
+version = "0.0.0"
+dependencies = [
+ "qne-core",
+ "semver",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "qne-package-manager"
 version = "0.0.0"
 dependencies = [
