@@ -1,0 +1,22 @@
+[package]
+name = "qne-module-cli"
+description = "Creates and checks Qne modules on the author's computer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "qne-module"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+qne-core.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
