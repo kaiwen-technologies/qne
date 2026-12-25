@@ -10,8 +10,8 @@ pub enum ErrorClass {
     Network,
     /// Waits for the user to authorize again.
     Auth,
-    /// The module has [too many jobs](crate::MAX_OPEN_JOBS). Tried again after the longest delay
-    /// without using up an attempt, because waiting is all it takes.
+    /// The module has [too many jobs](crate::MAX_OPEN_JOBS). Tried again after the longest delay,
+    /// but not for ever: jobs that can only end by adding others would never make room.
     Full,
     /// Not retried.
     Permanent,
@@ -61,6 +61,13 @@ impl Default for Backoff {
 }
 
 impl Backoff {
+    pub(crate) fn delay_after(&self, class: ErrorClass, attempt: u32) -> Duration {
+        match class {
+            ErrorClass::Full => self.cap,
+            _ => self.delay(attempt),
+        }
+    }
+
     /// The delay after failed attempt number `attempt` (from 1): between half of and the whole
     /// of `base * 2^(attempt - 1)`, at most `cap`.
     pub fn delay(&self, attempt: u32) -> Duration {
