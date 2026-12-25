@@ -46,6 +46,8 @@
       "required": "Another installed module needs this one.",
       "rejected": "Nothing was changed: the module or the module list did not pass Qne's safety checks.",
       "stuck": "The new version cannot run, and Qne could not go back to the previous one. Uninstall the module. Its data stays.",
+      "unreachable": "Qne could not load this from the internet. Check your connection and try again. What was already loaded is kept if possible.",
+      "cancelled": "Stopped. What was already loaded is kept for the next attempt.",
       "failed": "This did not work. Try again."
     },
     "network": {
@@ -53,7 +55,13 @@
       "off": "Internet: off",
       "onLabel": "Internet access of {{name}}: on",
       "offLabel": "Internet access of {{name}}: off"
-    }
+    },
+    "loading": "Loading {{id}}: {{received}} of {{total}}",
+    "stop": "Stop",
+    "listFrom": "Module list of {{date}}.",
+    "listExpired": "The module list of {{date}} is too old to install from. Check for updates.",
+    "noList": "There is no module list yet. Check for updates to load it from the internet.",
+    "downloadSize": "Download size: {{size}}"
   },
   "module": {
     "undo": "Go back to the previous version",

@@ -1,52 +1,46 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  cancelDownload,
   checkUpdates,
   installModule,
   keepUpdate,
-  listModules,
   type Module,
   moduleName,
-  type Overview,
-  type Refusal,
-  refusal,
   undoUpdate,
   uninstallModule,
 } from "./api";
+import type { LibraryState } from "./use-library";
 
 const BUTTON =
   "rounded-md border border-border px-3 py-1.5 hover:bg-surface disabled:opacity-50 disabled:hover:bg-transparent";
 
 /** The installed modules, and what can be installed. */
 export function Library({
+  library,
   onOpen,
   onNetwork,
 }: {
+  library: LibraryState;
   onOpen: (module: Module) => void;
   onNetwork: (module: Module) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const [overview, setOverview] = useState<Overview | "failed">();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ problem?: Refusal; text: string }>();
+  const { overview, busy: running, progress, message, load, forget, change } = library;
+  const busy = running !== undefined;
   const heading = useRef<HTMLHeadingElement>(null);
 
-  const load = useCallback(() => listModules().then(setOverview, () => setOverview("failed")), []);
   useEffect(() => {
     load();
-  }, [load]);
+    return forget;
+  }, [load, forget]);
 
-  /** One change at a time. The list always comes from the host afterwards. */
-  async function change(action: () => Promise<void>, done: string) {
-    setBusy(true);
-    setMessage(undefined);
-    const problem = await action().then(() => undefined, refusal);
-    await load();
-    setMessage({ problem, text: problem ? t(`library.problems.${problem}`) : done });
-    setBusy(false);
-    // The button that was pressed may be gone.
-    heading.current?.focus();
-  }
+  // The button that was pressed may be gone.
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy) heading.current?.focus();
+    wasBusy.current = busy;
+  }, [busy]);
 
   if (!overview) return <main />;
   if (overview === "failed") {
@@ -56,13 +50,16 @@ export function Library({
       </main>
     );
   }
-  const { store, modules } = overview;
+  const { store, catalog, modules } = overview;
+  const size = (bytes: number) => formatSize(bytes, i18n.language);
+  // That the user stopped it is no problem.
+  const failed = message?.problem && message.problem !== "cancelled";
   const name = (module: Module) => moduleName(module, i18n.language);
   const installed = modules.filter((module) => module.status !== "not-installed");
   const available = modules.filter((module) => module.status === "not-installed");
   const installOffer = (module: Module, done: string) => {
     const version = module.offer?.version;
-    if (version) change(() => installModule(module.id, version), done);
+    if (version) change(() => installModule(module.id, version), done, true);
   };
 
   return (
@@ -76,15 +73,41 @@ export function Library({
             type="button"
             className={BUTTON}
             disabled={busy}
-            onClick={() => change(checkUpdates, t("library.checked"))}
+            onClick={() => change(checkUpdates, t("library.checked"), true)}
           >
             {t("library.check")}
           </button>
         )}
       </div>
       {/* Always there, because a region that appears together with its text may not be read out. */}
-      <p role="status">{message && !message.problem && message.text}</p>
-      {message?.problem && <p role="alert">{message.text}</p>}
+      <p role="status">{message && !failed && message.text}</p>
+      {message && failed && <p role="alert">{message.text}</p>}
+      {store && (
+        <p className="text-muted text-sm">
+          {catalog
+            ? t(catalog.expired ? "library.listExpired" : "library.listFrom", {
+                date: new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium" }).format(
+                  new Date(catalog.generated),
+                ),
+              })
+            : t("library.noList")}
+        </p>
+      )}
+      {progress && (
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex flex-1 items-center gap-3">
+            {t("library.loading", {
+              id: progress.id,
+              received: size(progress.received),
+              total: size(progress.total),
+            })}
+            <progress className="flex-1" value={progress.received} max={progress.total} />
+          </label>
+          <button type="button" className={BUTTON} onClick={() => cancelDownload().catch(() => {})}>
+            {t("library.stop")}
+          </button>
+        </div>
+      )}
       {installed.length === 0 && (
         <div className="grid flex-1 place-content-center gap-1 text-center">
           <h3 className="font-medium">{t("home.emptyTitle")}</h3>
@@ -100,7 +123,8 @@ export function Library({
             <button
               type="button"
               className="min-w-40 flex-1 truncate rounded-md px-3 py-1.5 text-left hover:bg-surface disabled:opacity-50"
-              disabled={busy || module.status !== "ready"}
+              // Modules can be used while a package loads.
+              disabled={running === "changing" || module.status !== "ready"}
               onClick={() => onOpen(module)}
             >
               {name(module)}
@@ -112,7 +136,7 @@ export function Library({
               <button
                 type="button"
                 className={BUTTON}
-                disabled={busy}
+                disabled={running === "changing"}
                 aria-label={t(`library.network.${module.network ? "on" : "off"}Label`, {
                   name: name(module),
                 })}
@@ -123,12 +147,12 @@ export function Library({
             )}
             {module.offer && (
               <>
-                <Permissions module={module} id={`permissions-${module.id}`} />
+                <Offer module={module} id={`offer-${module.id}`} />
                 <button
                   type="button"
                   className={BUTTON}
                   disabled={busy}
-                  aria-describedby={`permissions-${module.id}`}
+                  aria-describedby={`offer-${module.id}`}
                   aria-label={t("library.updateLabel", {
                     name: name(module),
                     version: module.offer.version,
@@ -204,12 +228,12 @@ export function Library({
                 <span className="min-w-40 flex-1 truncate px-3">{name(module)}</span>
                 <Origin module={module} />
                 <span className="text-muted text-sm">{module.offer?.version}</span>
-                <Permissions module={module} id={`permissions-${module.id}`} />
+                <Offer module={module} id={`offer-${module.id}`} />
                 <button
                   type="button"
                   className={BUTTON}
                   disabled={busy}
-                  aria-describedby={`permissions-${module.id}`}
+                  aria-describedby={`offer-${module.id}`}
                   aria-label={t("library.installLabel", { name: name(module) })}
                   onClick={() => installOffer(module, t("library.added", { name: name(module) }))}
                 >
@@ -224,17 +248,27 @@ export function Library({
   );
 }
 
+/** As Windows writes sizes, but never less than there is. */
+function formatSize(bytes: number, language: string) {
+  const [value, unit] = bytes < 1024 * 1024 ? [bytes / 1024, "KB"] : [bytes / 1024 / 1024, "MB"];
+  const format = new Intl.NumberFormat(language, {
+    maximumFractionDigits: 1,
+    roundingMode: "ceil",
+  } as Intl.NumberFormatOptions);
+  return `${format.format(value)} ${unit}`;
+}
+
 /** Who the module is from. A module can call itself anything, but not this. */
 function Origin({ module }: { module: Module }) {
   const origin = module.publisher ? `${module.id} · ${module.publisher}` : module.id;
   return <span className="text-muted text-sm">{origin}</span>;
 }
 
-/** What the offered version asks for, shown before it is installed. */
-function Permissions({ module, id }: { module: Module; id: string }) {
-  const { t } = useTranslation();
-  const permissions = module.offer?.permissions ?? [];
-  if (permissions.length === 0) return null;
+/** What the offered version asks for and how large it is, shown before it is installed. */
+function Offer({ module, id }: { module: Module; id: string }) {
+  const { t, i18n } = useTranslation();
+  if (!module.offer) return null;
+  const { permissions, size } = module.offer;
   const list = permissions.map(([capability, host]) => {
     const what = t(`library.capabilities.${capability.replace(".", "-")}`, capability);
     return host ? `${what} (${host})` : what;
@@ -242,7 +276,8 @@ function Permissions({ module, id }: { module: Module; id: string }) {
   const label = module.version ? "library.alsoAsksFor" : "library.asksFor";
   return (
     <span id={id} className="text-sm">
-      {t(label, { list: list.join(", ") })}
+      {permissions.length > 0 && <>{t(label, { list: list.join(", ") })} · </>}
+      {t("library.downloadSize", { size: formatSize(size, i18n.language) })}
     </span>
   );
 }

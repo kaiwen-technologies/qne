@@ -4,6 +4,7 @@ import type { Module } from "./modules/api";
 import { Library } from "./modules/library";
 import { ModulePage } from "./modules/module-page";
 import { NetworkPage } from "./modules/network-page";
+import { useLibrary } from "./modules/use-library";
 import { changePreferences, type Preferences } from "./preferences";
 import { Settings } from "./settings";
 import { useTheme } from "./theme/theme";
@@ -12,6 +13,7 @@ export function App({ initial }: { initial: Preferences }) {
   const { t, i18n } = useTranslation();
   const [page, setPage] = useState<"home" | "settings" | Module>("home");
   const [network, setNetwork] = useState<Module>();
+  const library = useLibrary();
   const [preferences, setPreferences] = useState(initial);
   const [saveFailed, setSaveFailed] = useState(false);
   const unsaved = useRef<Partial<Preferences>>({});
@@ -58,7 +60,7 @@ export function App({ initial }: { initial: Preferences }) {
           {t("settings.title")}
         </button>
       </header>
-      <Library onOpen={setPage} onNetwork={setNetwork} />
+      <Library library={library} onOpen={setPage} onNetwork={setNetwork} />
     </div>
   );
 }

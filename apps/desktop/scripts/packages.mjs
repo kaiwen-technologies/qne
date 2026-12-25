@@ -1,7 +1,8 @@
 // Installs, updates and removes signed modules in the real window, without restarting Qne.
-// Usage: node scripts/packages.mjs <qne-desktop.exe built with the dev-modules feature>
+// Usage: node scripts/packages.mjs <qne-desktop.exe built with the dev-modules feature> [scenario...]
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { connect, run, targets, temporaryDirectory, until } from "./app.mjs";
@@ -21,6 +22,60 @@ function prepare() {
   registry.publish();
   return { registry, env: { QNE_DATA_DIR: data, QNE_DEV_STORE: registry.directory } };
 }
+
+/**
+ * The same registry on the internet, that is on a server on this computer. Like GitHub, it leads
+ * from the address of a package to another host. `next.package` answers the next package instead.
+ */
+async function prepareWeb() {
+  const [host, storage] = ["registry.invalid", "storage.invalid"];
+  const data = temporaryDirectory("data");
+  writeFileSync(join(data, "preferences.json"), '{"theme":"dark","language":"en"}');
+  const registry = new Registry(temporaryDirectory("registry"), `https://${host}/packages/`);
+  const next = { down: false, package: undefined };
+  const { requests, env } = await serveHttps([host, storage], (request, response) => {
+    const { headers, url } = request;
+    const name = url.split("/").at(-1);
+    const file = join(registry.directory, name);
+    if (next.down) return request.socket.destroy();
+    if (!existsSync(file)) return response.writeHead(404).end();
+    if (url.startsWith("/packages/"))
+      return response.writeHead(302, { location: `https://${storage}/${name}` }).end();
+    const bytes = readFileSync(file);
+    if (name.endsWith(".wmod")) {
+      const special = next.package;
+      next.package = undefined;
+      if (special) return special(response, bytes);
+      const from = Number(/^bytes=(\d+)-$/.exec(headers.range ?? "")?.[1] ?? 0);
+      const range = { "content-range": `bytes ${from}-${bytes.length - 1}/${bytes.length}` };
+      response.writeHead(from ? 206 : 200, from ? range : {});
+      return response.end(bytes.subarray(from));
+    }
+    const etag = `"${createHash("sha256").update(bytes).digest("hex")}"`;
+    if (headers["if-none-match"] === etag) return response.writeHead(304).end();
+    return response.writeHead(200, { etag }).end(bytes);
+  });
+  const parts = () =>
+    readdirSync(join(data, "modules/downloads")).filter((name) => name.endsWith(".part"));
+  return {
+    registry,
+    next,
+    requests,
+    parts,
+    env: {
+      ...env,
+      QNE_DATA_DIR: data,
+      QNE_DEV_STORE: registry.directory,
+      QNE_DEV_STORE_URL: `https://${host}/`,
+    },
+  };
+}
+
+/** Sends the first half of a package and then, after `then`, nothing more. */
+const half = (then) => (response, bytes) => {
+  response.writeHead(200, { "content-length": bytes.length });
+  response.write(bytes.subarray(0, bytes.length / 2), () => then?.(response));
+};
 
 function drive(shell, port) {
   const button = (name) => `[...document.querySelectorAll("button")]
@@ -97,7 +152,7 @@ const scenarios = {
   /** From the question before installing to the server, and every way to end a request. */
   async network(port) {
     const host = "qne-test.invalid";
-    const { requests, env: network } = await serveHttps(host);
+    const { requests, env: network } = await serveHttps([host]);
     const { registry, env } = prepare();
     const permissions = [
       { capability: "network.fetch", reasonKey: "permission.network", hosts: [host] },
@@ -184,7 +239,7 @@ const scenarios = {
   /** The user's choice about the network holds until the user changes it. */
   async networkChoice(port) {
     const host = "qne-test.invalid";
-    const { requests, env: network } = await serveHttps(host);
+    const { requests, env: network } = await serveHttps([host]);
     const { registry, env: store } = prepare();
     const env = { ...store, ...network };
     const permissions = [
@@ -270,6 +325,120 @@ const scenarios = {
       assert.equal(await fetched("Test web", "test.web"), "hi", "still given back");
       assert.equal(await fetched("Test net", "test.net"), "denied", "still without");
       assert.equal(requests.length, before + 1);
+    });
+  },
+
+  /** The list and packages from a server: nothing unasked, nothing twice, nothing half. */
+  async download(port) {
+    const { registry, next, requests, parts, env } = await prepareWeb();
+    registry.add(ONE, "1.0.0");
+    registry.publish();
+    const packages = () => requests.filter(({ headers }) => headers.host === "storage.invalid");
+    const says = (shell, text) =>
+      until(text, () =>
+        shell.evaluate(`document.body.textContent.includes(${JSON.stringify(text)})`),
+      );
+    await run(exe, port, env, async (shell) => {
+      const { has, act } = drive(shell, port);
+      await says(shell, "There is no module list yet");
+      assert.equal(requests.length, 0, "Qne connects to nothing by itself");
+      next.down = true;
+      await act("Check for updates", "alert", "could not load");
+      next.down = false;
+      await act("Check for updates", "status", "up to date");
+      await says(shell, "Module list of");
+      const before = requests.length;
+      await act("Check for updates", "status", "up to date");
+      const again = requests.slice(before).find(({ path }) => path === "/catalog.dsse.json");
+      assert.ok(again.headers["if-none-match"], "an unchanged list is not loaded again");
+      assert.equal(packages().length, 0, "packages come only when they are installed");
+
+      next.package = half((response) => response.destroy());
+      await act("Install test.one", "alert", "could not load");
+      assert.ok(await has("Install test.one"), "nothing was installed");
+      assert.equal(parts().length, 1, "the part stays");
+    });
+    // Without a connection what is here stays usable, and then the rest is loaded after a restart.
+    next.down = true;
+    await run(exe, port + 20, env, async (shell) => {
+      const { act, openAndRead, leave } = drive(shell, port + 20);
+      await act("Check for updates", "alert", "could not load");
+      next.down = false;
+      await act("Install test.one", "status", "was installed");
+      const size = readFileSync(join(registry.directory, `${ONE}-1.0.0.wmod`)).length;
+      assert.equal(packages().at(-1).headers.range, `bytes=${Math.floor(size / 2)}-`);
+      assert.deepEqual(parts(), [], "the package is not kept twice");
+      next.down = true;
+      assert.equal(await openAndRead("Test one", ONE), "1.0.0", "without a connection");
+      await leave();
+      next.down = false;
+    });
+  },
+
+  /** The user goes on working during an update, and can stop it. */
+  async downloadUpdate(port) {
+    const { registry, next, requests, parts, env } = await prepareWeb();
+    registry.add(ONE, "1.0.0");
+    registry.publish();
+    await run(exe, port, env, async (shell) => {
+      const { has, press, act, openAndRead, leave } = drive(shell, port);
+      await act("Check for updates", "status", "up to date");
+      await act("Install test.one", "status", "was installed");
+      registry.add(ONE, "1.1.0");
+      registry.publish();
+      await act("Check for updates", "status", "up to date");
+      next.package = half();
+      await press("Update Test one to 1.1.0");
+      await until("it can be stopped", () => has("Stop"));
+      const loading = requests.at(-1);
+      assert.equal(await openAndRead("Test one", ONE), "1.0.0", "the old version runs meanwhile");
+      const other = await shell.evaluate(`window.__TAURI_INTERNALS__.invoke("install_module",
+        { id: "${ONE}", version: "1.1.0" }).then(() => "installed", (error) => error)`);
+      assert.equal(other, "open", "an open module is not loaded for nothing");
+      await leave();
+      assert.ok(await has("Stop"), "the download goes on on another page");
+      await act("Stop", "status", "Stopped");
+      await until("the connection is closed", () => loading.closed, 5000);
+      assert.ok(await has("Update Test one to 1.1.0"));
+      await act("Update Test one to 1.1.0", "status", "was updated");
+      assert.ok(requests.at(-1).headers.range, "it went on where it stopped");
+      assert.equal(await openAndRead("Test one", ONE), "1.1.0");
+      await leave();
+      assert.deepEqual(parts(), []);
+    });
+  },
+
+  /** A server that sends something else, and new keys. */
+  async downloadRefusals(port) {
+    const { registry, next, parts, env } = await prepareWeb();
+    registry.add(ONE, "1.0.0");
+    registry.publish();
+    await run(exe, port, env, async (shell) => {
+      const { has, act, openAndRead, leave } = drive(shell, port);
+      await act("Check for updates", "status", "up to date");
+      next.package = (response, bytes) => {
+        const bad = Buffer.from(bytes);
+        bad[bad.indexOf("count = 0")] ^= 1;
+        response.end(bad);
+      };
+      await act("Install test.one", "alert", "safety checks");
+      assert.deepEqual(parts(), [], "what is wrong is not kept");
+      next.package = (response, bytes) => response.end(Buffer.concat([bytes, bytes]));
+      await act("Install test.one", "alert", "safety checks");
+      assert.ok(await has("Install test.one"), "nothing was installed");
+      await act("Install test.one", "status", "was installed");
+
+      registry.add(ONE, "1.1.0");
+      registry.publish({ forged: true });
+      await act("Check for updates", "alert", "safety checks");
+      assert.ok(!(await has("Update Test one to 1.1.0")));
+      // The list's key was replaced, which a new root says.
+      registry.rotate();
+      registry.publish();
+      await act("Check for updates", "status", "up to date");
+      await act("Update Test one to 1.1.0", "status", "was updated");
+      assert.equal(await openAndRead("Test one", ONE), "1.1.0");
+      await leave();
     });
   },
 
@@ -374,10 +543,9 @@ const scenarios = {
   },
 };
 
-const results = await Promise.allSettled(
-  Object.values(scenarios).map((scenario, index) => scenario(9380 + index)),
-);
-for (const [index, name] of Object.keys(scenarios).entries()) {
+const names = process.argv.length > 3 ? process.argv.slice(3) : Object.keys(scenarios);
+const results = await Promise.allSettled(names.map((name, index) => scenarios[name](9380 + index)));
+for (const [index, name] of names.entries()) {
   const { status, reason } = results[index];
   console.log(`${name}: ${status === "fulfilled" ? "passed" : "FAILED"}`);
   if (reason) console.error(reason);

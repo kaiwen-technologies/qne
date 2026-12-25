@@ -15,7 +15,7 @@ use std::{
 
 use qne_core::ModuleId;
 use reqwest::{
-    Client, Method, Url,
+    Client, ClientBuilder, Method, Url,
     dns::{Addrs, Name, Resolve, Resolving},
     header::{HeaderMap, HeaderName, HeaderValue},
     redirect,
@@ -141,7 +141,40 @@ pub fn allow_network(
         .map_err(|error| error.to_string())
 }
 
+/// How names lead to servers, and which of those to trust.
+#[derive(Clone, Default)]
+pub enum Route {
+    #[default]
+    Public,
+    /// Every name to one address, trusting one authority, for tests with a server on this computer.
+    #[cfg(any(test, feature = "dev-modules"))]
+    Fixed(SocketAddr, Vec<u8>),
+}
+
+impl Route {
+    /// `target` is an address and the file of the only authority to trust: `127.0.0.1:1,ca.der`.
+    #[cfg(feature = "dev-modules")]
+    pub fn for_development(target: &str) -> Result<Self, Box<dyn Error>> {
+        let (address, authority) = target.split_once(',').ok_or("no authority")?;
+        Ok(Self::Fixed(address.parse()?, std::fs::read(authority)?))
+    }
+
+    /// Follows no redirects unless the caller changes that.
+    pub fn client(&self) -> Result<ClientBuilder, Box<dyn Error>> {
+        match self {
+            Self::Public => client(Public, server_trust::roots()),
+            #[cfg(any(test, feature = "dev-modules"))]
+            Self::Fixed(address, authority) => {
+                let mut roots = RootCertStore::empty();
+                roots.add(authority.as_slice().into())?;
+                client(Fixed(*address), roots)
+            }
+        }
+    }
+}
+
 pub struct Network {
+    route: Route,
     /// Made for the first request, because most starts of Qne need none.
     client: OnceLock<Option<Client>>,
     slots: Semaphore,
@@ -160,6 +193,7 @@ struct Usage {
 impl Default for Network {
     fn default() -> Self {
         Self {
+            route: Route::default(),
             client: OnceLock::new(),
             slots: Semaphore::new(MAX_AT_ONCE),
             timeout: TIMEOUT,
@@ -179,6 +213,13 @@ impl Default for Usage {
 }
 
 impl Network {
+    pub fn new(route: Route) -> Self {
+        Self {
+            route,
+            ..Self::default()
+        }
+    }
+
     /// Ends as soon as the grant does. Dropping the request closes its connection.
     pub async fn fetch(&self, request: Request, grant: &Grant) -> Result<Response, Failure> {
         let request = check(request, &grant.hosts)?;
@@ -229,7 +270,8 @@ impl Network {
 
     fn client(&self) -> Option<&Client> {
         let client = self.client.get_or_init(|| {
-            client(Public, server_trust::roots())
+            (self.route.client())
+                .and_then(|client| Ok(client.build()?))
                 .inspect_err(|error| eprintln!("modules have no network: {error}"))
                 .ok()
         });
@@ -279,7 +321,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn client(
     resolver: impl Resolve + 'static,
     roots: RootCertStore,
-) -> Result<Client, Box<dyn Error>> {
+) -> Result<ClientBuilder, Box<dyn Error>> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = server_trust::Verifier::new(roots, Arc::clone(&provider))?;
     let mut tls = ClientConfig::builder_with_provider(provider)
@@ -298,8 +340,7 @@ fn client(
         .no_proxy()
         .dns_resolver(resolver)
         // No connection outlives its request, or is shared by two modules.
-        .pool_max_idle_per_host(0)
-        .build()?)
+        .pool_max_idle_per_host(0))
 }
 
 fn check(request: Request, hosts: &[String]) -> Result<reqwest::Request, Failure> {
@@ -426,25 +467,6 @@ impl Resolve for Fixed {
     }
 }
 
-#[cfg(any(test, feature = "dev-modules"))]
-impl Network {
-    fn at(address: SocketAddr, authority: &[u8]) -> Result<Self, Box<dyn Error>> {
-        let mut roots = RootCertStore::empty();
-        roots.add(authority.into())?;
-        Ok(Self {
-            client: OnceLock::from(Some(client(Fixed(address), roots)?)),
-            ..Self::default()
-        })
-    }
-
-    /// `target` is an address and the file of the only authority to trust: `127.0.0.1:1,ca.der`.
-    #[cfg(feature = "dev-modules")]
-    pub fn for_development(target: &str) -> Result<Self, Box<dyn Error>> {
-        let (address, authority) = target.split_once(',').ok_or("no authority")?;
-        Self::at(address.parse()?, &std::fs::read(authority)?)
-    }
-}
-
 #[cfg(test)]
 pub mod tests {
     #![allow(clippy::unwrap_used)]
@@ -543,7 +565,7 @@ pub mod tests {
 
     /// What the server saw. Each comes once per connection.
     #[derive(Debug, PartialEq)]
-    enum Seen {
+    pub enum Seen {
         Request(String),
         /// The client closed the connection before it had an answer.
         Closed,
@@ -551,16 +573,17 @@ pub mod tests {
 
     /// An HTTPS server for `HOST` on this computer. It answers a request with the next message from
     /// `answers`, and holds the connection until then.
-    struct Server {
+    pub struct Server {
         address: SocketAddr,
+        pub route: Route,
         network: Arc<Network>,
-        seen: Receiver<Seen>,
+        pub seen: Receiver<Seen>,
         /// Connections that continued an earlier TLS session.
         resumed: Arc<AtomicUsize>,
-        answers: Sender<Vec<u8>>,
+        pub answers: Sender<Vec<u8>>,
     }
 
-    fn server(issuer: Option<&str>) -> Server {
+    pub fn server(issuer: Option<&str>) -> Server {
         let authority = Authority::new("Qne test authority");
         let (certificate, key) = authority.issue(HOST, issuer);
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -573,7 +596,8 @@ pub mod tests {
         let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let network = Arc::new(Network::at(address, &authority.certificate()).unwrap());
+        let route = Route::Fixed(address, authority.certificate().to_vec());
+        let network = Arc::new(Network::new(route.clone()));
         let (saw, seen) = mpsc::channel();
         let resumed = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&resumed);
@@ -620,6 +644,7 @@ pub mod tests {
         });
         Server {
             address,
+            route,
             network,
             seen,
             resumed,
@@ -633,7 +658,7 @@ pub mod tests {
             self.seen.recv_timeout(Duration::from_secs(20)).unwrap()
         }
 
-        fn request(&self) -> String {
+        pub fn request(&self) -> String {
             match self.next() {
                 Seen::Request(text) => text,
                 Seen::Closed => panic!("no request"),
@@ -660,7 +685,7 @@ pub mod tests {
 
     const OK: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi";
 
-    fn block<T>(future: impl Future<Output = T>) -> T {
+    pub fn block<T>(future: impl Future<Output = T>) -> T {
         tauri::async_runtime::block_on(future)
     }
 
@@ -777,7 +802,7 @@ pub mod tests {
         let trusted = block(server.network.fetch(request(URL), &grant("test.one")));
         assert_eq!(trusted.unwrap().status, 200);
         let other = Authority::new("Qne other authority").certificate();
-        server.network = Arc::new(Network::at(server.address, &other).unwrap());
+        server.network = Arc::new(Network::new(Route::Fixed(server.address, other.to_vec())));
         let refused = block(server.network.fetch(request(URL), &grant("test.one")));
         assert_eq!(refused, Err(Failure::Failed));
         assert!(issuer.accept().is_err(), "the issuer's address was called");
