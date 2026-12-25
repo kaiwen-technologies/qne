@@ -16,19 +16,41 @@ use qne_core::{
     module_state::Health,
 };
 use qne_package_manager::{
-    Active, Authorized, Environment, Limits, Migration, MigrationStep, PackageStore, StoreError,
-    TrustError, TrustStore, UnknownData, permission_diff,
+    Active, Authorized, Environment, Limits, MAX_CATALOG_BYTES, MAX_ROOT_BYTES, Migration,
+    MigrationStep, PackageStore, Release, StoreError, Timestamp, TrustError, TrustStore,
+    UnknownData, permission_diff,
 };
+use reqwest::Url;
 use tauri::State;
 
-use crate::modules::{Modules, Package};
+use crate::{
+    download::{Downloads, Failure, Small},
+    modules::{Modules, Package},
+};
 
 /// Where packages come from, and the root that vouches for them.
 pub struct Registry {
     pub root: Vec<u8>,
-    /// Holds `catalog.dsse.json` and `<module>-<version>.wmod`. Nothing in it is trusted.
-    pub directory: PathBuf,
+    pub source: Source,
 }
+
+/// Nothing from either is trusted.
+#[derive(Clone)]
+#[cfg_attr(
+    not(feature = "dev-modules"),
+    expect(dead_code, reason = "there is no registry before the root key exists")
+)]
+pub enum Source {
+    /// Holds `catalog.dsse.json` and `<module>-<version>.wmod`.
+    Folder(PathBuf),
+    /// Holds `catalog.dsse.json`, and `<version>.root.dsse.json` for every root after the first.
+    /// The catalog says where the packages are. Ends in a slash.
+    Web(Url),
+}
+
+const CATALOG: &str = "catalog.dsse.json";
+/// Root updates in one check. More follow with the next.
+const MAX_ROOTS: u64 = 8;
 
 /// Installed modules. Every command that changes one runs alone.
 pub struct Library(Result<Mutex<Option<Store>>, Error>);
@@ -36,7 +58,9 @@ pub struct Library(Result<Mutex<Option<Store>>, Error>);
 struct Store {
     trust: TrustStore,
     packages: PackageStore,
-    directory: PathBuf,
+    source: Source,
+    /// Packages that are being loaded, named by their digest, and the tag of the catalog.
+    downloads: PathBuf,
     data: NoData,
 }
 
@@ -52,6 +76,10 @@ pub enum Error {
     Rejected,
     /// An update that cannot run is installed and cannot be undone.
     Stuck,
+    /// The internet, or the server.
+    Unreachable,
+    /// The user stopped the download.
+    Cancelled,
     Failed,
 }
 
@@ -70,7 +98,16 @@ enum Status {
 pub struct Overview {
     /// Whether there is a store, so that modules can be changed at all.
     store: bool,
+    /// When the module list was made. None if there is none yet.
+    catalog: Option<ListAge>,
     modules: Vec<Listed>,
+}
+
+#[derive(serde::Serialize)]
+struct ListAge {
+    generated: Timestamp,
+    /// Too old to install from.
+    expired: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -92,6 +129,8 @@ pub struct Listed {
 #[derive(serde::Serialize)]
 struct Offer {
     version: String,
+    /// Bytes to load.
+    size: u64,
     /// What it asks for that the installed version did not.
     permissions: BTreeSet<(Capability, Option<String>)>,
 }
@@ -104,23 +143,26 @@ pub fn list_modules(
     library.list(&modules)
 }
 
-#[tauri::command(async)]
-pub fn check_updates(
+/// Only the user starts this, so Qne connects to nothing by itself.
+#[tauri::command]
+pub async fn check_updates(
     library: State<'_, Library>,
     modules: State<'_, Modules>,
+    downloads: State<'_, Downloads>,
 ) -> Result<(), Error> {
-    library.change(&modules, None, |store| store.refresh())
+    library.refresh(&modules, &downloads).await
 }
 
 /// Installs the newest version, or updates to it.
-#[tauri::command(async)]
-pub fn install_module(
+#[tauri::command]
+pub async fn install_module(
     library: State<'_, Library>,
     modules: State<'_, Modules>,
+    downloads: State<'_, Downloads>,
     id: ModuleId,
     version: String,
 ) -> Result<(), Error> {
-    library.change(&modules, Some(&id), |store| store.install(&id, &version))
+    library.install(&modules, &downloads, &id, &version).await
 }
 
 /// Keeps an update for good. Only the user can say so: that a module answers the shell proves
@@ -196,8 +238,83 @@ impl Library {
         };
         Ok(Overview {
             store: store.is_some(),
+            catalog: store.as_ref().and_then(Store::list_age),
             modules: listed,
         })
+    }
+
+    /// The list stays usable while something loads: nothing is locked meanwhile.
+    async fn refresh(&self, modules: &Modules, downloads: &Downloads) -> Result<(), Error> {
+        let source = self.with(|store| Ok(store.source.clone()))?;
+        let Source::Web(base) = source else {
+            return self.change(modules, None, Store::refresh_from_folder);
+        };
+        for _ in 0..MAX_ROOTS {
+            let next = self.with(|store| Ok(store.trust.root_version()))? + 1;
+            let url = join(&base, &format!("{next}.root.dsse.json"))?;
+            match downloads.small(&url, MAX_ROOT_BYTES, None).await? {
+                Small::New { bytes, .. } => {
+                    self.change(modules, None, |store| {
+                        Ok(store.trust.update_root(&bytes)?)
+                    })?;
+                }
+                Small::Missing | Small::Unchanged => break,
+            }
+        }
+        let tag = self.with(|store| Ok(store.tag()))?;
+        let url = join(&base, CATALOG)?;
+        let loaded = downloads.small(&url, MAX_CATALOG_BYTES, tag.as_deref());
+        match loaded.await? {
+            Small::New { bytes, tag } => self.change(modules, None, |store| {
+                (store.trust).update_catalog(&bytes, SystemTime::now())?;
+                store.keep_tag(tag.as_deref());
+                store.sweep();
+                Ok(())
+            }),
+            // The same list, which may have expired since.
+            Small::Unchanged => self.with(|store| match store.list_age() {
+                Some(age) if !age.expired => Ok(()),
+                _ => Err(Error::Rejected),
+            }),
+            Small::Missing => Err(Error::Unreachable),
+        }
+    }
+
+    /// Loads the package if needed, and then installs it. The installed version can be used until
+    /// then.
+    async fn install(
+        &self,
+        modules: &Modules,
+        downloads: &Downloads,
+        id: &ModuleId,
+        version: &str,
+    ) -> Result<(), Error> {
+        let install = || self.change(modules, Some(id), |store| store.install(id, version));
+        let wanted = self.with(|store| store.wanted(id, version))?;
+        let Some((url, size, file)) = wanted else {
+            return install();
+        };
+        // Rather than after loading all of it.
+        if modules.is_open(id) {
+            return Err(Error::Open);
+        }
+        self.with(|store| {
+            store.remove_other_parts(id, &file);
+            Ok(())
+        })?;
+        let done = downloads.package(id, &url, size, &file, || {
+            let result = install();
+            // Otherwise it is needed for the next attempt.
+            if matches!(result, Ok(()) | Err(Error::Rejected | Error::Stuck)) {
+                let _ = fs::remove_file(&file);
+            }
+            result
+        });
+        done.await?
+    }
+
+    fn with<T>(&self, read: impl FnOnce(&Store) -> Result<T, Error>) -> Result<T, Error> {
+        read(self.lock()?.as_ref().ok_or(Error::Failed)?)
     }
 
     /// Runs `action`, refusing while `closed` is open, and then updates what may run.
@@ -238,31 +355,115 @@ impl Store {
         let mut store = Self {
             trust,
             packages,
-            directory: registry.directory,
+            source: registry.source,
+            downloads: directory.join("downloads"),
             data: NoData(directory.join("snapshots")),
         };
         for (id, error) in store.packages.recover(&mut store.data)?.failed {
             eprintln!("{id}: {error}");
         }
-        // The last trusted catalog still counts if this one cannot be used.
-        let _ = store.refresh();
+        // The last trusted catalog still counts if this one cannot be used. From the internet it
+        // is loaded only when the user asks.
+        let _ = store.refresh_from_folder();
+        store.sweep();
         Ok(store)
     }
 
-    fn refresh(&mut self) -> Result<(), Error> {
-        let catalog = fs::read(self.directory.join("catalog.dsse.json")).map_err(failed)?;
+    fn refresh_from_folder(&mut self) -> Result<(), Error> {
+        let Source::Folder(folder) = &self.source else {
+            return Ok(());
+        };
+        let catalog = fs::read(folder.join(CATALOG)).map_err(failed)?;
         Ok(self.trust.update_catalog(&catalog, SystemTime::now())?)
+    }
+
+    fn list_age(&self) -> Option<ListAge> {
+        self.trust.catalog().map(|catalog| ListAge {
+            generated: catalog.generated_at,
+            expired: catalog.expires_at.is_reached(SystemTime::now()),
+        })
+    }
+
+    /// What the server called the catalog that is here now.
+    fn tag(&self) -> Option<String> {
+        self.trust.catalog()?;
+        fs::read_to_string(self.downloads.join("catalog.tag")).ok()
+    }
+
+    /// Without it the catalog is loaded again next time, which does no harm.
+    fn keep_tag(&self, tag: Option<&str>) {
+        let file = self.downloads.join("catalog.tag");
+        let _ = match tag {
+            Some(tag) => fs::create_dir_all(&self.downloads).and_then(|()| fs::write(file, tag)),
+            None => fs::remove_file(file),
+        };
+    }
+
+    /// Removes parts of packages that the catalog no longer names.
+    fn sweep(&self) {
+        let modules = self.trust.catalog().into_iter().flat_map(|c| &c.modules);
+        let known: BTreeSet<String> = modules
+            .flat_map(|module| &module.releases)
+            .map(|release| format!("{}.part", release.sha256))
+            .collect();
+        for entry in fs::read_dir(&self.downloads)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".part") && !known.contains(&name) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// So that versions which nobody will finish loading do not add up.
+    fn remove_other_parts(&self, id: &ModuleId, keep: &Path) {
+        let module = self.trust.catalog().and_then(|catalog| catalog.module(id));
+        for release in module.into_iter().flat_map(|module| &module.releases) {
+            let part = self.part(release);
+            if part != keep {
+                let _ = fs::remove_file(part);
+            }
+        }
+    }
+
+    /// The newest version, if it is the one that the user saw.
+    fn agreed(&self, id: &ModuleId, version: &str) -> Result<Authorized, Error> {
+        let release = self.offer(id, SystemTime::now()).ok_or(Error::Failed)?;
+        // The user agreed to this version and its permissions, not to a newer one.
+        if release.release().version.to_string() != version {
+            return Err(Error::Failed);
+        }
+        Ok(release)
+    }
+
+    /// Where to load a package from, how large it is, and where to put it. None if it is here.
+    fn wanted(&self, id: &ModuleId, version: &str) -> Result<Option<(Url, u64, PathBuf)>, Error> {
+        let agreed = self.agreed(id, version)?;
+        let Source::Web(_) = self.source else {
+            return Ok(None);
+        };
+        let release = agreed.release();
+        if release.size > Limits::default().package_bytes {
+            return Err(Error::Rejected);
+        }
+        let url = release.url.parse().map_err(failed)?;
+        Ok(Some((url, release.size, self.part(release))))
+    }
+
+    fn part(&self, release: &Release) -> PathBuf {
+        self.downloads.join(format!("{}.part", release.sha256))
     }
 
     fn install(&mut self, id: &ModuleId, version: &str) -> Result<(), Error> {
         let now = SystemTime::now();
-        let release = self.offer(id, now).ok_or(Error::Failed)?;
-        // The user agreed to this version and its permissions, not to a newer one.
-        let offered = release.release().version.to_string();
-        if offered != version {
-            return Err(Error::Failed);
-        }
-        let package = self.directory.join(format!("{id}-{offered}.wmod"));
+        let release = self.agreed(id, version)?;
+        let package = match &self.source {
+            Source::Folder(folder) => folder.join(format!("{id}-{version}.wmod")),
+            Source::Web(_) => self.part(release.release()),
+        };
         let package = File::open(package).map_err(failed)?;
         // After damaged records nobody knows what the data was. An empty folder settles it, and
         // `NoData` refuses any other.
@@ -352,6 +553,7 @@ impl Store {
             });
             let offer = self.offer(id, now).map(|release| Offer {
                 version: release.release().version.to_string(),
+                size: release.release().size,
                 permissions: permission_diff(before, &release.release().permissions).added,
             });
             if matches!(status, Status::NotInstalled) && offer.is_none() {
@@ -404,9 +606,24 @@ fn environment() -> Result<Environment, Error> {
     })
 }
 
+fn join(base: &Url, name: &str) -> Result<Url, Error> {
+    base.join(name).map_err(failed)
+}
+
 fn failed(error: impl std::fmt::Display) -> Error {
     eprintln!("modules: {error}");
     Error::Failed
+}
+
+impl From<Failure> for Error {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Unreachable => Self::Unreachable,
+            Failure::Wrong => Self::Rejected,
+            Failure::Cancelled => Self::Cancelled,
+            Failure::Busy | Failure::Disk => Self::Failed,
+        }
+    }
 }
 
 impl From<TrustError> for Error {
@@ -547,7 +764,7 @@ mod tests {
         let library = Library::open(None, root.path(), &modules);
         let overview = library.list(&modules).unwrap();
         assert!(!overview.store && overview.modules.is_empty());
-        let changed = library.change(&modules, None, |store| store.refresh());
+        let changed = library.change(&modules, None, Store::refresh_from_folder);
         assert_eq!(changed, Err(Error::Failed));
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
     }
@@ -558,7 +775,7 @@ mod tests {
         let modules = Modules::default();
         let registry = Registry {
             root: b"{}".to_vec(),
-            directory: root.path().to_owned(),
+            source: Source::Folder(root.path().to_owned()),
         };
         let library = Library::open(Some(registry), &root.path().join("modules"), &modules);
         assert_eq!(library.list(&modules).err(), Some(Error::Rejected));

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod download;
 mod leave_key;
 mod library;
 mod memory_guard;
@@ -42,30 +43,34 @@ fn modules() -> std::io::Result<modules::Modules> {
 }
 
 #[cfg(feature = "dev-modules")]
-fn network() -> Result<network::Network, Box<dyn std::error::Error>> {
+fn route() -> Result<network::Route, Box<dyn std::error::Error>> {
     match std::env::var("QNE_DEV_NETWORK") {
-        Ok(target) => network::Network::for_development(&target),
-        Err(_) => Ok(network::Network::default()),
+        Ok(target) => network::Route::for_development(&target),
+        Err(_) => Ok(network::Route::default()),
     }
 }
 
 #[cfg(not(feature = "dev-modules"))]
-fn network() -> Result<network::Network, Box<dyn std::error::Error>> {
-    Ok(network::Network::default())
+fn route() -> Result<network::Route, Box<dyn std::error::Error>> {
+    Ok(network::Route::default())
 }
 
 #[cfg(feature = "dev-modules")]
-fn registry() -> std::io::Result<Option<library::Registry>> {
+fn registry() -> Result<Option<library::Registry>, Box<dyn std::error::Error>> {
     let Some(directory) = std::env::var_os("QNE_DEV_STORE").map(PathBuf::from) else {
         return Ok(None);
     };
     let root = std::fs::read(directory.join("root.dsse.json"))?;
-    Ok(Some(library::Registry { root, directory }))
+    let source = match std::env::var("QNE_DEV_STORE_URL") {
+        Ok(url) => library::Source::Web(url.parse()?),
+        Err(_) => library::Source::Folder(directory),
+    };
+    Ok(Some(library::Registry { root, source }))
 }
 
 /// None until the owner has created the root key (ADR-0003).
 #[cfg(not(feature = "dev-modules"))]
-fn registry() -> std::io::Result<Option<library::Registry>> {
+fn registry() -> Result<Option<library::Registry>, Box<dyn std::error::Error>> {
     Ok(None)
 }
 
@@ -78,6 +83,8 @@ fn main() {
             module_api::call_module_api,
             network::network_access,
             network::allow_network,
+            download::download_progress,
+            download::cancel_download,
             library::list_modules,
             library::check_updates,
             library::install_module,
@@ -103,7 +110,9 @@ fn main() {
             app.manage(preferences::Directory(directory));
             app.manage(modules);
             app.manage(library);
-            app.manage(network()?);
+            let route = route()?;
+            app.manage(download::Downloads::new(route.clone()));
+            app.manage(network::Network::new(route));
             app.manage(memory_guard::Guard::default());
             shell_window::open(app, data)?;
             // Only now, so that a call that came earlier finds a window.
