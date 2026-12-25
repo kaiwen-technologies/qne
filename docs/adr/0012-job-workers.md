@@ -23,7 +23,7 @@ ADR-0005 keeps jobs and events in the profile database, but nothing runs them. T
 - A handler that never looks at `should_stop` keeps its thread and the profile open until it ends or the process does. If its lease was lost, the limit per module no longer counts it. Rust cannot end a thread from outside.
 - A consumer of events runs on the database's writer thread and holds up all writes meanwhile (ADR-0005). It can enqueue a job for anything slow.
 - Limits for CPU, battery and metered connections do not exist yet. They need a resource governor.
-- Finished jobs and events are still never removed, because the retention rule is missing.
+- `purge` removes completed and cancelled jobs, and events that every consumer has had, after a time that the app sets (`Options::keep`). Failed jobs and dead letters stay, because the user can resume them. **How long is not decided**, so by default nothing is removed. The keys of removed work are free again: a request or event repeated later than that runs again. Proposal for the owner: 30 days.
 
 ## Alternatives
 

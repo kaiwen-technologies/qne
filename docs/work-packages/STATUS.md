@@ -38,7 +38,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G03 | in progress | [Package trust report](../reports/validation/package-trust-2026-12-24.md), [ADR-0006](../adr/0006-package-trust-and-install.md) | The final AI recheck found nothing that blocks merging; a module whose data hook keeps failing in `discard` or `list` has no way out; a signed way to lift a revocation; fuzzing, power loss, concurrent processes |
 | G04 | in progress | Registry pull request 2: validators and a separate signing step | Upload, SBOM and provenance; the plan may not enforce branch and environment protection |
 | G05 | in progress | Both sample modules packed by the registry install in the package manager; a tampered one is refused | Module SDK; Store display fields missing from the catalog contract |
-| G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Review of the worker loop (ADR-0012); job purge; fencing of external effects is left to handlers |
+| G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Review of the worker loop (ADR-0012); how long finished jobs are kept; fencing of external effects is left to handlers |
 | G07 | in progress | Process-tree meter and first numbers in the isolation and WP-01 reports | Clean-machine baseline, soak and scale runs. The 100 MB background target is at risk: 5 modules used 130 MB |
 | G08 | in progress | Qore pull request 2: rule-based results only | Four low-risk wrong executions in 665 author commands; larger corpus; embedding accuracy is blocked on model approval |
 | G09 | blocked | - | Model download approval |
@@ -59,6 +59,23 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 | `pnpm check`, `pnpm test` (at `d70c0aa`; frontend unchanged since) | clean, 5 passed |
 | Release build and `smoke.mjs` | passed |
 
+## Open pull requests, 2026-12-25 night session
+
+All are drafts, and none may be merged without the owner. "Reviewed" means by a separate AI agent.
+
+| Pull request | Content | State |
+|---|---|---|
+| [qne 17](https://github.com/kaiwen-technologies/qne/pull/17) | Module downloads, ADR-0011 | ready; waits only for the owner's decision on ADR-0011 |
+| [qne 18](https://github.com/kaiwen-technologies/qne/pull/18) | Job workers, ADR-0012 | reviewed, CI passed at `d1f28ad`; waits for the decision on ADR-0012 |
+| [qne 19](https://github.com/kaiwen-technologies/qne/pull/19) | Removing finished jobs, on top of 18 | reviewed; CI passed at `5777ef9`, later commits were tested locally only |
+| [qne 20](https://github.com/kaiwen-technologies/qne/pull/20) | Types of the module interface | reviewed; CI passed at `c49cf3d`, later commits were tested locally only |
+| [qne 21](https://github.com/kaiwen-technologies/qne/pull/21) | Trust vectors for rules beyond the schema | test code only; CI result not read; not reviewed |
+| [qore 3](https://github.com/kaiwen-technologies/qore/pull/3) | Host contract, ADR-0003 of Qore, on top of 2 | reviewed, CI passed at `91dcdbe`; waits for the decision on the ADR |
+| [registry 3](https://github.com/kaiwen-technologies/qne-registry/pull/3) | Release check like in the app, on top of 2 | reviewed, CI passed at `e3e9cda` |
+| [registry 4](https://github.com/kaiwen-technologies/qne-registry/pull/4) | SBOM and provenance, unsigned, on top of 3 | reviewed; CI passed at `a8971b1`, later commits were tested locally only |
+
+Next: push the later commits and read their CI; after 21 is merged, vendor its vectors in the registry.
+
 ## Owner decisions
 
 1. Recovery passphrase: required at profile creation or optional, and its minimum length.
@@ -66,4 +83,6 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 3. Branch and environment protection for private repositories (GitHub plan).
 4. The root signing key ceremony, before the app can install real modules.
 5. Public distribution of third-party community modules. Accepting ADR-0009 does not approve it.
-6. Later: license, model downloads.
+6. How long finished jobs and events are kept (ADR-0012 proposes 30 days).
+7. ADR-0011, ADR-0012 and Qore's ADR-0003.
+8. Later: license, model downloads.
