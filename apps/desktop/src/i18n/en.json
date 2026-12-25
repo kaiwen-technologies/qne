@@ -47,6 +47,12 @@
       "rejected": "Nothing was changed: the module or the module list did not pass Qne's safety checks.",
       "stuck": "The new version cannot run, and Qne could not go back to the previous one. Uninstall the module. Its data stays.",
       "failed": "This did not work. Try again."
+    },
+    "network": {
+      "on": "Internet: on",
+      "off": "Internet: off",
+      "onLabel": "Internet access of {{name}}: on",
+      "offLabel": "Internet access of {{name}}: off"
     }
   },
   "module": {
@@ -64,11 +70,44 @@
       "misbehaved": "Qne was overloaded or received something it does not accept while this module was open, so it closed the module."
     }
   },
+  "network": {
+    "title": "Internet access of {{name}}",
+    "back": "Back to home",
+    "allow": "This module may use the internet",
+    "loadFailed": "The internet access of this module could not be read.",
+    "lost": "Qne could not read your earlier choices. To be safe, no module has internet access until you allow it, including modules you install later.",
+    "unsaved": "The module has no internet access now, but this could not be saved. It will have access again after Qne restarts.",
+    "refused": "The module still has no internet access, because your choice could not be saved.",
+    "hosts": "Where it may connect",
+    "meaning": "When this is allowed, the module can send anything it knows to these addresses at any time while it is open, also without a click. What it has already sent cannot be taken back.",
+    "history": "Requests since Qne started",
+    "historyLimits": "Only the last 100 are kept, without their path and content. A module can push older ones out by making many requests, so this list is not proof of everything it did. It is empty again after a restart. If there was no answer, the sent size may include data that never left.",
+    "historyEmpty": "No requests yet.",
+    "columns": {
+      "time": "Time",
+      "host": "Address",
+      "method": "Kind",
+      "sent": "Sent (bytes)",
+      "received": "Received (bytes)",
+      "result": "Result"
+    },
+    "answered": "Answered ({{status}})",
+    "outcomes": {
+      "too-long": "Answer too large",
+      "timed-out": "No answer in time",
+      "failed": "Failed",
+      "ended": "Stopped by Qne"
+    }
+  },
   "settings": {
     "title": "Settings",
     "back": "Back to home",
     "theme": "Theme",
-    "themes": { "system": "Use Windows setting", "light": "Light", "dark": "Dark" },
+    "themes": {
+      "system": "Use Windows setting",
+      "light": "Light",
+      "dark": "Dark"
+    },
     "language": "Language",
     "saveFailed": "Your change could not be saved and will be lost when Qne closes.",
     "version": "Version",

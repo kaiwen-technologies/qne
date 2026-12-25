@@ -181,6 +181,98 @@ const scenarios = {
     });
   },
 
+  /** The user's choice about the network holds until the user changes it. */
+  async networkChoice(port) {
+    const host = "qne-test.invalid";
+    const { requests, env: network } = await serveHttps(host);
+    const { registry, env: store } = prepare();
+    const env = { ...store, ...network };
+    const permissions = [
+      { capability: "network.fetch", reasonKey: "permission.network", hosts: [host] },
+    ];
+    const add = (id, version) => registry.add(id, version, { manifest: { permissions } });
+    add("test.net", "1.0.0");
+    add("test.web", "1.0.0");
+    registry.publish();
+    const on = (name) => `Internet access of ${name}: on`;
+    const off = (name) => `Internet access of ${name}: off`;
+    const box = "document.querySelector('input[type=checkbox]')";
+    const start = (offset, use) =>
+      run(exe, port + offset, env, async (shell) => {
+        const driven = drive(shell, port + offset);
+        /** What a request of the module gets, in a new opening. */
+        const fetched = async (name, id) => {
+          await driven.openAndRead(name, id);
+          const frame = await connect(port + offset, "iframe", `qne-module.${id}.i`);
+          const answer = await frame.evaluate(
+            `qne.fetch("https://${host}/x").then((r) => r.text(), (error) => error.code)`,
+          );
+          await driven.leave();
+          return answer;
+        };
+        /** Presses Space on the checkbox, as a keyboard user does. */
+        const toggle = async (button, expected) => {
+          await driven.press(button);
+          await until("the page is there", () => shell.evaluate(`Boolean(${box})`));
+          await shell.evaluate(`${box}.focus()`);
+          const key = { key: " ", code: "Space", windowsVirtualKeyCode: 32 };
+          await shell.send("Input.dispatchKeyEvent", { type: "keyDown", text: " ", ...key });
+          await shell.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+          await until("it is changed", () => shell.evaluate(`${box}.checked === ${expected}`));
+          assert.equal(await shell.evaluate("document.querySelector('[role=alert]')"), null);
+        };
+        await use({ ...driven, shell, fetched, toggle });
+      });
+
+    await start(0, async ({ shell, act, press, fetched, toggle, has }) => {
+      await act("Install test.net", "status", "was installed");
+      await act("Install test.web", "status", "was installed");
+      assert.equal(await fetched("Test net", "test.net"), "hi");
+      await toggle(on("Test net"), false);
+      const page = await shell.evaluate("document.body.textContent");
+      for (const text of [host, "Answered (200)", "not proof"])
+        assert.ok(page.includes(text), text);
+      await press("Back to home");
+      await until("the list says so", () => has(off("Test net")));
+      assert.equal(await fetched("Test net", "test.net"), "denied");
+      assert.equal(await fetched("Test web", "test.web"), "hi", "the others keep it");
+    });
+    let before = requests.length;
+    add("test.net", "1.1.0");
+    registry.publish();
+    await start(20, async ({ act, fetched, has }) => {
+      assert.equal(await fetched("Test net", "test.net"), "denied", "after a restart");
+      await act("Check for updates", "status", "up to date");
+      await act("Update Test net to 1.1.0", "status", "was updated");
+      assert.equal(await fetched("Test net", "test.net"), "denied", "after an update");
+      await act("Uninstall Test net", "status", "was uninstalled");
+      await act("Install test.net", "status", "was installed");
+      assert.ok(await has(off("Test net")));
+      assert.equal(await fetched("Test net", "test.net"), "denied", "after a reinstall");
+    });
+    // Nobody knows any more which modules were meant.
+    writeFileSync(join(env.QNE_DATA_DIR, "module-network.json"), "damaged");
+    await start(40, async ({ shell, fetched, toggle, press }) => {
+      assert.equal(await fetched("Test net", "test.net"), "denied", "after damage");
+      assert.equal(await fetched("Test web", "test.web"), "denied", "after damage");
+      assert.equal(requests.length, before, "nothing reached the server");
+      await press(off("Test net"));
+      await until("the page says why", () =>
+        shell.evaluate("document.body.textContent.includes('could not read your earlier choices')"),
+      );
+      await press("Back to home");
+      await toggle(off("Test web"), true);
+      await press("Back to home");
+      assert.equal(await fetched("Test web", "test.web"), "hi", "given back");
+    });
+    before = requests.length;
+    await start(60, async ({ fetched }) => {
+      assert.equal(await fetched("Test web", "test.web"), "hi", "still given back");
+      assert.equal(await fetched("Test net", "test.net"), "denied", "still without");
+      assert.equal(requests.length, before + 1);
+    });
+  },
+
   async brokenUpdate(port) {
     const { registry, env } = prepare();
     await run(exe, port, env, async (shell) => {

@@ -5,7 +5,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -21,7 +21,7 @@ use tauri::{
 };
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::memory_guard;
+use crate::{memory_guard, network_choices::Choices};
 
 /// WebView2 serves a custom scheme from `http://<scheme>.<host>`, and Tauri treats exactly
 /// `<scheme>.localhost` as its own. Here the host is `<module>.i<instance>.localhost`: Chromium
@@ -44,6 +44,15 @@ pub struct Package {
     pub manifest: Manifest,
     /// Language to display name.
     pub names: BTreeMap<String, String>,
+}
+
+impl Package {
+    /// Where the module may connect. None if it does not ask for the network.
+    pub fn hosts(&self) -> Option<&[String]> {
+        let permissions = &self.manifest.permissions;
+        let network = (permissions.iter()).find(|p| p.capability == Capability::NetworkFetch)?;
+        Some(&network.hosts)
+    }
 }
 
 struct Instance {
@@ -75,8 +84,22 @@ enum Access {
 struct Open {
     last: u64,
     modules: BTreeMap<u64, Instance>,
-    /// Modules that must not use the network, although their manifest asks for it.
-    offline: BTreeSet<ModuleId>,
+    /// Which modules may use the network, if their manifest asks for it.
+    choices: Choices,
+    /// Modules that lost the network although that could not be saved.
+    unsaved: BTreeSet<ModuleId>,
+}
+
+/// What holds for a module that asks for the network.
+#[derive(Debug, serde::Serialize)]
+pub struct NetworkState {
+    /// From the manifest.
+    hosts: Vec<String>,
+    allowed: bool,
+    /// Whether this is still so after a restart.
+    saved: bool,
+    /// Whether it is not allowed only because the user's choices could not be read.
+    lost: bool,
 }
 
 #[derive(Default)]
@@ -170,30 +193,62 @@ impl Modules {
         let packages = self.packages();
         let open = self.lock();
         let instance = open.modules.get(&instance)?;
-        let hosts = hosts(packages.get(&instance.id)?)?;
-        (!open.offline.contains(&instance.id)).then(|| Grant {
+        let hosts = packages.get(&instance.id)?.hosts()?;
+        (open.choices.allows(&instance.id)).then(|| Grant {
             module: instance.id.clone(),
             hosts: hosts.to_vec(),
             ended: instance.network.token().clone(),
         })
     }
 
-    /// The hosts in the manifest of a module, and whether it may use them.
-    pub fn network_of(&self, id: &ModuleId) -> Option<(Vec<String>, bool)> {
+    /// None if the module cannot run or does not ask for the network.
+    pub fn network_of(&self, id: &ModuleId) -> Option<NetworkState> {
         let packages = self.packages();
-        let hosts = hosts(packages.get(id)?)?.to_vec();
-        Some((hosts, !self.lock().offline.contains(id)))
+        let hosts = packages.get(id)?.hosts()?.to_vec();
+        let open = self.lock();
+        Some(NetworkState {
+            hosts,
+            allowed: open.choices.allows(id),
+            saved: !open.unsaved.contains(id),
+            lost: open.choices.lost(id),
+        })
     }
 
-    /// Takes the network away from a module, which ends its requests, or gives it back.
-    pub fn allow_network(&self, id: &ModuleId, allowed: bool) {
+    /// What the user chose, whatever the manifest says.
+    pub fn may_use_network(&self, id: &ModuleId) -> bool {
+        self.lock().choices.allows(id)
+    }
+
+    /// The choices of earlier starts, set before anything can be opened.
+    pub fn restore_choices(&self, choices: Choices) {
+        self.lock().choices = choices;
+    }
+
+    /// Takes the network away from a module, which ends its requests, or gives it back. If that
+    /// cannot be saved, the module is without the network until Qne ends.
+    pub fn allow_network(
+        &self,
+        id: &ModuleId,
+        allowed: bool,
+        save: impl FnOnce(&Choices) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut open = self.lock();
+        let mut choices = open.choices.clone();
+        choices.set(id, allowed);
         if allowed {
-            open.offline.remove(id);
+            save(&choices)?;
+            open.choices = choices;
         } else {
-            open.offline.insert(id.clone());
+            open.choices = choices;
             open.end_network(|other| other == id);
+            if let Err(error) = save(&open.choices) {
+                open.unsaved.insert(id.clone());
+                return Err(error);
+            }
         }
+        // The file holds all choices, so earlier ones are saved now as well.
+        open.unsaved.clear();
+        Ok(())
     }
 
     /// Replaces the modules that may run. Openings of the others lose the network at once.
@@ -242,12 +297,6 @@ impl Open {
             instance.network = CancellationToken::new().drop_guard();
         }
     }
-}
-
-fn hosts(package: &Package) -> Option<&[String]> {
-    let permissions = &package.manifest.permissions;
-    let network = (permissions.iter()).find(|p| p.capability == Capability::NetworkFetch)?;
-    Some(&network.hosts)
 }
 
 /// These maps stay consistent even if a holder panicked.

@@ -47,6 +47,12 @@
       "rejected": "Hiçbir şey değişmedi: modül veya modül listesi Qne'nin güvenlik denetiminden geçmedi.",
       "stuck": "Yeni sürüm çalışamıyor ve Qne önceki sürüme dönemedi. Modülü kaldırın. Verileri silinmez.",
       "failed": "İşlem yapılamadı. Yeniden deneyin."
+    },
+    "network": {
+      "on": "İnternet: açık",
+      "off": "İnternet: kapalı",
+      "onLabel": "{{name}} internet erişimi: açık",
+      "offLabel": "{{name}} internet erişimi: kapalı"
     }
   },
   "module": {
@@ -64,11 +70,44 @@
       "misbehaved": "Bu modül açıkken Qne aşırı yüklendi veya kabul etmediği bir ileti aldı, bu yüzden modül kapatıldı."
     }
   },
+  "network": {
+    "title": "{{name}} internet erişimi",
+    "back": "Ana ekrana dön",
+    "allow": "Bu modül interneti kullanabilir",
+    "loadFailed": "Bu modülün internet erişimi okunamadı.",
+    "lost": "Qne önceki tercihlerinizi okuyamadı. Güvenlik için, siz izin verene kadar hiçbir modülün internet erişimi yok. Bu, sonradan kuracağınız modüller için de geçerli.",
+    "unsaved": "Modülün şu an internet erişimi yok, ama bu tercih kaydedilemedi. Qne yeniden başlayınca erişim geri gelir.",
+    "refused": "Tercihiniz kaydedilemediği için modülün hâlâ internet erişimi yok.",
+    "hosts": "Bağlanabileceği adresler",
+    "meaning": "İzin verildiğinde modül, açık olduğu sürece bildiği her şeyi bu adreslere istediği an, siz tıklamadan da gönderebilir. Gönderdikleri geri alınamaz.",
+    "history": "Qne açıldığından beri yapılan istekler",
+    "historyLimits": "Yalnızca son 100 istek, yolu ve içeriği olmadan tutulur. Bir modül çok sayıda istek yaparak eskileri listeden düşürebilir, bu yüzden liste yaptığı her şeyin kanıtı değildir. Qne yeniden başlayınca boşalır. Yanıt gelmediyse gönderilen boyut, hiç gönderilmemiş veriyi de içerebilir.",
+    "historyEmpty": "Henüz istek yok.",
+    "columns": {
+      "time": "Zaman",
+      "host": "Adres",
+      "method": "Tür",
+      "sent": "Gönderilen (bayt)",
+      "received": "Alınan (bayt)",
+      "result": "Sonuç"
+    },
+    "answered": "Yanıt geldi ({{status}})",
+    "outcomes": {
+      "too-long": "Yanıt çok büyük",
+      "timed-out": "Süresinde yanıt gelmedi",
+      "failed": "Başarısız",
+      "ended": "Qne durdurdu"
+    }
+  },
   "settings": {
     "title": "Ayarlar",
     "back": "Ana ekrana dön",
     "theme": "Tema",
-    "themes": { "system": "Windows ayarını kullan", "light": "Açık", "dark": "Koyu" },
+    "themes": {
+      "system": "Windows ayarını kullan",
+      "light": "Açık",
+      "dark": "Koyu"
+    },
     "language": "Dil",
     "saveFailed": "Değişikliğiniz kaydedilemedi, Qne kapanınca kaybolacak.",
     "version": "Sürüm",

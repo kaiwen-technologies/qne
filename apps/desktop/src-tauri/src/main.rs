@@ -6,6 +6,7 @@ mod memory_guard;
 mod module_api;
 mod modules;
 mod network;
+mod network_choices;
 mod preferences;
 mod server_trust;
 mod shell_window;
@@ -97,6 +98,7 @@ fn main() {
             let claim = single_instance::claim_or_exit(&directory)?;
             let data = directory.clone();
             let modules = modules()?;
+            modules.restore_choices(network_choices::Choices::load(&directory));
             let library = library::Library::open(registry()?, &directory.join("modules"), &modules);
             app.manage(preferences::Directory(directory));
             app.manage(modules);

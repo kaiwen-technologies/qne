@@ -26,7 +26,8 @@ use tauri::State;
 use tokio::sync::Semaphore;
 
 use crate::{
-    modules::{Grant, Modules},
+    modules::{Grant, Modules, NetworkState},
+    preferences::Directory,
     server_trust,
 };
 
@@ -103,13 +104,12 @@ pub struct Record {
     outcome: Result<u16, Failure>,
 }
 
-/// What the user can know and decide about a module's network access. There is no interface for it
-/// yet. It lasts until Qne ends: storing it comes with the interface.
+/// What the user can know and decide about a module's network access. The records last until Qne
+/// ends (ADR-0010).
 #[derive(Debug, Serialize)]
 pub struct Overview {
-    /// From the manifest.
-    hosts: Vec<String>,
-    allowed: bool,
+    #[serde(flatten)]
+    state: NetworkState,
     /// The newest last.
     records: Vec<Record>,
 }
@@ -121,18 +121,24 @@ pub fn network_access(
     network: State<'_, Network>,
     id: ModuleId,
 ) -> Option<Overview> {
-    let (hosts, allowed) = modules.network_of(&id)?;
+    let state = modules.network_of(&id)?;
     Some(Overview {
-        hosts,
-        allowed,
+        state,
         records: network.records(&id),
     })
 }
 
-/// Takes the network away from a module, also while it is open, or gives it back.
+/// Takes the network away from a module, also while it is open, or gives it back. An error means that
+/// it could not be saved.
 #[tauri::command]
-pub fn allow_network(modules: State<'_, Modules>, id: ModuleId, allowed: bool) {
-    modules.allow_network(&id, allowed);
+pub fn allow_network(
+    modules: State<'_, Modules>,
+    directory: State<'_, Directory>,
+    id: ModuleId,
+    allowed: bool,
+) -> Result<(), String> {
+    (modules.allow_network(&id, allowed, |choices| choices.save(&directory.0)))
+        .map_err(|error| error.to_string())
 }
 
 pub struct Network {
@@ -826,6 +832,37 @@ pub mod tests {
         }
     }
 
+    fn allow(modules: &Modules, allowed: bool) {
+        let id = "test.one".parse().unwrap();
+        modules.allow_network(&id, allowed, |_| Ok(())).unwrap();
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_saved_never_gives_more_than_the_user_wanted() {
+        let id = "test.one".parse().unwrap();
+        let server = server(None);
+        let (_root, modules) = with_network(&["test.one"], HOST);
+        let fails = |_: &_| Err(io::Error::other("full"));
+        let instance = modules.open(&id).unwrap().instance;
+        let running = start(&server, modules.network(instance).unwrap());
+        server.request();
+        assert!(modules.allow_network(&id, false, fails).is_err());
+        assert_eq!(block(running).unwrap(), Err(Failure::Ended));
+        assert!(
+            modules.network(instance).is_none(),
+            "taken away all the same"
+        );
+        assert!(modules.allow_network(&id, true, fails).is_err());
+        assert!(modules.network(instance).is_none(), "not given back");
+        let state = || serde_json::to_value(modules.network_of(&id)).unwrap();
+        let expected = |allowed, saved| serde_json::json!({ "hosts": [HOST], "allowed": allowed, "saved": saved, "lost": false });
+        assert_eq!(state(), expected(false, false), "the user can know");
+        // Another choice that is saved takes this one along.
+        let other = "test.two".parse().unwrap();
+        modules.allow_network(&other, false, |_| Ok(())).unwrap();
+        assert_eq!(state(), expected(false, true));
+    }
+
     /// What ends a module's requests, and whether it may make new ones afterwards.
     #[test]
     fn a_request_ends_with_the_permission_it_was_made_with() {
@@ -834,18 +871,14 @@ pub mod tests {
         let ends: [(End, bool); 5] = [
             (|modules, instance| modules.close(instance), false),
             (|modules, _| modules.close_all(), false),
-            (
-                |modules, _| modules.allow_network(&"test.one".parse().unwrap(), false),
-                false,
-            ),
+            (|modules, _| allow(modules, false), false),
             // The catalog has withdrawn the module.
             (|modules, _| modules.publish(BTreeMap::new()), false),
             // Taken away and given back: allowed again, but not for the old request.
             (
                 |modules, _| {
-                    let id = "test.one".parse().unwrap();
-                    modules.allow_network(&id, false);
-                    modules.allow_network(&id, true);
+                    allow(modules, false);
+                    allow(modules, true);
                 },
                 true,
             ),
@@ -908,7 +941,7 @@ pub mod tests {
         let (one, two) = (open("test.one"), open("test.two"));
         let other = start(&server, modules.network(two).unwrap());
         server.request();
-        modules.allow_network(&"test.one".parse().unwrap(), false);
+        allow(&modules, false);
         modules.close(one);
         server.answers.send(OK.to_vec()).unwrap();
         assert_eq!(block(other).unwrap().unwrap().status, 200);

@@ -18,7 +18,13 @@ const BUTTON =
   "rounded-md border border-border px-3 py-1.5 hover:bg-surface disabled:opacity-50 disabled:hover:bg-transparent";
 
 /** The installed modules, and what can be installed. */
-export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
+export function Library({
+  onOpen,
+  onNetwork,
+}: {
+  onOpen: (module: Module) => void;
+  onNetwork: (module: Module) => void;
+}) {
   const { t, i18n } = useTranslation();
   const [overview, setOverview] = useState<Overview | "failed">();
   const [busy, setBusy] = useState(false);
@@ -102,6 +108,19 @@ export function Library({ onOpen }: { onOpen: (module: Module) => void }) {
             <Origin module={module} />
             {module.version && <span className="text-muted text-sm">{module.version}</span>}
             {module.status !== "ready" && <span>{t(`library.status.${module.status}`)}</span>}
+            {module.network !== null && (
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                aria-label={t(`library.network.${module.network ? "on" : "off"}Label`, {
+                  name: name(module),
+                })}
+                onClick={() => onNetwork(module)}
+              >
+                {t(`library.network.${module.network ? "on" : "off"}`)}
+              </button>
+            )}
             {module.offer && (
               <>
                 <Permissions module={module} id={`permissions-${module.id}`} />
