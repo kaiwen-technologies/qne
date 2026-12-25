@@ -71,6 +71,15 @@ impl Lease {
 /// enqueued. While that one is still being cancelled, this fails with
 /// [`Error::CancelPending`]: it will not do the work, and it has not released the key.
 pub fn enqueue(tx: &Transaction<'_>, clock: &impl Clock, job: &NewJob) -> Result<JobId, Error> {
+    enqueue_within(tx, clock, job)
+}
+
+/// `tx` has to be inside a transaction; a savepoint counts.
+pub(crate) fn enqueue_within(
+    tx: &Connection,
+    clock: &impl Clock,
+    job: &NewJob,
+) -> Result<JobId, Error> {
     // So that a job doomed by a cancelled dependency no longer holds its key.
     cancel_dependents(tx, clock.now_ms())?;
     let existing = tx
@@ -145,7 +154,8 @@ pub fn claim(
     claim_where(tx, clock, backoff, lease, "", &[])
 }
 
-/// [`claim`] for jobs of these kinds only, leaving out modules that already run `per_module` jobs.
+/// [`claim`] for jobs of these kinds only, leaving out modules that already run `per_module` jobs
+/// and the jobs in `except`.
 pub(crate) fn claim_for(
     tx: &Transaction<'_>,
     clock: &impl Clock,
@@ -153,6 +163,7 @@ pub(crate) fn claim_for(
     lease: Duration,
     kinds: &[Kind],
     per_module: usize,
+    except: &[JobId],
 ) -> Result<Option<(Lease, JobRecord)>, Error> {
     if kinds.is_empty() {
         return Ok(None);
@@ -163,8 +174,10 @@ pub(crate) fn claim_for(
         values.extend::<[&dyn rusqlite::ToSql; 2]>([&kind.owner_module, &kind.job_type]);
     }
     let only = only(kinds, 3);
+    let except: Vec<_> = except.iter().map(|id| id.0.to_string()).collect();
+    let except = except.join(", ");
     let condition = format!(
-        "{only} AND (SELECT count(*) FROM job r
+        "{only} AND id NOT IN ({except}) AND (SELECT count(*) FROM job r
              WHERE r.state = 'running' AND r.owner_module = job.owner_module) < ?2"
     );
     claim_where(tx, clock, backoff, lease, &condition, &values)
@@ -244,7 +257,7 @@ fn claim_where(
 }
 
 /// Cancels every waiting job that depends, directly or through others, on a cancelled one.
-fn cancel_dependents(tx: &Transaction<'_>, now: i64) -> Result<(), Error> {
+fn cancel_dependents(tx: &Connection, now: i64) -> Result<(), Error> {
     let cancel = "UPDATE job SET state = 'cancelled', error_class = 'dependency_cancelled',
              updated_at = ?1
          WHERE state NOT IN ('running', 'completed', 'cancelled') AND EXISTS (

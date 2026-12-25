@@ -18,7 +18,7 @@ use qne_jobs::{
     Backoff, Clock, Error, ErrorClass, JobId, JobRecord, JobState, NewJob, SCHEMA, SystemClock,
     cancel, enqueue, get,
     outbox::{dead_letters, publish},
-    worker::{Attempt, Done, Failure, Options, Registry, Workers},
+    worker::{Attempt, Delivery, Done, Failure, Options, Registry, Workers},
 };
 use qne_storage::{Database, DatabaseKey};
 
@@ -30,6 +30,8 @@ const LONG: Duration = Duration::from_secs(20);
 struct Setup {
     database: Arc<Database>,
     clock: Arc<dyn Clock + Send + Sync>,
+    /// What the workers reported.
+    errors: Arc<Mutex<Vec<String>>>,
     _dir: tempfile::TempDir,
 }
 
@@ -49,6 +51,7 @@ fn setup(clock: Arc<dyn Clock + Send + Sync>) -> Setup {
     Setup {
         database: Arc::new(database),
         clock,
+        errors: Arc::default(),
         _dir: dir,
     }
 }
@@ -57,20 +60,24 @@ fn real() -> Setup {
     setup(Arc::new(SystemClock))
 }
 
-/// Errors that a test does not expect end it.
 fn options() -> Options {
     Options {
         backoff: Backoff {
             base: Duration::from_millis(2),
             cap: Duration::from_millis(20),
         },
-        on_error: |error| panic!("{error}"),
         ..Options::default()
     }
 }
 
 impl Setup {
-    fn start(&self, registry: Registry, options: Options) -> Workers {
+    fn start(&self, registry: Registry, mut options: Options) -> Workers {
+        let errors = Arc::clone(&self.errors);
+        // Its own panics must not matter either.
+        options.on_error = Arc::new(move |error| {
+            errors.lock().unwrap().push(error.to_string());
+            panic!("reported: {error}");
+        });
         let database: Arc<Database> = Arc::clone(&self.database);
         Workers::start(database, Arc::clone(&self.clock), registry, options).unwrap()
     }
@@ -107,6 +114,16 @@ impl Setup {
         self.database
             .write(move |tx| cancel(tx, &clock, id))
             .unwrap();
+    }
+}
+
+/// A test that expects an error takes it out.
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let errors = self.errors.lock().map(|errors| errors.clone());
+        if !thread::panicking() {
+            assert_eq!(errors.unwrap(), [""; 0]);
+        }
     }
 }
 
@@ -282,12 +299,9 @@ fn an_effect_that_fails_leaves_nothing_and_is_tried_again() {
         }))
     });
     let id = setup.add(MODULE, "upload", "a");
-    let options = Options {
-        on_error: |_| {},
-        ..options()
-    };
-    let workers = setup.start(registry, options);
+    let workers = setup.start(registry, options());
     assert_eq!(setup.reaches(id, JobState::Completed).attempt, 3);
+    assert_eq!(std::mem::take(&mut *setup.errors.lock().unwrap()).len(), 2);
     assert_eq!(effects(&setup.database, "done"), 1);
     assert!(workers.stop(LONG));
 }
@@ -429,7 +443,6 @@ fn an_attempt_that_lost_its_lease_changes_nothing() {
     let id = setup.add(MODULE, "upload", "a");
     let options = Options {
         lease: Duration::from_millis(60),
-        on_error: |error| assert!(matches!(error, Error::LeaseLost), "{error}"),
         ..options()
     };
     let workers = setup.start(registry, options);
@@ -444,6 +457,8 @@ fn an_attempt_that_lost_its_lease_changes_nothing() {
     finish.send(Ok(effect("done"))).unwrap();
     setup.reaches(id, JobState::Completed);
     assert_eq!(effects(&setup.database, "done"), 1);
+    let errors = std::mem::take(&mut *setup.errors.lock().unwrap());
+    assert_eq!(errors, [Error::LeaseLost.to_string()]);
     assert!(workers.stop(LONG));
 }
 
@@ -488,7 +503,7 @@ fn events_reach_every_consumer_and_a_failing_one_holds_nobody_back() {
     let setup = real();
     let mut registry = Registry::default();
     let write = |name: &'static str| {
-        move |connection: &rusqlite::Connection, event: &qne_jobs::outbox::Event| {
+        move |connection: &Delivery<'_>, event: &qne_jobs::outbox::Event| {
             connection.execute(
                 "INSERT INTO effect VALUES (?1, ?2)",
                 [name, &event.event_id],
@@ -515,4 +530,184 @@ fn events_reach_every_consumer_and_a_failing_one_holds_nobody_back() {
     });
     assert!(workers.stop(LONG));
     assert_eq!(effects(&setup.database, "habit"), 3);
+}
+
+/// Blocks until it is sent something, whatever it is told. Counts how many run at once.
+fn deaf(
+    most: &Arc<AtomicUsize>,
+) -> (
+    impl Fn(&Attempt) -> Result<Done, Failure> + Send + Sync + use<>,
+    Receiver<()>,
+    Sender<()>,
+) {
+    let (started, starts) = channel();
+    let (end, ends) = channel();
+    let (ends, now, most) = (Mutex::new(ends), AtomicUsize::new(0), Arc::clone(most));
+    let handler = move |_: &Attempt| {
+        most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+        started.send(()).unwrap();
+        let _ = ends.lock().unwrap().recv();
+        now.fetch_sub(1, Ordering::SeqCst);
+        Ok(effect("done"))
+    };
+    (handler, starts, end)
+}
+
+#[test]
+fn a_cancelled_job_ends_even_if_its_handler_does_not_listen() {
+    let setup = real();
+    let (handler, starts, end) = deaf(&Arc::default());
+    let mut registry = Registry::default();
+    registry.job(MODULE, "upload", handler);
+    let id = setup.add(MODULE, "upload", "a");
+    let options = Options {
+        lease: Duration::from_millis(300),
+        ..options()
+    };
+    let workers = setup.start(registry, options);
+    starts.recv_timeout(LONG).unwrap();
+    setup.cancel(id);
+    workers.wake();
+    setup.reaches(id, JobState::Cancelled);
+    // Its key is free again.
+    let again = setup.add(MODULE, "upload", "a");
+    assert_ne!(again, id);
+    workers.wake();
+    end.send(()).unwrap();
+    starts.recv_timeout(LONG).unwrap();
+    end.send(()).unwrap();
+    setup.reaches(again, JobState::Completed);
+    assert_eq!(effects(&setup.database, "done"), 1);
+    assert!(workers.stop(LONG));
+    let errors = std::mem::take(&mut *setup.errors.lock().unwrap());
+    assert_eq!(errors, [Error::LeaseLost.to_string()]);
+}
+
+#[test]
+fn a_handler_left_behind_loses_its_job_to_the_next_start() {
+    let setup = real();
+    let (handler, starts, end) = deaf(&Arc::default());
+    let mut registry = Registry::default();
+    registry.job(MODULE, "upload", handler);
+    let id = setup.add(MODULE, "upload", "a");
+    let short = Options {
+        lease: Duration::from_millis(300),
+        ..options()
+    };
+    let workers = setup.start(registry, short);
+    starts.recv_timeout(LONG).unwrap();
+    assert!(!workers.stop(Duration::from_millis(10)));
+    let mut registry = Registry::default();
+    registry.job(MODULE, "upload", |_| Ok(effect("done")));
+    let workers = setup.start(registry, options());
+    setup.reaches(id, JobState::Completed);
+    end.send(()).unwrap();
+    until(|| (!setup.errors.lock().unwrap().is_empty()).then_some(()));
+    let errors = std::mem::take(&mut *setup.errors.lock().unwrap());
+    assert_eq!(errors, [Error::LeaseLost.to_string()]);
+    assert_eq!(effects(&setup.database, "done"), 1);
+    assert!(workers.stop(LONG));
+}
+
+/// The clock jumps while a job runs, as when the computer wakes up.
+#[test]
+fn a_job_never_runs_twice_at_once() {
+    let clock = Arc::new(ManualClock::default());
+    let setup = setup(Arc::clone(&clock) as _);
+    let most = Arc::default();
+    let (handler, starts, end) = deaf(&most);
+    let mut registry = Registry::default();
+    registry.job(MODULE, "upload", handler);
+    let id = setup.add(MODULE, "upload", "a");
+    let workers = setup.start(registry, options());
+    starts.recv_timeout(LONG).unwrap();
+    clock.0.fetch_add(3_600_000, Ordering::SeqCst);
+    workers.wake();
+    setup.reaches(id, JobState::RetryScheduled);
+    clock.0.fetch_add(3_600_000, Ordering::SeqCst);
+    workers.wake();
+    assert!(starts.recv_timeout(Duration::from_millis(300)).is_err());
+    end.send(()).unwrap();
+    starts.recv_timeout(LONG).unwrap();
+    end.send(()).unwrap();
+    setup.reaches(id, JobState::Completed);
+    assert_eq!(most.load(Ordering::SeqCst), 1);
+    assert_eq!(effects(&setup.database, "done"), 1);
+    assert!(workers.stop(LONG));
+    let errors = std::mem::take(&mut *setup.errors.lock().unwrap());
+    assert_eq!(errors, [Error::LeaseLost.to_string()]);
+}
+
+fn follow_up() -> NewJob {
+    NewJob {
+        job_type: "follow-up".into(),
+        owner_module: MODULE.into(),
+        workspace_id: "personal".into(),
+        payload_ref: "asset:1".into(),
+        idempotency_key: "f".into(),
+        priority: 0,
+        max_attempts: 3,
+        dependencies: Vec::new(),
+    }
+}
+
+#[test]
+fn a_job_starts_one_while_it_runs() {
+    let setup = real();
+    let (told, tells) = channel();
+    let mut registry = Registry::default();
+    registry.job(MODULE, "follow-up", move |_| {
+        told.send(()).unwrap();
+        Ok(Done::default())
+    });
+    let tells = Mutex::new(tells);
+    registry.job(MODULE, "upload", move |attempt| {
+        // The other threads have gone to sleep.
+        attempt.wait(Duration::from_millis(200));
+        attempt.write(|tx| enqueue(tx, &SystemClock, &follow_up()))?;
+        let told = tells.lock().unwrap().recv_timeout(LONG);
+        told.map(|()| effect("done"))
+            .map_err(|_| Failure::Class(ErrorClass::Permanent))
+    });
+    let id = setup.add(MODULE, "upload", "a");
+    let workers = setup.start(registry, options());
+    until(|| Some(setup.job(id)).filter(|job| job.state != JobState::Running && job.attempt > 0));
+    assert_eq!(setup.job(id).state, JobState::Completed);
+    assert!(workers.stop(LONG));
+}
+
+#[test]
+fn a_consumer_starts_a_job_and_events_without_a_consumer_wait() {
+    let setup = real();
+    let (told, tells) = channel();
+    let mut registry = Registry::default();
+    registry.job(MODULE, "follow-up", move |_| {
+        told.send(()).unwrap();
+        Ok(Done::default())
+    });
+    let failed = AtomicUsize::new(0);
+    registry.consumer("habit", move |delivery, _| {
+        delivery.enqueue(&follow_up())?;
+        delivery.publish(&event("b"), &["goal"])?;
+        // Both are undone the first time.
+        match failed.fetch_add(1, Ordering::SeqCst) {
+            0 => Err(ErrorClass::Transient),
+            _ => Ok(()),
+        }
+    });
+    let workers = setup.start(registry, options());
+    thread::sleep(Duration::from_millis(100));
+    (setup.database)
+        .write(|tx| publish(tx, &SystemClock, &event("a"), &["habit"]))
+        .unwrap();
+    workers.wake();
+    tells.recv_timeout(LONG).unwrap();
+    assert!(workers.stop(LONG));
+    let waiting = setup.database.read(|connection| {
+        let sql = "SELECT consumer || event_id || attempts FROM inbox WHERE state = 'pending'";
+        let mut rows = connection.prepare(sql)?;
+        let rows = rows.query_map([], |row| row.get::<_, String>(0))?;
+        Ok::<_, Error>(rows.collect::<Result<Vec<_>, _>>()?)
+    });
+    assert_eq!(waiting.unwrap(), ["goalb0"]);
 }

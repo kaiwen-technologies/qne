@@ -58,6 +58,16 @@ pub fn publish(
     event: &Event,
     consumers: &[&str],
 ) -> Result<bool, Error> {
+    publish_within(tx, clock, event, consumers)
+}
+
+/// `tx` has to be inside a transaction; a savepoint counts.
+pub(crate) fn publish_within(
+    tx: &Connection,
+    clock: &impl Clock,
+    event: &Event,
+    consumers: &[&str],
+) -> Result<bool, Error> {
     let inserted = tx.execute(
         "INSERT INTO outbox (event_id, event_type, version, source_module, workspace_id,
              payload_ref, occurred_at)

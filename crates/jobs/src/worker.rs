@@ -5,6 +5,8 @@
 //! [`Done::with`] commits together with the completion, and so applies once.
 
 use std::{
+    cell::Cell,
+    ops::Deref,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -18,7 +20,7 @@ use qne_storage::Database;
 use rusqlite::{Connection, Transaction};
 
 use crate::{
-    Backoff, Clock, Error, ErrorClass, JobRecord, Lease,
+    Backoff, Clock, Error, ErrorClass, JobId, JobRecord, Lease, NewJob,
     outbox::{self, Event},
     queue::{self, Kind},
 };
@@ -46,7 +48,7 @@ impl Store for qne_storage::Profile {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub struct Options {
     /// Jobs that run at the same time.
     pub threads: usize,
@@ -56,7 +58,7 @@ pub struct Options {
     pub lease: Duration,
     pub backoff: Backoff,
     /// Told what went wrong with the database. Never contains user data.
-    pub on_error: fn(&Error),
+    pub on_error: Arc<dyn Fn(&Error) + Send + Sync>,
 }
 
 impl Default for Options {
@@ -66,7 +68,7 @@ impl Default for Options {
             per_module: 2,
             lease: Duration::from_secs(60),
             backoff: Backoff::default(),
-            on_error: |error| eprintln!("jobs: {error}"),
+            on_error: Arc::new(|error| eprintln!("jobs: {error}")),
         }
     }
 }
@@ -109,7 +111,7 @@ impl Done {
 }
 
 type Handler = dyn Fn(&Attempt) -> Result<Done, Failure> + Send + Sync;
-type Consumer = dyn Fn(&Connection, &Event) -> Result<(), ErrorClass> + Send + Sync;
+type Consumer = dyn Fn(&Delivery<'_>, &Event) -> Result<(), ErrorClass> + Send + Sync;
 type SharedClock = Arc<dyn Clock + Send + Sync>;
 
 /// What can be run. Jobs and events for anything else wait.
@@ -136,11 +138,11 @@ impl Registry {
     }
 
     /// Handles the events for `consumer`. It runs on the database's writer thread, so it must be
-    /// short and write only through its connection; anything slow is a job.
+    /// short and write only through [`Delivery`]; anything slow is a job that it enqueues.
     pub fn consumer(
         &mut self,
         consumer: &str,
-        handler: impl Fn(&Connection, &Event) -> Result<(), ErrorClass> + Send + Sync + 'static,
+        handler: impl Fn(&Delivery<'_>, &Event) -> Result<(), ErrorClass> + Send + Sync + 'static,
     ) {
         self.consumers.push((consumer.into(), Arc::new(handler)));
     }
@@ -152,12 +154,37 @@ impl Registry {
     }
 }
 
+/// The transaction that handles one event. Everything in it is undone if the consumer fails.
+pub struct Delivery<'a> {
+    connection: &'a Connection,
+    clock: &'a SharedClock,
+    enqueued: &'a Cell<bool>,
+}
+
+impl Delivery<'_> {
+    pub fn enqueue(&self, job: &NewJob) -> Result<JobId, Error> {
+        self.enqueued.set(true);
+        queue::enqueue_within(self.connection, self.clock, job)
+    }
+
+    pub fn publish(&self, event: &Event, consumers: &[&str]) -> Result<bool, Error> {
+        outbox::publish_within(self.connection, self.clock, event, consumers)
+    }
+}
+
+impl Deref for Delivery<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.connection
+    }
+}
+
 /// One run of a job.
 pub struct Attempt {
     job: JobRecord,
     lease: Lease,
-    store: Arc<dyn Store>,
-    clock: SharedClock,
+    shared: Arc<Shared>,
     progress: AtomicU8,
     stop: Flag,
 }
@@ -169,7 +196,7 @@ impl Attempt {
     }
 
     /// The user cancelled the job, Qne is closing, or the lease was lost. The handler should end
-    /// soon with [`Failure::Stopped`].
+    /// soon with [`Failure::Stopped`]: the lease is not renewed any more.
     pub fn should_stop(&self) -> bool {
         *self.stop.lock()
     }
@@ -187,8 +214,9 @@ impl Attempt {
     /// Stores where the next attempt can go on: an opaque position, not content.
     pub fn checkpoint(&self, position: &str) -> Result<(), Error> {
         let position = position.to_owned();
-        let (lease, clock) = (self.lease, Arc::clone(&self.clock));
-        (self.store.database()).write(move |tx| queue::checkpoint(tx, &clock, &lease, &position))
+        let (lease, clock) = (self.lease, Arc::clone(&self.shared.clock));
+        (self.shared.store.database())
+            .write(move |tx| queue::checkpoint(tx, &clock, &lease, &position))
     }
 
     /// Writes only while this attempt still holds the job, so a newer one is never overwritten.
@@ -196,11 +224,14 @@ impl Attempt {
         &self,
         operation: impl FnOnce(&mut Transaction<'_>) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
-        let (lease, clock) = (self.lease, Arc::clone(&self.clock));
-        self.store.database().write(move |tx| {
+        let (lease, clock) = (self.lease, Arc::clone(&self.shared.clock));
+        let value = self.shared.store.database().write(move |tx| {
             queue::check(tx, &clock, &lease)?;
             operation(tx)
-        })
+        })?;
+        // It may have enqueued a job or published an event.
+        self.shared.work.call();
+        Ok(value)
     }
 }
 
@@ -254,12 +285,26 @@ struct Shared {
     options: Options,
     registry: Registry,
     running: Mutex<Vec<Arc<Attempt>>>,
+    /// Held from looking at `running` until the claimed job is in it.
+    claiming: Mutex<()>,
     /// There may be something to do.
     work: Signal,
     /// An attempt ended, or everything should, or a job may have been cancelled.
     ended: Signal,
     renew_now: AtomicBool,
     stopping: AtomicBool,
+}
+
+/// Takes an attempt off the list, whatever happens to its thread.
+struct Running<'a>(&'a Shared, Arc<Attempt>);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.running).retain(|other| !Arc::ptr_eq(other, &self.1));
+        self.0.ended.call();
+        // For jobs that depend on this one, or that its module had to wait with.
+        self.0.work.call();
+    }
 }
 
 /// Running threads. Dropping this asks them to end, but does not wait.
@@ -275,12 +320,14 @@ impl Workers {
         registry: Registry,
         options: Options,
     ) -> Result<Self, Error> {
+        let threads = options.threads;
         let shared = Arc::new(Shared {
             store,
             clock,
             options,
             registry,
             running: Mutex::default(),
+            claiming: Mutex::default(),
             work: Signal::default(),
             ended: Signal::default(),
             renew_now: AtomicBool::new(false),
@@ -291,15 +338,15 @@ impl Workers {
             shared,
             threads: Vec::new(),
         };
-        workers.spawn("qne-job-leases", Shared::renew_leases)?;
-        workers.spawn("qne-events", Shared::deliver_events)?;
-        for _ in 0..options.threads.max(1) {
+        workers.spawn("qne-job-leases", |shared| shared.renew_leases())?;
+        workers.spawn("qne-events", |shared| shared.deliver_events())?;
+        for _ in 0..threads.max(1) {
             workers.spawn("qne-job", Shared::run_jobs)?;
         }
         Ok(workers)
     }
 
-    fn spawn(&mut self, name: &str, run: fn(&Shared)) -> Result<(), Error> {
+    fn spawn(&mut self, name: &str, run: fn(&Arc<Shared>)) -> Result<(), Error> {
         let shared = Arc::clone(&self.shared);
         let thread = thread::Builder::new().name(name.into());
         let thread = thread
@@ -322,7 +369,7 @@ impl Workers {
     /// [`Failure::Stopped`] are queued again without using up an attempt.
     ///
     /// Returns `false` if a handler is still running. It keeps the store open until it ends or the
-    /// process does; its job is claimed again when the lease has expired.
+    /// process does. Its lease is not renewed, so the job is claimed again when that has expired.
     pub fn stop(mut self, grace: Duration) -> bool {
         self.request_stop();
         let end = Instant::now() + grace;
@@ -359,7 +406,7 @@ impl Shared {
         self.stopping.load(Ordering::SeqCst)
     }
 
-    fn run_jobs(&self) {
+    fn run_jobs(self: &Arc<Self>) {
         loop {
             let seen = self.work.count();
             if self.stopping() {
@@ -367,7 +414,7 @@ impl Shared {
             }
             let now = self.clock.now_ms();
             match self.claim() {
-                Ok(Some((lease, job))) => self.run(lease, job),
+                Ok(Some(attempt)) => self.run(&attempt),
                 Ok(None) => {
                     let next = self
                         .store
@@ -380,7 +427,7 @@ impl Shared {
         }
     }
 
-    fn claim(&self) -> Result<Option<(Lease, JobRecord)>, Error> {
+    fn claim(self: &Arc<Self>) -> Result<Option<Arc<Attempt>>, Error> {
         let (kinds, clock) = (self.registry.kinds.clone(), Arc::clone(&self.clock));
         let Options {
             per_module,
@@ -388,8 +435,23 @@ impl Shared {
             backoff,
             ..
         } = self.options;
-        (self.store.database())
-            .write(move |tx| queue::claim_for(tx, &clock, backoff, lease, &kinds, per_module))
+        let _claiming = lock(&self.claiming);
+        // One that lost its lease is due again, but not before its handler here has ended.
+        let here: Vec<_> = lock(&self.running).iter().map(|a| a.lease.job()).collect();
+        let claimed = self.store.database().write(move |tx| {
+            queue::claim_for(tx, &clock, backoff, lease, &kinds, per_module, &here)
+        })?;
+        Ok(claimed.map(|(lease, job)| {
+            let attempt = Arc::new(Attempt {
+                progress: AtomicU8::new(job.progress),
+                job,
+                lease,
+                shared: Arc::clone(self),
+                stop: Flag::default(),
+            });
+            lock(&self.running).push(Arc::clone(&attempt));
+            attempt
+        }))
     }
 
     /// How long to sleep. What is due already but was not taken waits for another job to end, and
@@ -406,37 +468,34 @@ impl Shared {
     }
 
     fn refused(&self, error: &Error) -> Duration {
-        (self.options.on_error)(error);
+        self.report(error);
         AFTER_ERROR
     }
 
-    fn run(&self, lease: Lease, job: JobRecord) {
-        let attempt = Arc::new(Attempt {
-            progress: AtomicU8::new(job.progress),
-            job,
-            lease,
-            store: Arc::clone(&self.store),
-            clock: Arc::clone(&self.clock),
-            stop: Flag::default(),
-        });
-        lock(&self.running).push(Arc::clone(&attempt));
+    /// A thread must not end because this panics.
+    fn report(&self, error: &Error) {
+        let _ = catch_unwind(AssertUnwindSafe(|| (self.options.on_error)(error)));
+    }
+
+    fn run(&self, attempt: &Arc<Attempt>) {
+        let _running = Running(self, Arc::clone(attempt));
         // After it is in the list, so that one of the two sees the other.
         if self.stopping() {
             attempt.stop.set();
+            if let Err(error) = self.finish(attempt, Err(Failure::Stopped)) {
+                self.report(&error);
+            }
+            return;
         }
         let handler = self.registry.handler(&attempt.job);
         let result = handler.map_or(Err(Failure::Class(ErrorClass::Permanent)), |handler| {
-            catch_unwind(AssertUnwindSafe(|| handler(&attempt)))
+            catch_unwind(AssertUnwindSafe(|| handler(attempt)))
                 .unwrap_or(Err(Failure::Class(ErrorClass::Transient)))
         });
-        if let Err(error) = self.finish(&attempt, result) {
+        if let Err(error) = self.finish(attempt, result) {
             // The lease ends by itself, and then the job is tried again.
-            (self.options.on_error)(&error);
+            self.report(&error);
         }
-        lock(&self.running).retain(|other| !Arc::ptr_eq(other, &attempt));
-        self.ended.call();
-        // For jobs that depend on this one, or that its module had to wait with.
-        self.work.call();
     }
 
     fn finish(&self, attempt: &Attempt, result: Result<Done, Failure>) -> Result<(), Error> {
@@ -451,7 +510,7 @@ impl Shared {
                 });
                 match done {
                     Err(Error::LeaseLost) | Ok(()) => return done,
-                    Err(error) => (self.options.on_error)(&error),
+                    Err(error) => self.report(&error),
                 }
                 Failure::Class(ErrorClass::Transient)
             }
@@ -472,13 +531,14 @@ impl Shared {
         })
     }
 
-    /// Keeps the running jobs claimed, stores their progress, and tells them to stop.
+    /// Keeps the running jobs claimed, stores their progress, and tells them to stop. One that was
+    /// told to is not renewed any more, so that a handler that does not listen loses its job.
     fn renew_leases(&self) {
         let every = self.options.lease / 3;
         let mut next = Instant::now() + every;
         loop {
             let seen = self.ended.count();
-            if self.stopping() && lock(&self.running).is_empty() {
+            if self.stopping() {
                 return;
             }
             let wait = next.saturating_duration_since(Instant::now());
@@ -487,12 +547,13 @@ impl Shared {
                 continue;
             }
             next = Instant::now() + every;
-            let running = lock(&self.running).clone();
+            let mut running = lock(&self.running).clone();
+            running.retain(|attempt| !attempt.should_stop());
             if running.is_empty() {
                 continue;
             }
             if let Err(error) = self.renew(&running) {
-                (self.options.on_error)(&error);
+                self.report(&error);
             }
         }
     }
@@ -551,11 +612,21 @@ impl Shared {
     fn deliver(&self, name: &Arc<str>, handler: &Arc<Consumer>) -> Result<bool, Error> {
         let (name, handler) = (Arc::clone(name), Arc::clone(handler));
         let (clock, backoff) = (Arc::clone(&self.clock), self.options.backoff);
-        let found = self.store.database().write(move |tx| {
-            outbox::deliver_next(tx, &clock, backoff, &name, |connection, event| {
-                handler(connection, event)
-            })
+        let (found, enqueued) = self.store.database().write(move |tx| {
+            let enqueued = Cell::new(false);
+            let found = outbox::deliver_next(tx, &clock, backoff, &name, |connection, event| {
+                let delivery = Delivery {
+                    connection,
+                    clock: &clock,
+                    enqueued: &enqueued,
+                };
+                handler(&delivery, event)
+            })?;
+            Ok::<_, Error>((found.is_some(), enqueued.get()))
         })?;
-        Ok(found.is_some())
+        if enqueued {
+            self.work.call();
+        }
+        Ok(found)
     }
 }
