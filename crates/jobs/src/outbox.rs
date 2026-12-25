@@ -70,8 +70,8 @@ pub(crate) fn publish_within(
 ) -> Result<bool, Error> {
     let inserted = tx.execute(
         "INSERT INTO outbox (event_id, event_type, version, source_module, workspace_id,
-             payload_ref, occurred_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             payload_ref, occurred_at, published_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT (workspace_id, source_module, event_id) DO NOTHING",
         params![
             event.event_id,
@@ -81,6 +81,7 @@ pub(crate) fn publish_within(
             event.workspace_id,
             event.payload_ref,
             event.occurred_at,
+            clock.now_ms(),
         ],
     )?;
     if inserted == 0 {
