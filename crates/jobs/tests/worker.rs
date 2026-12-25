@@ -739,3 +739,38 @@ fn finished_jobs_are_removed_only_if_a_time_is_set() {
         assert!(workers.stop(LONG));
     }
 }
+
+/// More than one step has to go, although an event is always due.
+#[test]
+fn a_backlog_is_removed_while_events_keep_coming() {
+    let setup = real();
+    (setup.database)
+        .write(|tx| {
+            for i in 0..450 {
+                let job = NewJob {
+                    idempotency_key: format!("old {i}"),
+                    ..follow_up()
+                };
+                enqueue(tx, &SystemClock, &job)?;
+            }
+            tx.execute("UPDATE job SET state = 'completed'", [])?;
+            publish(tx, &SystemClock, &event("0"), &["echo"])
+        })
+        .unwrap();
+    let mut registry = Registry::default();
+    registry.consumer("echo", |delivery, received| {
+        let next = received.event_id.parse::<u64>().unwrap() + 1;
+        delivery.publish(&event(&next.to_string()), &["echo"])?;
+        Ok(())
+    });
+    let keep = Some(Duration::ZERO);
+    let workers = setup.start(registry, Options { keep, ..options() });
+    until(|| {
+        let left = setup.database.read(|connection| {
+            let count = "SELECT count(*) FROM job";
+            Ok::<_, Error>(connection.query_row(count, [], |row| row.get::<_, i64>(0))?)
+        });
+        (left.unwrap() == 0).then_some(())
+    });
+    assert!(workers.stop(LONG));
+}

@@ -608,13 +608,17 @@ impl Shared {
             if self.stopping() {
                 return;
             }
-            if !delivered {
-                if let Some(keep) = self.options.keep
-                    && Instant::now() >= purge_at
-                {
+            // One step at a time, so that neither events nor old work wait for the other.
+            let mut purged = false;
+            if let Some(keep) = self.options.keep
+                && Instant::now() >= purge_at
+            {
+                purged = self.purge(keep);
+                if !purged {
                     purge_at = Instant::now() + PURGE_EVERY;
-                    self.purge(keep);
                 }
+            }
+            if !delivered && !purged {
                 let next = self.store.database();
                 let next = next.read(|connection| outbox::next_due(connection, &names, now));
                 self.work.wait(seen, self.idle(next));
@@ -622,17 +626,18 @@ impl Shared {
         }
     }
 
-    fn purge(&self, keep: Duration) {
-        while !self.stopping() {
-            let clock = Arc::clone(&self.clock);
-            let removed =
-                (self.store.database()).write(move |tx| crate::purge(tx, &clock, keep, PURGE_STEP));
-            match removed {
-                Ok(0) => return,
-                Ok(_) => {}
-                Err(error) => return self.report(&error),
-            }
-        }
+    /// Whether there may be more to remove.
+    fn purge(&self, keep: Duration) -> bool {
+        let clock = Arc::clone(&self.clock);
+        let removed =
+            (self.store.database()).write(move |tx| crate::purge(tx, &clock, keep, PURGE_STEP));
+        removed.map_or_else(
+            |error| {
+                self.report(&error);
+                false
+            },
+            |removed| removed > 0,
+        )
     }
 
     fn deliver(&self, name: &Arc<str>, handler: &Arc<Consumer>) -> Result<bool, Error> {

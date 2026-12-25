@@ -59,6 +59,23 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 | `pnpm check`, `pnpm test` (at `d70c0aa`; frontend unchanged since) | clean, 5 passed |
 | Release build and `smoke.mjs` | passed |
 
+## Open pull requests, 2026-12-25 night session
+
+All are drafts, and none may be merged without the owner. "Reviewed" means by a separate AI agent.
+
+| Pull request | Content | State |
+|---|---|---|
+| [qne 17](https://github.com/kaiwen-technologies/qne/pull/17) | Module downloads, ADR-0011 | ready; waits only for the owner's decision on ADR-0011 |
+| [qne 18](https://github.com/kaiwen-technologies/qne/pull/18) | Job workers, ADR-0012 | reviewed, CI passed at `d1f28ad`; waits for the decision on ADR-0012 |
+| [qne 19](https://github.com/kaiwen-technologies/qne/pull/19) | Removing finished jobs, on top of 18 | reviewed; CI passed at `5777ef9`, later commits were tested locally only |
+| [qne 20](https://github.com/kaiwen-technologies/qne/pull/20) | Types of the module interface | reviewed; CI passed at `c49cf3d`, later commits were tested locally only |
+| [qne 21](https://github.com/kaiwen-technologies/qne/pull/21) | Trust vectors for rules beyond the schema | test code only; CI result not read; not reviewed |
+| [qore 3](https://github.com/kaiwen-technologies/qore/pull/3) | Host contract, ADR-0003 of Qore, on top of 2 | reviewed, CI passed at `91dcdbe`; waits for the decision on the ADR |
+| [registry 3](https://github.com/kaiwen-technologies/qne-registry/pull/3) | Release check like in the app, on top of 2 | reviewed, CI passed at `e3e9cda` |
+| [registry 4](https://github.com/kaiwen-technologies/qne-registry/pull/4) | SBOM and provenance, unsigned, on top of 3 | reviewed; CI passed at `a8971b1`, later commits were tested locally only |
+
+Next: push the later commits and read their CI; after 21 is merged, vendor its vectors in the registry.
+
 ## Owner decisions
 
 1. Recovery passphrase: required at profile creation or optional, and its minimum length.
@@ -66,4 +83,6 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 3. Branch and environment protection for private repositories (GitHub plan).
 4. The root signing key ceremony, before the app can install real modules.
 5. Public distribution of third-party community modules. Accepting ADR-0009 does not approve it.
-6. Later: license, model downloads.
+6. How long finished jobs and events are kept (ADR-0012 proposes 30 days).
+7. ADR-0011, ADR-0012 and Qore's ADR-0003.
+8. Later: license, model downloads.

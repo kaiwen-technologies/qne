@@ -5,7 +5,8 @@ mod support;
 use std::time::Duration;
 
 use qne_jobs::{
-    Backoff, Error, ErrorClass, JobId, NewJob, SCHEMA, cancel, claim, complete, enqueue, fail,
+    Backoff, Clock, Error, ErrorClass, JobId, NewJob, SCHEMA, SystemClock, cancel, claim, complete,
+    enqueue, fail,
     outbox::{dead_letters, publish},
     purge,
 };
@@ -186,7 +187,7 @@ fn a_large_backlog_is_removed_through_indexes() {
         .unwrap();
 }
 
-/// Events from before the change have no time of their own and count as old.
+/// Events from before the change have no time of their own and count from the upgrade.
 #[test]
 fn a_database_of_the_first_version_is_upgraded_with_its_content() {
     const FIRST: Schema = Schema {
@@ -213,8 +214,12 @@ fn a_database_of_the_first_version_is_upgraded_with_its_content() {
     let new = Database::open(&path, &key, &[SCHEMA]).unwrap();
     new.write(|tx| {
         assert_eq!(keys(tx), ["done", "queued"]);
-        assert_eq!(purge(tx, &FixedClock(31 * DAY), KEEP, 100)?, 2);
+        // The clock of this computer is far beyond the first of these times.
+        assert_eq!(purge(tx, &FixedClock(31 * DAY), KEEP, 100)?, 1);
         assert_eq!(keys(tx), ["queued"]);
+        let now = SystemClock.now_ms();
+        assert_eq!(purge(tx, &FixedClock(now + 29 * DAY), KEEP, 100)?, 0);
+        assert_eq!(purge(tx, &FixedClock(now + 31 * DAY), KEEP, 100)?, 1);
         let left: String = tx.query_row("SELECT event_id FROM outbox", [], |row| row.get(0))?;
         assert_eq!(left, "e2");
         Ok::<_, Error>(())
