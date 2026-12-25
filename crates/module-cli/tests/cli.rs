@@ -56,6 +56,24 @@ fn what_would_not_start_is_a_problem() {
         manifest(folder, |value| value["runtime"]["tier"] = json!("trusted"));
     });
     one(&report.problems, &["isolated"]);
+    let report = after(|folder| {
+        fs::rename(folder.join("ui/index.html"), folder.join("ui/index.htm")).unwrap();
+        manifest(folder, |value| {
+            value["runtime"]["entrypoint"] = json!("ui/index.htm")
+        });
+    });
+    one(&report.problems, &["entrypoint", ".html"]);
+    let report = after(|folder| {
+        manifest(folder, |value| {
+            value["platforms"] = json!(["windows-arm64"])
+        });
+    });
+    one(&report.problems, &["platforms"]);
+    let report = after(|folder| {
+        let file = fs::File::create(folder.join("ui/large.png")).unwrap();
+        file.set_len((64 << 20) + 1).unwrap();
+    });
+    one(&report.problems, &["ui/large.png", "64 MiB"]);
     let report = after(|folder| manifest(folder, |value| value["sdkRange"] = json!("^7")));
     one(&report.problems, &["sdkRange", "^7"]);
     let report = after(|folder| {

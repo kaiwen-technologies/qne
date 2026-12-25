@@ -89,7 +89,12 @@ pub fn blocked(page: &str) -> Vec<String> {
         // A link to click on is not loaded.
         let loads = match tag.name.as_str() {
             "script" | "img" | "iframe" | "audio" | "video" | "source" => value("src"),
-            "link" => value("href"),
+            "link" => {
+                let rel = value("rel").unwrap_or_default().to_ascii_lowercase();
+                let loaded = ["stylesheet", "icon", "preload", "modulepreload", "manifest"];
+                let loads = rel.split_ascii_whitespace().any(|r| loaded.contains(&r));
+                value("href").filter(|_| loads)
+            }
             _ => None,
         };
         if let Some(address) = loads.map(str::trim) {
@@ -101,11 +106,12 @@ pub fn blocked(page: &str) -> Vec<String> {
                 add(format!("{address}: files must be in the module"));
             }
         }
-        if matches!(
-            tag.name.as_str(),
-            "iframe" | "object" | "embed" | "base" | "form"
-        ) {
+        if matches!(tag.name.as_str(), "iframe" | "object" | "embed" | "base") {
             add(format!("<{}>", tag.name));
+        }
+        // Many forms only group what a script reads, and those work.
+        if tag.name == "form" && (value("action").is_some() || value("method").is_some()) {
+            add("sending a form: read it in a script".into());
         }
         // What is inside is not HTML.
         if matches!(tag.name.as_str(), "script" | "style" | "textarea" | "title") {
@@ -128,6 +134,7 @@ mod tests {
             <script type="module" src="main.js">if (a < b) { "<style>" }</script>
             <script type="application/json">{"a": "<style>"}</script>
             <img src=a.png alt="1 > 0"><input disabled/><br/>
+            <link rel="canonical" href="https://example.com"><form><button type="button"></form>
             <a href="https://example.com">1 < 2</a><p data-on="onclick=x">only online</p>"##;
         assert_eq!(blocked(page), [""; 0]);
     }
@@ -150,7 +157,8 @@ mod tests {
                 "//example.com/a.css",
             ),
             ("<iframe src='a.html'></iframe>", "<iframe>"),
-            ("<form><input></form>", "<form>"),
+            ("<form action=a.html><input></form>", "sending a form"),
+            ("<form method='post'></form>", "sending a form"),
             ("<title>x</title><script>x()</script>", "scripts inside"),
         ] {
             let found = blocked(page);

@@ -13,7 +13,9 @@ use std::{
 
 use qne_core::{
     ModuleId,
-    manifest::{Capability, Manifest, ManifestError, Runtime, content_type, is_safe_relative_path},
+    manifest::{
+        Capability, Manifest, ManifestError, Platform, Runtime, content_type, is_safe_relative_path,
+    },
 };
 use semver::Version;
 
@@ -28,6 +30,9 @@ const MAX_FILES: usize = 4096;
 
 /// Larger scripts and pages are not searched.
 const MAX_SEARCHED: u64 = 5 << 20;
+
+/// Qne does not install a package with a larger file.
+const MAX_FILE: u64 = 64 << 20;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
@@ -71,7 +76,13 @@ fn check_manifest(manifest: &Manifest, files: &BTreeMap<String, PathBuf>, report
     if !matches!(manifest.runtime, Runtime::Isolated { .. }) {
         problems.push("runtime.tier: Qne can run only \"isolated\" so far".into());
     }
+    if !manifest.platforms.contains(&Platform::WindowsX64) {
+        problems.push("platforms: Qne exists only for windows-x64 so far".into());
+    }
     let entrypoint = manifest.runtime.entrypoint();
+    if !content_type(entrypoint).is_some_and(|kind| kind.starts_with("text/html")) {
+        problems.push("runtime.entrypoint: must end in .html".into());
+    }
     if !files.contains_key(entrypoint) {
         problems.push(format!(
             "runtime.entrypoint: there is no {entrypoint} in {}",
@@ -153,6 +164,12 @@ fn check_files(manifest: &Manifest, files: &BTreeMap<String, PathBuf>, report: &
         ("qne.clipboard.writeText", Capability::ClipboardWrite),
     ];
     for (name, path) in files {
+        if fs::metadata(path).is_ok_and(|file| file.len() > MAX_FILE) {
+            (report.problems).push(format!(
+                "{name}: files may have up to {} MiB",
+                MAX_FILE >> 20
+            ));
+        }
         let Some(kind) = content_type(name) else {
             if name.starts_with("ui/") {
                 (report.notes).push(format!("{name}: Qne does not serve files of this type"));
