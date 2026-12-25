@@ -15,13 +15,17 @@ ADR-0005 keeps jobs and events in the profile database, but nothing runs them. T
 5. **Stopping is asked for, not forced.** A handler learns that it was cancelled, that its lease was lost or that Qne closes, and ends itself. When Qne closes, such a job is queued again without using up an attempt. From then on the lease is not renewed, so a handler that does not listen loses its job when the lease ends. It is left behind after a grace period.
 6. **One process never runs a job twice at once.** If a lease is lost while the handler still runs, for example after the computer slept, the job waits until that handler has ended.
 7. **A panic is a failed attempt.** It is tried again with backoff like any other error, and ends as failed.
-8. **Threads sleep until something is due**, at most 60 seconds because the clock can jump. Whoever changes jobs or events from outside calls `wake`.
+8. **What happens for every job or event does not read all of them.** Such queries name the index they need and fail without it. Some work still grows with what is open: enqueueing counts the open jobs of the module, up to the limit below; claiming passes over more urgent jobs that wait for another one or for their next attempt; and delivering passes over events that wait for their next attempt.
+9. **A module may have at most 10,000 jobs that have not ended**, failed ones included. Enqueueing more fails. A handler or consumer that wanted to is tried again after the longest delay, 5 minutes, without using up an attempt. Larger work belongs into fewer jobs with checkpoints.
+10. **Threads sleep until something is due**, at most 60 seconds because the clock can jump. Whoever changes jobs or events from outside calls `wake`.
 
 ## Consequences
 
 - A rule that depends on the owner's passphrase decision is not needed here: the workers take any open database.
 - A handler that never looks at `should_stop` keeps its thread and the profile open until it ends or the process does. If its lease was lost, the limit per module no longer counts it. Rust cannot end a thread from outside.
 - A consumer of events runs on the database's writer thread and holds up all writes meanwhile (ADR-0005). It can enqueue a job for anything slow.
+- A full disk uses up attempts like any other error. When they are gone the job is failed, and the user can resume it.
+- Events for a consumer that never comes back, such as one of a removed module, wait for ever. There is no rule yet for what removing a module does to its jobs and events.
 - Limits for CPU, battery and metered connections do not exist yet. They need a resource governor.
 - `purge` removes completed and cancelled jobs, and events that every consumer has had, after a time that the app sets (`Options::keep`). Failed jobs and dead letters stay, because the user can resume them. **How long is not decided**, so by default nothing is removed. The keys of removed work are free again: a request or event repeated later than that runs again. Proposal for the owner: 30 days.
 

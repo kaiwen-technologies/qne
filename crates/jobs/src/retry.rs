@@ -10,6 +10,9 @@ pub enum ErrorClass {
     Network,
     /// Waits for the user to authorize again.
     Auth,
+    /// The module has [too many jobs](crate::MAX_OPEN_JOBS). Tried again after the longest delay
+    /// without using up an attempt, because waiting is all it takes.
+    Full,
     /// Not retried.
     Permanent,
 }
@@ -20,6 +23,7 @@ impl ErrorClass {
             Self::Transient => "transient",
             Self::Network => "network",
             Self::Auth => "auth",
+            Self::Full => "full",
             Self::Permanent => "permanent",
         }
     }
@@ -32,8 +36,11 @@ impl From<rusqlite::Error> for ErrorClass {
 }
 
 impl From<crate::Error> for ErrorClass {
-    fn from(_: crate::Error) -> Self {
-        Self::Transient
+    fn from(error: crate::Error) -> Self {
+        match error {
+            crate::Error::TooMany => Self::Full,
+            _ => Self::Transient,
+        }
     }
 }
 
