@@ -1,6 +1,6 @@
 # ADR-0010: Keeping the user's network choices
 
-Status: Proposed.
+Status: Accepted. Accepted by the owner on 2026-12-25, including the unencrypted file and the choice belonging to the Windows account.
 
 ## Context
 
