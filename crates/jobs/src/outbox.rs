@@ -154,15 +154,11 @@ pub fn deliver_next(
         Err(_) => drop(savepoint),
     }
 
-    let attempts = attempts + u32::from(outcome != Err(ErrorClass::Full));
+    let attempts = attempts + 1;
     let (delivery, state, next_attempt_at) = match outcome {
         Ok(()) => (Delivery::Done, "done", now),
-        Err(ErrorClass::Full) => {
-            let delay = millis(backoff.cap.as_millis());
-            (Delivery::Retry, "pending", now.saturating_add(delay))
-        }
         Err(class) if class != ErrorClass::Permanent && attempts < MAX_ATTEMPTS => {
-            let delay = millis(backoff.delay(attempts).as_millis());
+            let delay = millis(backoff.delay_after(class, attempts).as_millis());
             (Delivery::Retry, "pending", now.saturating_add(delay))
         }
         Err(_) => (Delivery::Dead, "dead", now),
