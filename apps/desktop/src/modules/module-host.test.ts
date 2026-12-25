@@ -1,0 +1,192 @@
+import type { Qne, QneContext, QneErrorCode } from "@qne/module-sdk";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import cargo from "../../../../Cargo.toml?raw";
+import sdk from "../../../../packages/module-sdk/package.json";
+import api from "../../src-tauri/src/module_api.rs?raw";
+import script from "../../src-tauri/src/module_host.js?raw";
+import network from "../../src-tauri/src/network.rs?raw";
+
+const HOST = "http://qne-module.1.test";
+
+/** Runs the script like a module's frame does, and plays the shell on the other end of the port. */
+function open() {
+  const sent: { id: number; name: string; args: unknown }[] = [];
+  const parent = {};
+  const port = {
+    pongs: 0,
+    onmessage: (_: { data: string }) => {},
+    postMessage(text: string) {
+      if (text === "pong") port.pongs++;
+      else sent.push(JSON.parse(text));
+    },
+  };
+  let receive = (_: unknown) => {};
+  const listen = (_: "message", listener: typeof receive) => {
+    receive = listener;
+  };
+  const frame = {} as { qne: Qne };
+  const run = new Function("window", "location", "parent", "addEventListener", script);
+  run(frame, new URL(HOST), parent, listen);
+  const stopImmediatePropagation = vi.fn();
+  const connect = (source: unknown = parent) =>
+    receive({ source, data: "qne:connect", ports: [port], stopImmediatePropagation });
+  const answer = (value: unknown) => port.onmessage({ data: JSON.stringify(value) });
+  return { qne: frame.qne, port, sent, connect, answer, stopImmediatePropagation };
+}
+
+const colors = { background: "#000", focus: "#fff" };
+const dark = { context: { theme: "dark", language: "tr", colors } };
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+test("the interface has exactly what the types say", () => {
+  const { qne } = open();
+  // The compiler refuses this if a name is missing or too many.
+  const names: Record<keyof Qne, string> = {
+    ready: "object",
+    context: "undefined",
+    onContext: "function",
+    fetch: "function",
+    clipboard: "object",
+  };
+  const clipboard: Record<keyof Qne["clipboard"], string> = { writeText: "function" };
+  const kinds = (value: object) =>
+    Object.fromEntries(Object.entries(value).map(([name, member]) => [name, typeof member]));
+  expect(kinds(qne)).toEqual(names);
+  expect(kinds(qne.clipboard)).toEqual(clipboard);
+  expect(qne.ready).toBeInstanceOf(Promise);
+  expect(Object.isFrozen(qne) && Object.isFrozen(qne.clipboard)).toBe(true);
+});
+
+test("the types name every error that the host and the script can give", () => {
+  const known: Record<QneErrorCode, true> = {
+    denied: true,
+    inactive: true,
+    invalid: true,
+    busy: true,
+    "too-long": true,
+    unknown: true,
+    failed: true,
+  };
+  // How the host writes them: Err("x"), ok_or("x"), map_err(|_| "x"), and Failure::code.
+  const calls = api.split("#[cfg(test)]")[0] ?? "";
+  const failures = /fn code\(self\)[\s\S]*?\n {4}}/.exec(network)?.[0] ?? "";
+  const given = [
+    ...calls.matchAll(/(?:Err\(|ok_or\(|\|_\| )"([a-z-]+)"/g),
+    ...failures.matchAll(/=> "([a-z-]+)"/g),
+    ...script.matchAll(/failure\("([a-z-]+)"\)/g),
+  ].map((match) => match[1]);
+  // This one never reaches the module: it is closed.
+  const codes = new Set(given.filter((code) => code !== "malformed"));
+  expect([...codes].sort()).toEqual(Object.keys(known).sort());
+});
+
+test("the version is the one that manifests are compared with", () => {
+  const version = /\[workspace\.package\][^[]*?\nversion = "([^"]+)"/.exec(cargo)?.[1];
+  expect(version).toBeDefined();
+  expect(sdk.version).toBe(version);
+});
+
+test("the page looks like Qne, and listeners hear of changes", async () => {
+  const { qne, connect, answer, stopImmediatePropagation } = open();
+  const heard: QneContext[] = [];
+  const end = qne.onContext((context) => heard.push(context));
+  connect();
+  expect(stopImmediatePropagation).toHaveBeenCalled();
+  answer(dark);
+  await expect(qne.ready).resolves.toEqual({ theme: "dark", language: "tr" });
+  const root = document.documentElement;
+  expect([root.lang, root.dataset.theme]).toEqual(["tr", "dark"]);
+  expect(root.style.getPropertyValue("--qne-focus")).toBe("#fff");
+  end();
+  answer({ context: { theme: "light", language: "en", colors } });
+  expect(heard).toEqual([{ theme: "dark", language: "tr" }]);
+  expect(qne.context).toEqual({ theme: "light", language: "en" });
+});
+
+test("only the parent window can connect", () => {
+  const { qne, sent, connect } = open();
+  void qne.fetch("https://a.example/");
+  connect({});
+  expect(sent).toEqual([]);
+  connect();
+  expect(sent).toHaveLength(1);
+});
+
+test("answers find their call, in any order", async () => {
+  const { qne, port, sent, connect, answer } = open();
+  const first = qne.fetch(new URL("https://a.example/x"), { method: "post", body: "hi" });
+  const second = qne.fetch("https://a.example/y", { headers: { Accept: "text/plain" } });
+  const third = qne.fetch("https://a.example/z");
+  connect();
+  expect(sent.map(({ name, args }) => [name, args])).toEqual([
+    ["network.fetch", { url: "https://a.example/x", method: "POST", headers: {}, body: "hi" }],
+    [
+      "network.fetch",
+      { url: "https://a.example/y", method: "GET", headers: { accept: "text/plain" } },
+    ],
+    ["network.fetch", { url: "https://a.example/z", method: "GET", headers: {} }],
+  ]);
+  const [a, b, c] = sent.map(({ id }) => id);
+  answer({ id: b, error: "busy" });
+  answer({ id: 99, error: "failed" });
+  answer({ id: c, result: { status: 204, headers: {}, body: "" } });
+  answer({ id: a, result: { status: 404, headers: { "x-a": "1" }, body: "gone" } });
+  await expect(second).rejects.toMatchObject({ code: "busy" });
+  const response = await first;
+  expect([response.status, response.headers.get("x-a"), await response.text()]).toEqual([
+    404,
+    "1",
+    "gone",
+  ]);
+  expect((await third).status).toBe(204);
+  port.onmessage({ data: "ping" });
+  expect(port.pongs).toBe(1);
+});
+
+/** The shell closes a module that sends more than 20 messages in two seconds. */
+test("a burst of calls is spread, and one that is too long never leaves", async () => {
+  const { qne, sent, connect } = open();
+  connect();
+  const long = qne.clipboard.writeText("x".repeat(64 * 1024));
+  await expect(long).rejects.toMatchObject({ code: "too-long" });
+  for (let i = 0; i < 25; i++) void qne.fetch(`https://a.example/${i}`);
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(sent).toHaveLength(10);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sent).toHaveLength(20);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(sent).toHaveLength(25);
+  expect(sent.map(({ id }) => id)).toEqual([...sent.map(({ id }) => id)].sort((x, y) => x - y));
+});
+
+test("the clipboard is tried again while a click may still be on its way, but not for ever", async () => {
+  const { qne, sent, connect, answer } = open();
+  connect();
+  const inactive = () => answer({ id: sent.at(-1)?.id, error: "inactive" });
+  const written = qne.clipboard.writeText("half \ud800");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sent[0]?.args).toEqual({ text: "half \ufffd" });
+  inactive();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(sent).toHaveLength(2);
+  answer({ id: sent[1]?.id, result: null });
+  await expect(written).resolves.toBeNull();
+
+  const refused = qne.clipboard.writeText("a");
+  const outcome = expect(refused).rejects.toMatchObject({ code: "inactive" });
+  for (let i = 0; i < 15; i++) {
+    await vi.advanceTimersByTimeAsync(0);
+    inactive();
+    await vi.advanceTimersByTimeAsync(400);
+  }
+  await outcome;
+  expect(sent).toHaveLength(2 + 15);
+
+  const denied = qne.clipboard.writeText("a");
+  await vi.advanceTimersByTimeAsync(0);
+  answer({ id: sent.at(-1)?.id, error: "denied" });
+  await expect(denied).rejects.toMatchObject({ code: "denied" });
+});
