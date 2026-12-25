@@ -38,7 +38,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G03 | in progress | [Package trust report](../reports/validation/package-trust-2026-12-24.md), [ADR-0006](../adr/0006-package-trust-and-install.md) | The final AI recheck found nothing that blocks merging; a module whose data hook keeps failing in `discard` or `list` has no way out; a signed way to lift a revocation; fuzzing, power loss, concurrent processes |
 | G04 | in progress | Registry pull request 2: validators and a separate signing step | Upload, SBOM and provenance; the plan may not enforce branch and environment protection |
 | G05 | in progress | Both sample modules packed by the registry install in the package manager; a tampered one is refused | Module SDK; Store display fields missing from the catalog contract |
-| G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Review of the worker loop (ADR-0012); job purge; fencing of external effects is left to handlers |
+| G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Review of the worker loop (ADR-0012); how long finished jobs are kept; fencing of external effects is left to handlers |
 | G07 | in progress | Process-tree meter and first numbers in the isolation and WP-01 reports | Clean-machine baseline, soak and scale runs. The 100 MB background target is at risk: 5 modules used 130 MB |
 | G08 | in progress | Qore pull request 2: rule-based results only | Four low-risk wrong executions in 665 author commands; larger corpus; embedding accuracy is blocked on model approval |
 | G09 | blocked | - | Model download approval |

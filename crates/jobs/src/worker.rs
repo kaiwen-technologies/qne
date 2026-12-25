@@ -27,6 +27,9 @@ use crate::{
 
 /// Even with nothing due, because the clock can jump.
 const MAX_IDLE: Duration = Duration::from_secs(60);
+const PURGE_EVERY: Duration = Duration::from_secs(3600);
+/// Per transaction, so that others get their turn at writing.
+const PURGE_STEP: u32 = 200;
 /// After the database refused something.
 const AFTER_ERROR: Duration = Duration::from_secs(5);
 
@@ -57,6 +60,8 @@ pub struct Options {
     /// How long a job stays claimed after its process died. Renewed three times in that time.
     pub lease: Duration,
     pub backoff: Backoff,
+    /// How long finished jobs and events are kept, see [`crate::purge`]. `None` keeps them for ever.
+    pub keep: Option<Duration>,
     /// Told what went wrong with the database. Never contains user data.
     pub on_error: Arc<dyn Fn(&Error) + Send + Sync>,
 }
@@ -68,6 +73,7 @@ impl Default for Options {
             per_module: 2,
             lease: Duration::from_secs(60),
             backoff: Backoff::default(),
+            keep: None,
             on_error: Arc::new(|error| eprintln!("jobs: {error}")),
         }
     }
@@ -582,6 +588,7 @@ impl Shared {
         let names: Vec<_> = (self.registry.consumers.iter())
             .map(|(name, _)| name.to_string())
             .collect();
+        let mut purge_at = Instant::now();
         loop {
             let seen = self.work.count();
             let now = self.clock.now_ms();
@@ -602,9 +609,28 @@ impl Shared {
                 return;
             }
             if !delivered {
+                if let Some(keep) = self.options.keep
+                    && Instant::now() >= purge_at
+                {
+                    purge_at = Instant::now() + PURGE_EVERY;
+                    self.purge(keep);
+                }
                 let next = self.store.database();
                 let next = next.read(|connection| outbox::next_due(connection, &names, now));
                 self.work.wait(seen, self.idle(next));
+            }
+        }
+    }
+
+    fn purge(&self, keep: Duration) {
+        while !self.stopping() {
+            let clock = Arc::clone(&self.clock);
+            let removed =
+                (self.store.database()).write(move |tx| crate::purge(tx, &clock, keep, PURGE_STEP));
+            match removed {
+                Ok(0) => return,
+                Ok(_) => {}
+                Err(error) => return self.report(&error),
             }
         }
     }

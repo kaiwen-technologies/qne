@@ -711,3 +711,31 @@ fn a_consumer_starts_a_job_and_events_without_a_consumer_wait() {
     });
     assert_eq!(waiting.unwrap(), ["goalb0"]);
 }
+
+#[test]
+fn finished_jobs_are_removed_only_if_a_time_is_set() {
+    for keep in [None, Some(Duration::ZERO)] {
+        let setup = real();
+        let mut registry = Registry::default();
+        registry.job(MODULE, "upload", |_| Ok(Done::default()));
+        let id = setup.add(MODULE, "upload", "a");
+        let workers = setup.start(registry, options());
+        setup.reaches(id, JobState::Completed);
+        assert!(workers.stop(LONG));
+
+        let workers = setup.start(Registry::default(), Options { keep, ..options() });
+        let gone = || {
+            setup
+                .database
+                .read(|connection| get(connection, id))
+                .is_err()
+        };
+        if keep.is_some() {
+            until(|| gone().then_some(()));
+        } else {
+            thread::sleep(Duration::from_millis(100));
+            assert!(!gone());
+        }
+        assert!(workers.stop(LONG));
+    }
+}
