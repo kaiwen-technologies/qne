@@ -774,3 +774,96 @@ fn a_backlog_is_removed_while_events_keep_coming() {
     });
     assert!(workers.stop(LONG));
 }
+
+/// Jobs are looked up one kind at a time, and that must not show.
+#[test]
+fn the_order_holds_across_kinds_of_jobs() {
+    let setup = setup(Arc::new(ManualClock::default()));
+    let kinds = ["a", "b", "c"];
+    // The most urgent first, then the one that came first.
+    let expected = ["3 c", "3 a", "2 b", "1 a", "1 c", "0 b"];
+    for name in ["1 a", "0 b", "3 c", "1 c", "2 b", "3 a"] {
+        let (priority, kind) = name.split_once(' ').unwrap();
+        let job = NewJob {
+            job_type: kind.into(),
+            priority: priority.parse().unwrap(),
+            payload_ref: name.into(),
+            idempotency_key: name.into(),
+            ..follow_up()
+        };
+        let clock = Arc::clone(&setup.clock);
+        (setup.database)
+            .write(move |tx| enqueue(tx, &clock, &job))
+            .unwrap();
+    }
+    let mut registry = Registry::default();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    for kind in kinds {
+        let order = Arc::clone(&order);
+        registry.job(MODULE, kind, move |attempt| {
+            order
+                .lock()
+                .unwrap()
+                .push(attempt.job().payload_ref.clone());
+            Ok(Done::default())
+        });
+    }
+    let threads = 1;
+    let workers = setup.start(
+        registry,
+        Options {
+            threads,
+            ..options()
+        },
+    );
+    until(|| (order.lock().unwrap().len() == expected.len()).then_some(()));
+    assert!(workers.stop(LONG));
+    assert_eq!(*order.lock().unwrap(), expected);
+}
+
+/// The limit is on the file of this database only; the disk is not touched.
+#[test]
+fn a_full_disk_loses_nothing_and_work_goes_on_when_there_is_room() {
+    let setup = real();
+    (setup.database)
+        .write(|tx| {
+            tx.execute_batch("CREATE TABLE big (value BLOB NOT NULL) STRICT;")?;
+            let pages: i64 = tx.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+            tx.query_row(
+                &format!("PRAGMA max_page_count = {}", pages + 20),
+                [],
+                |_| Ok(()),
+            )?;
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+    let mut registry = Registry::default();
+    registry.job(MODULE, "upload", |_| {
+        Ok(Done::with(|tx| {
+            tx.execute("INSERT INTO effect VALUES ('half', 'x')", [])?;
+            tx.execute("INSERT INTO big VALUES (zeroblob(1000000))", [])?;
+            Ok(())
+        }))
+    });
+    let id = setup.add(MODULE, "upload", "a");
+    // As often as it takes.
+    (setup.database)
+        .write(|tx| Ok::<_, Error>(tx.execute("UPDATE job SET max_attempts = 1000000", [])?))
+        .unwrap();
+    let workers = setup.start(registry, options());
+    until(|| (setup.errors.lock().unwrap().len() >= 3).then_some(()));
+    assert_ne!(setup.job(id).state, JobState::Completed);
+    assert_eq!(effects(&setup.database, "half"), 0, "all or nothing");
+    (setup.database)
+        .write(|tx| {
+            tx.query_row("PRAGMA max_page_count = 1000000", [], |_| Ok(()))?;
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+    setup.reaches(id, JobState::Completed);
+    assert_eq!(effects(&setup.database, "half"), 1);
+    assert!(workers.stop(LONG));
+    for error in setup.errors.lock().unwrap().drain(..) {
+        assert!(error.contains("full"), "{error}");
+    }
+}

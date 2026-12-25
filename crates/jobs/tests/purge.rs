@@ -199,10 +199,12 @@ fn a_database_of_the_first_version_is_upgraded_with_its_content() {
     let key = DatabaseKey::generate().unwrap();
     let old = Database::create(&path, &key, &[FIRST]).unwrap();
     old.write(|tx| {
-        add(tx, 0, "done", vec![]);
-        add(tx, 0, "queued", vec![]);
+        // By hand, because the code of today needs the schema of today.
         tx.execute_batch(
-            "UPDATE job SET state = 'completed' WHERE idempotency_key = 'done';
+            "INSERT INTO job (job_type, owner_module, workspace_id, payload_ref, state, priority,
+                 max_attempts, next_attempt_at, idempotency_key, created_at, updated_at)
+             VALUES ('t', 'm', 'w', 'r', 'completed', 0, 1, 0, 'done', 0, 0),
+                 ('t', 'm', 'w', 'r', 'queued', 0, 1, 0, 'queued', 0, 0);
              INSERT INTO outbox VALUES ('e1', 't', 1, 'm', 'w', 'r', 5), ('e2', 't', 1, 'm', 'w', 'r', 5);
              INSERT INTO inbox VALUES ('habit', 'w', 'm', 'e1', 'done', 1, 5, NULL),
                  ('habit', 'w', 'm', 'e2', 'pending', 0, 5, NULL);",
@@ -225,4 +227,40 @@ fn a_database_of_the_first_version_is_upgraded_with_its_content() {
         Ok::<_, Error>(())
     })
     .unwrap();
+}
+
+/// This is the price of removing anything, and why the time is a decision of the owner: for as long
+/// as finished work is kept, a repeated request or event does nothing, and after that it runs again.
+#[test]
+fn what_was_removed_can_run_again() {
+    let (_dir, database) = database();
+    let repeat = |now: i64| {
+        let job = database
+            .write(move |tx| {
+                publish(tx, &FixedClock(now), &event("walk"), &["habit"])?;
+                Ok::<_, Error>(add(tx, now, "walk", vec![]))
+            })
+            .unwrap();
+        deliver(&database, now, "habit", Ok(()));
+        job
+    };
+    let purge_at = |now: i64| {
+        (database)
+            .write(move |tx| purge(tx, &FixedClock(now), KEEP, 100))
+            .unwrap()
+    };
+    let first = repeat(0);
+    let ran = database.write(|tx| Ok::<_, Error>(run(tx, 0, Ok(()))));
+    assert_eq!(ran.unwrap(), first);
+
+    purge_at(30 * DAY - 1);
+    assert_eq!(repeat(30 * DAY - 1), first);
+    assert_eq!(effects(&database, "habit"), 1);
+
+    assert_eq!(purge_at(30 * DAY), 2);
+    let second = repeat(30 * DAY);
+    assert_ne!(second, first);
+    let ran = database.write(|tx| Ok::<_, Error>(run(tx, 30 * DAY, Ok(()))));
+    assert_eq!(ran.unwrap(), second);
+    assert_eq!(effects(&database, "habit"), 2);
 }
