@@ -26,8 +26,10 @@ export function Library({
   onNetwork: (module: Module) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const { overview, busy: running, progress, message, load, forget, change } = library;
+  const { overview, busy: running, message, load, forget, change } = library;
   const busy = running !== undefined;
+  // Gone together with the end of the download, so that the focus on Stop counts as lost.
+  const progress = running === "loading" ? library.progress : null;
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {

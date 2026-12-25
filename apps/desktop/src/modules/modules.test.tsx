@@ -326,8 +326,10 @@ test("a download shows how far it is, goes on elsewhere, and can be stopped", as
   expect(screen.getByRole("progressbar")).toBeInTheDocument();
   expect(sent("install_module")).toHaveLength(1);
 
+  screen.getByRole("button", { name: "Stop" }).focus();
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   await settle();
+  expect(screen.getByRole("heading", { name: "Installed modules" })).toHaveFocus();
   expect(screen.getByRole("status")).toHaveTextContent("Stopped");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();

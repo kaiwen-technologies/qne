@@ -419,7 +419,7 @@ const scenarios = {
       await until("the window is new", async () => {
         await shell.send("Page.reload");
         await sleep(500);
-        return shell.evaluate("!globalThis.before");
+        return shell.evaluate("!globalThis.before").catch(() => false);
       });
       await press("Stop");
       await until("it has stopped", async () => !(await has("Stop")));
