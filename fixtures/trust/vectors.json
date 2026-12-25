@@ -945,7 +945,7 @@
     },
     {
       "expect": "malformed",
-      "name": "two spaces are not a range",
+      "name": "a space is no comma in a range",
       "now": "2026-12-24T00:00:00Z",
       "steps": [
         {
