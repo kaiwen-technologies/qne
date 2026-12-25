@@ -302,7 +302,7 @@ fn regenerate() {
             "root-version",
         ),
         case(
-            "two spaces are not a range",
+            "a space is no comma in a range",
             &trusted,
             release(&|r| r["sdkRange"] = json!(">=0.1.0 <2.0.0")),
             "malformed",
