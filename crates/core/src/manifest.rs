@@ -366,6 +366,22 @@ pub fn is_safe_relative_path(path: &str) -> bool {
         })
 }
 
+/// The type that Qne serves a module's file with. It serves no other files.
+pub fn content_type(path: &str) -> Option<&'static str> {
+    Some(match path.rsplit_once('.')?.1 {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "woff2" => "font/woff2",
+        _ => return None,
+    })
+}
+
 /// A plain DNS name: no wildcard, port, IP address or local name.
 fn is_exact_host(host: &str) -> bool {
     let labels: Vec<_> = host.split('.').collect();
