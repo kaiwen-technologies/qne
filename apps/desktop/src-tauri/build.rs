@@ -8,6 +8,8 @@ fn main() {
         "call_module_api",
         "network_access",
         "allow_network",
+        "download_progress",
+        "cancel_download",
         "check_updates",
         "install_module",
         "keep_update",
