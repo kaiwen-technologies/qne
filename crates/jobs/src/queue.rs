@@ -71,6 +71,15 @@ impl Lease {
 /// enqueued. While that one is still being cancelled, this fails with
 /// [`Error::CancelPending`]: it will not do the work, and it has not released the key.
 pub fn enqueue(tx: &Transaction<'_>, clock: &impl Clock, job: &NewJob) -> Result<JobId, Error> {
+    enqueue_within(tx, clock, job)
+}
+
+/// `tx` has to be inside a transaction; a savepoint counts.
+pub(crate) fn enqueue_within(
+    tx: &Connection,
+    clock: &impl Clock,
+    job: &NewJob,
+) -> Result<JobId, Error> {
     // So that a job doomed by a cancelled dependency no longer holds its key.
     cancel_dependents(tx, clock.now_ms())?;
     let existing = tx
@@ -118,6 +127,22 @@ pub fn enqueue(tx: &Transaction<'_>, clock: &impl Clock, job: &NewJob) -> Result
     Ok(JobId(id))
 }
 
+/// The jobs that one handler runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Kind {
+    pub owner_module: String,
+    pub job_type: String,
+}
+
+/// `AND (owner_module, job_type) IN (...)` with parameters from number `first`.
+fn only(kinds: &[Kind], first: usize) -> String {
+    let rows: Vec<_> = (0..kinds.len())
+        .map(|i| format!("(?{}, ?{})", first + 2 * i, first + 2 * i + 1))
+        .collect();
+    let rows = rows.join(", ");
+    format!("AND (owner_module, job_type) IN (VALUES {rows})")
+}
+
 /// Leases the most urgent due job whose dependencies have completed. Expired leases are
 /// recovered first, and jobs that depend on a cancelled job are cancelled.
 pub fn claim(
@@ -126,19 +151,90 @@ pub fn claim(
     backoff: Backoff,
     lease: Duration,
 ) -> Result<Option<(Lease, JobRecord)>, Error> {
+    claim_where(tx, clock, backoff, lease, "", &[])
+}
+
+/// [`claim`] for jobs of these kinds only, leaving out modules that already run `per_module` jobs
+/// and the jobs in `except`.
+pub(crate) fn claim_for(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    backoff: Backoff,
+    lease: Duration,
+    kinds: &[Kind],
+    per_module: usize,
+    except: &[JobId],
+) -> Result<Option<(Lease, JobRecord)>, Error> {
+    if kinds.is_empty() {
+        return Ok(None);
+    }
+    let per_module = i64::try_from(per_module.max(1)).unwrap_or(i64::MAX);
+    let mut values: Vec<&dyn rusqlite::ToSql> = vec![&per_module];
+    for kind in kinds {
+        values.extend::<[&dyn rusqlite::ToSql; 2]>([&kind.owner_module, &kind.job_type]);
+    }
+    let only = only(kinds, 3);
+    let except: Vec<_> = except.iter().map(|id| id.0.to_string()).collect();
+    let except = except.join(", ");
+    let condition = format!(
+        "{only} AND id NOT IN ({except}) AND (SELECT count(*) FROM job r
+             WHERE r.state = 'running' AND r.owner_module = job.owner_module) < ?2"
+    );
+    claim_where(tx, clock, backoff, lease, &condition, &values)
+}
+
+/// When a job of these kinds becomes due or a lease expires, after `now`.
+pub(crate) fn next_due(
+    connection: &Connection,
+    kinds: &[Kind],
+    now: i64,
+) -> Result<Option<i64>, Error> {
+    if kinds.is_empty() {
+        return Ok(None);
+    }
+    let mut values: Vec<&dyn rusqlite::ToSql> = vec![&now];
+    for kind in kinds {
+        values.extend::<[&dyn rusqlite::ToSql; 2]>([&kind.owner_module, &kind.job_type]);
+    }
+    let sql = format!(
+        "SELECT min(at) FROM (
+             SELECT next_attempt_at AS at FROM job
+             WHERE state IN ('queued', 'retry_scheduled') {}
+             UNION ALL
+             SELECT lease_expires_at FROM job WHERE state = 'running')
+         WHERE at > ?1",
+        only(kinds, 2)
+    );
+    Ok(connection.query_row(&sql, values.as_slice(), |row| row.get(0))?)
+}
+
+/// `condition` starts with `AND`; its `values` start at `?2`.
+fn claim_where(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    backoff: Backoff,
+    lease: Duration,
+    condition: &str,
+    values: &[&dyn rusqlite::ToSql],
+) -> Result<Option<(Lease, JobRecord)>, Error> {
     recover_expired(tx, clock, backoff)?;
     let now = clock.now_ms();
     cancel_dependents(tx, now)?;
+    let mut all: Vec<&dyn rusqlite::ToSql> = vec![&now];
+    all.extend_from_slice(values);
     let due = tx
         .query_row(
-            "SELECT id FROM job
+            &format!(
+                "SELECT id FROM job
              WHERE state IN ('queued', 'retry_scheduled') AND next_attempt_at <= ?1
                AND NOT EXISTS (
                    SELECT 1 FROM job_dependency d JOIN job p ON p.id = d.depends_on
                    WHERE d.job_id = job.id AND p.state <> 'completed')
+               {condition}
              ORDER BY priority DESC, next_attempt_at, id
-             LIMIT 1",
-            [now],
+             LIMIT 1"
+            ),
+            all.as_slice(),
             |row| row.get(0),
         )
         .optional()?;
@@ -161,7 +257,7 @@ pub fn claim(
 }
 
 /// Cancels every waiting job that depends, directly or through others, on a cancelled one.
-fn cancel_dependents(tx: &Transaction<'_>, now: i64) -> Result<(), Error> {
+fn cancel_dependents(tx: &Connection, now: i64) -> Result<(), Error> {
     let cancel = "UPDATE job SET state = 'cancelled', error_class = 'dependency_cancelled',
              updated_at = ?1
          WHERE state NOT IN ('running', 'completed', 'cancelled') AND EXISTS (
@@ -208,6 +304,24 @@ pub fn complete(tx: &Transaction<'_>, clock: &impl Clock, lease: &Lease) -> Resu
         clock,
         lease,
         "state = 'completed', progress = 100, lease_expires_at = NULL",
+        params![],
+    )
+}
+
+/// Fails with [`Error::LeaseLost`] unless the job still belongs to this lease.
+pub(crate) fn check(tx: &Transaction<'_>, clock: &impl Clock, lease: &Lease) -> Result<(), Error> {
+    held(tx, clock, lease, "state = state", params![])
+}
+
+/// Gives a job back that was stopped but did not fail. The attempt does not count. A job that is
+/// being cancelled ends here.
+pub fn release(tx: &Transaction<'_>, clock: &impl Clock, lease: &Lease) -> Result<(), Error> {
+    held(
+        tx,
+        clock,
+        lease,
+        "state = CASE cancel_requested WHEN 0 THEN 'queued' ELSE 'cancelled' END,
+         attempt = max(attempt - 1, 0), next_attempt_at = ?3, lease_expires_at = NULL",
         params![],
     )
 }

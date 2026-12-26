@@ -58,6 +58,16 @@ pub fn publish(
     event: &Event,
     consumers: &[&str],
 ) -> Result<bool, Error> {
+    publish_within(tx, clock, event, consumers)
+}
+
+/// `tx` has to be inside a transaction; a savepoint counts.
+pub(crate) fn publish_within(
+    tx: &Connection,
+    clock: &impl Clock,
+    event: &Event,
+    consumers: &[&str],
+) -> Result<bool, Error> {
     let inserted = tx.execute(
         "INSERT INTO outbox (event_id, event_type, version, source_module, workspace_id,
              payload_ref, occurred_at)
@@ -171,6 +181,24 @@ pub fn deliver_next(
         event_id: event.event_id,
     };
     Ok(Some((key, delivery)))
+}
+
+/// When a delivery to one of `consumers` becomes due, after `now`.
+pub(crate) fn next_due(
+    connection: &Connection,
+    consumers: &[String],
+    now: i64,
+) -> Result<Option<i64>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT min(next_attempt_at) FROM inbox
+         WHERE consumer = ?1 AND state = 'pending' AND next_attempt_at > ?2",
+    )?;
+    let mut first: Option<i64> = None;
+    for consumer in consumers {
+        let next: Option<i64> = statement.query_row(params![consumer, now], |row| row.get(0))?;
+        first = [first, next].into_iter().flatten().min();
+    }
+    Ok(first)
 }
 
 pub fn dead_letters(connection: &Connection) -> Result<Vec<DeadLetter>, Error> {
