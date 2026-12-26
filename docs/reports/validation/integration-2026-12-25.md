@@ -1,6 +1,6 @@
 # Integration of the open pull requests, 2026-12-25
 
-**Everything here is local.** `main` was not touched, nothing was pushed or merged, and no CI has run on the candidates or on the branches marked "local".
+This is the state of the evening before the branches were pushed. `main` was not touched and nothing was merged. The addendum at the end has what CI said later.
 
 ## Order
 
@@ -88,3 +88,18 @@ Accepted or known before: external effects can happen more than once; events for
 - The rule for plain names in Qore was written after seeing the failing cases, so the corpus does not prove that it generalises.
 - The backlog numbers are one run each on a busy computer.
 - How the new borders look was not judged by a person; screen readers were not tried.
+
+## Addendum, 2026-12-26: CI
+
+The owner allowed one push of each branch. The candidates were not pushed under their own names; the branch of this report contains candidate B and pull request 25.
+
+| Pull request | Commit | CI |
+|---|---|---|
+| [qne 21](https://github.com/kaiwen-technologies/qne/pull/21) | `3d5210f` | passed |
+| [qne 22](https://github.com/kaiwen-technologies/qne/pull/22), `feat/wp-02-job-scale` | `98c67c2` | passed |
+| [qne 23](https://github.com/kaiwen-technologies/qne/pull/23), `feat/wp-03-module-cli` | `bbe5768` | passed |
+| [qne 24](https://github.com/kaiwen-technologies/qne/pull/24), `feat/wp-05-contrast` | `23a9bbe` | passed |
+| [qne 25](https://github.com/kaiwen-technologies/qne/pull/25), `test/wp-02-migration-crash` | `da22e6b` | failed: `keyboard: refocus: the focus stays with Qne` |
+| [qore 4](https://github.com/kaiwen-technologies/qore/pull/4), `feat/wp-04-ts-sdk` | `fccc0e7` | passed, also the new job `packages` |
+
+The failure is a fault of the app, not of 25. A module that F6 has hidden, and that asks for the focus every 10 ms, got it once a second. Measured on Windows 11 inside the module, it held the focus for 56 to 110 ms each time. The old test looked once and usually missed it. On the local branch `fix/wp-03-hidden-focus` the module never saw the focus in 12 tries of 3 s, and the longer test fails without the fix. A second measurement under heavy load did not finish, because the module's frame was not found in time; that also happened with the old build.
