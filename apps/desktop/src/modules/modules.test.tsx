@@ -233,9 +233,10 @@ test("F6 hides the module without closing it, and it can be shown again", async 
   screen.getByRole("button", { name: "Show module" }).blur();
   act(() => vi.advanceTimersByTime(100));
   expect(document.body).toHaveFocus();
+  // The focus goes back at once, to where the user was.
   frame.focus();
-  act(() => vi.advanceTimersByTime(100));
-  expect(screen.getByRole("button", { name: "Back to home" })).toHaveFocus();
+  window.dispatchEvent(new Event("blur"));
+  expect(screen.getByRole("button", { name: "Show module" })).toHaveFocus();
 
   fireEvent.click(screen.getByRole("button", { name: "Show module" }));
   expect(screen.getByRole("heading", { name: "One" })).toHaveFocus();
