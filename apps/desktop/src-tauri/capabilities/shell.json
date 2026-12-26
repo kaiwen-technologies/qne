@@ -10,6 +10,8 @@
     "allow-call-module-api",
     "allow-network-access",
     "allow-allow-network",
+    "allow-download-progress",
+    "allow-cancel-download",
     "allow-check-updates",
     "allow-install-module",
     "allow-keep-update",

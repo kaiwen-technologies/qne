@@ -25,7 +25,12 @@ await new Promise((resolve) => canary.listen(0, "127.0.0.1", resolve));
 let failed = false;
 try {
   // A release must ignore this: it has no way to load unsigned modules.
-  const env = { QNE_DATA_DIR: dataDirectory, QNE_DEV_MODULES: modules, QNE_DEV_STORE: modules };
+  const env = {
+    QNE_DATA_DIR: dataDirectory,
+    QNE_DEV_MODULES: modules,
+    QNE_DEV_STORE: modules,
+    QNE_DEV_STORE_URL: `https://127.0.0.1:${canary.address().port}/`,
+  };
   await run(exe, 9333, env, check);
   await run(exe, 9334, env, checkRestart);
   await checkDoubleStart();
@@ -39,7 +44,11 @@ async function check({ send, evaluate }, app) {
   const info = await evaluate("window.__TAURI_INTERNALS__.invoke('app_info')");
   assert.match(info.version, /^\d+\.\d+\.\d+$/);
   const listed = await evaluate("window.__TAURI_INTERNALS__.invoke('list_modules')");
-  assert.deepEqual(listed, { store: false, modules: [] }, "no test module is loaded");
+  assert.deepEqual(
+    listed,
+    { store: false, catalog: null, modules: [] },
+    "no test module is loaded",
+  );
   assert.equal(await evaluate("typeof RTCPeerConnection"), "undefined", "WebRTC is removed");
 
   // Through the page, and the opposite of what this Windows account starts with.

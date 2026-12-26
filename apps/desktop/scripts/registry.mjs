@@ -66,19 +66,33 @@ export class Registry {
   #catalog = newKey();
   #version = 0;
   #modules = {};
+  #rootVersion = 0;
 
-  constructor(directory) {
+  /** `packages` is the address of the folder with the packages. */
+  constructor(directory, packages = "https://downloads.example.invalid/") {
+    this.packages = packages;
     this.directory = directory;
     mkdirSync(directory, { recursive: true });
+    this.#publishRoot("root.dsse.json");
+  }
+
+  /** Replaces the key of the catalog, as after a theft. */
+  rotate() {
+    this.#catalog = newKey();
+    this.#version = 0;
+    this.#publishRoot(`${this.#rootVersion + 1}.root.dsse.json`);
+  }
+
+  #publishRoot(name) {
     const role = (key) => ({ keyIds: [key.id], threshold: 1 });
     const root = {
       schemaVersion: 1,
-      version: 1,
+      version: ++this.#rootVersion,
       expiresAt: this.#days(30),
       keys: Object.fromEntries([this.#root, this.#catalog].map((key) => [key.id, key.entry])),
       roles: { root: role(this.#root), catalog: role(this.#catalog) },
     };
-    writeFileSync(join(directory, "root.dsse.json"), envelope("root", root, this.#root));
+    writeFileSync(join(this.directory, name), envelope("root", root, this.#root));
   }
 
   /** Packs a version. `script` replaces the well-behaved one, `manifest` adds to the manifest. */
@@ -108,7 +122,7 @@ export class Registry {
       version,
       sha256: sha256(archive),
       size: archive.length,
-      url: "https://downloads.example.invalid/module.wmod",
+      url: `${this.packages}${id}-${version}.wmod`,
       manifestSha256: sha256(bytes),
       sdkRange: manifest.sdkRange,
       coreRange: manifest.coreRange,

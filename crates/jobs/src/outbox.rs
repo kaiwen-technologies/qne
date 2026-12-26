@@ -58,10 +58,20 @@ pub fn publish(
     event: &Event,
     consumers: &[&str],
 ) -> Result<bool, Error> {
+    publish_within(tx, clock, event, consumers)
+}
+
+/// `tx` has to be inside a transaction; a savepoint counts.
+pub(crate) fn publish_within(
+    tx: &Connection,
+    clock: &impl Clock,
+    event: &Event,
+    consumers: &[&str],
+) -> Result<bool, Error> {
     let inserted = tx.execute(
         "INSERT INTO outbox (event_id, event_type, version, source_module, workspace_id,
-             payload_ref, occurred_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             payload_ref, occurred_at, published_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT (workspace_id, source_module, event_id) DO NOTHING",
         params![
             event.event_id,
@@ -71,6 +81,7 @@ pub fn publish(
             event.workspace_id,
             event.payload_ref,
             event.occurred_at,
+            clock.now_ms(),
         ],
     )?;
     if inserted == 0 {
@@ -110,9 +121,10 @@ pub fn deliver_next(
         .query_row(
             "SELECT o.event_id, o.event_type, o.version, o.source_module, o.workspace_id,
                  o.payload_ref, o.occurred_at, i.attempts
-             FROM inbox i JOIN outbox o USING (workspace_id, source_module, event_id)
+             FROM inbox i INDEXED BY inbox_waiting
+                 CROSS JOIN outbox o USING (workspace_id, source_module, event_id)
              WHERE i.consumer = ?1 AND i.state = 'pending' AND i.next_attempt_at <= ?2
-             ORDER BY o.rowid
+             ORDER BY i.rowid
              LIMIT 1",
             params![consumer, now],
             |row| {
@@ -146,7 +158,7 @@ pub fn deliver_next(
     let (delivery, state, next_attempt_at) = match outcome {
         Ok(()) => (Delivery::Done, "done", now),
         Err(class) if class != ErrorClass::Permanent && attempts < MAX_ATTEMPTS => {
-            let delay = millis(backoff.delay(attempts).as_millis());
+            let delay = millis(backoff.delay_after(class, attempts).as_millis());
             (Delivery::Retry, "pending", now.saturating_add(delay))
         }
         Err(_) => (Delivery::Dead, "dead", now),
@@ -171,6 +183,24 @@ pub fn deliver_next(
         event_id: event.event_id,
     };
     Ok(Some((key, delivery)))
+}
+
+/// When a delivery to one of `consumers` becomes due, after `now`.
+pub(crate) fn next_due(
+    connection: &Connection,
+    consumers: &[String],
+    now: i64,
+) -> Result<Option<i64>, Error> {
+    let mut statement = connection.prepare(
+        "SELECT min(next_attempt_at) FROM inbox
+         WHERE consumer = ?1 AND state = 'pending' AND next_attempt_at > ?2",
+    )?;
+    let mut first: Option<i64> = None;
+    for consumer in consumers {
+        let next: Option<i64> = statement.query_row(params![consumer, now], |row| row.get(0))?;
+        first = [first, next].into_iter().flatten().min();
+    }
+    Ok(first)
 }
 
 pub fn dead_letters(connection: &Connection) -> Result<Vec<DeadLetter>, Error> {

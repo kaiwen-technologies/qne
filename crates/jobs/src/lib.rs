@@ -9,21 +9,29 @@
 
 mod clock;
 pub mod outbox;
+mod purge;
 mod queue;
 mod retry;
+pub mod worker;
 
 use qne_storage::Schema;
 
 pub use clock::{Clock, SystemClock};
-pub use queue::{JobId, JobRecord, JobState, Lease, NewJob, claim, enqueue, get};
+pub use purge::purge;
+pub use queue::{JobId, JobRecord, JobState, Lease, MAX_OPEN_JOBS, NewJob, claim, enqueue, get};
 pub use queue::{acknowledge_cancel, cancel, checkpoint, complete, fail, heartbeat};
-pub use queue::{network_restored, pause, recover_expired, resume};
+pub use queue::{network_restored, pause, recover_expired, release, resume};
 pub use retry::{Backoff, ErrorClass};
 
 /// Pass this to the database so the tables exist.
 pub const SCHEMA: Schema = Schema {
     owner: "jobs",
-    migrations: &[include_str!("schema_v1.sql")],
+    migrations: &[
+        include_str!("schema_v1.sql"),
+        include_str!("schema_v2.sql"),
+        include_str!("schema_v3.sql"),
+        include_str!("schema_v4.sql"),
+    ],
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -38,6 +46,8 @@ pub enum Error {
     InvalidState,
     #[error("the job with this key is still being cancelled; enqueue again when it has stopped")]
     CancelPending(JobId),
+    #[error("the module has too many jobs that have not ended")]
+    TooMany,
     #[error("the lease is no longer held")]
     LeaseLost,
 }

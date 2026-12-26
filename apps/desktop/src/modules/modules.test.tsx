@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../app";
 import i18n from "../i18n";
 import { DEFAULTS } from "../preferences";
-import type { Module, NetworkAccess } from "./api";
+import type { Module, NetworkAccess, Progress } from "./api";
 
 const URL = "http://qne-module.test.one.i1.localhost/ui/index.html";
 let calls: [string, unknown][];
@@ -12,6 +12,10 @@ let refuse: boolean;
 let listed: Partial<Module>;
 let access: NetworkAccess | null;
 let clock = 1_000_000;
+let progress: Progress | null;
+/** Ends an installation that is waiting. */
+let finish: ((problem?: string) => void) | undefined;
+let waits: boolean;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -25,6 +29,8 @@ beforeEach(async () => {
   refuse = false;
   listed = {};
   access = null;
+  progress = null;
+  waits = false;
   let instance = 0;
   mockIPC((command, args) => {
     calls.push([command, args]);
@@ -33,9 +39,16 @@ beforeEach(async () => {
       const module = { id: "test.one", version: "1.0.0", names, status: "ready", publisher: "P" };
       return {
         store: true,
+        catalog: { generated: "2026-01-02T12:00:00Z", expired: false },
         modules: [{ ...module, undoable: false, offer: null, network: null, ...listed }],
       };
     }
+    if (command === "download_progress") return progress;
+    if (command === "cancel_download") return finish?.("cancelled");
+    if (command === "install_module" && waits)
+      return new Promise<void>((resolve, reject) => {
+        finish = (problem) => (problem ? reject(problem) : resolve());
+      });
     if (command === "network_access") return access;
     if (command === "allow_network" && access) {
       const { allowed } = args as { allowed: boolean };
@@ -275,12 +288,12 @@ const sent = (name: string) =>
 
 test("a module is installed only in the version and with the permissions that were shown", async () => {
   const permissions = [["network.fetch", "example.com"]] satisfies [string, string][];
-  const offer = { version: "1.2.0", permissions };
+  const offer = { version: "1.2.0", size: 1500, permissions };
   listed = { status: "not-installed", version: null, names: {}, offer };
   render(<App initial={DEFAULTS} />);
   await settle();
   expect(
-    screen.getByText("Asks for: connecting to the internet (example.com)"),
+    screen.getByText("Asks for: connecting to the internet (example.com) · Download size: 1.5 KB"),
   ).toBeInTheDocument();
   listed = {};
   fireEvent.click(screen.getByRole("button", { name: "Install test.one" }));
@@ -289,6 +302,55 @@ test("a module is installed only in the version and with the permissions that we
   expect(screen.getByRole("status")).toHaveTextContent("test.one was installed.");
   expect(screen.getByRole("button", { name: "One" })).toBeEnabled();
   expect(screen.getByRole("heading", { name: "Installed modules" })).toHaveFocus();
+});
+
+test("a download shows how far it is, goes on elsewhere, and can be stopped", async () => {
+  listed = { offer: { version: "1.2.0", size: 3 * 1024 * 1024, permissions: [] } };
+  waits = true;
+  await open();
+  progress = { id: "test.one", received: 1024 * 1024, total: 3 * 1024 * 1024 };
+  fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+  await settle();
+  const update = () => screen.getByRole("button", { name: "Update One to 1.2.0" });
+  fireEvent.click(update());
+  await tick(1);
+  expect(screen.getByText("Loading test.one: 1 MB of 3 MB")).toBeInTheDocument();
+  expect(screen.getByRole("progressbar")).toHaveAttribute("value", String(1024 * 1024));
+  expect(update()).toBeDisabled();
+
+  // The installed version can still be used, and the page shows the same download afterwards.
+  fireEvent.click(screen.getByRole("button", { name: "One" }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+  await settle();
+  expect(screen.getByRole("progressbar")).toBeInTheDocument();
+  expect(sent("install_module")).toHaveLength(1);
+
+  screen.getByRole("button", { name: "Stop" }).focus();
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  await settle();
+  expect(screen.getByRole("heading", { name: "Installed modules" })).toHaveFocus();
+  expect(screen.getByRole("status")).toHaveTextContent("Stopped");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(update()).toBeEnabled();
+});
+
+test("a download that was running before the window was loaded can be stopped", async () => {
+  listed = { offer: { version: "1.2.0", size: 10, permissions: [] } };
+  progress = { id: "test.one", received: 1, total: 10 };
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  const update = () => screen.getByRole("button", { name: "Update One to 1.2.0" });
+  expect(update()).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(sent("cancel_download")).toHaveLength(1);
+  screen.getByRole("button", { name: "One" }).focus();
+  progress = null;
+  await tick(1);
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(update()).toBeEnabled();
+  expect(screen.getByRole("button", { name: "One" })).toHaveFocus();
 });
 
 test("a refused change says why, and the list stays", async () => {

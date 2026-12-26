@@ -1,6 +1,8 @@
 //! A stand-in for module tables: each consumer's effect is one row, with no uniqueness
 //! constraint, so a repeated effect would show up in the count.
 
+#![allow(dead_code)] // Not every test uses all of it.
+
 use qne_jobs::{
     Backoff, Clock, Error, ErrorClass,
     outbox::{Delivery, Event, deliver_next},

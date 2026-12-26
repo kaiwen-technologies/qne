@@ -10,6 +10,9 @@ pub enum ErrorClass {
     Network,
     /// Waits for the user to authorize again.
     Auth,
+    /// The module has [too many jobs](crate::MAX_OPEN_JOBS). Tried again after the longest delay,
+    /// but not for ever: jobs that can only end by adding others would never make room.
+    Full,
     /// Not retried.
     Permanent,
 }
@@ -20,6 +23,7 @@ impl ErrorClass {
             Self::Transient => "transient",
             Self::Network => "network",
             Self::Auth => "auth",
+            Self::Full => "full",
             Self::Permanent => "permanent",
         }
     }
@@ -28,6 +32,15 @@ impl ErrorClass {
 impl From<rusqlite::Error> for ErrorClass {
     fn from(_: rusqlite::Error) -> Self {
         Self::Transient
+    }
+}
+
+impl From<crate::Error> for ErrorClass {
+    fn from(error: crate::Error) -> Self {
+        match error {
+            crate::Error::TooMany => Self::Full,
+            _ => Self::Transient,
+        }
     }
 }
 
@@ -48,6 +61,13 @@ impl Default for Backoff {
 }
 
 impl Backoff {
+    pub(crate) fn delay_after(&self, class: ErrorClass, attempt: u32) -> Duration {
+        match class {
+            ErrorClass::Full => self.cap,
+            _ => self.delay(attempt),
+        }
+    }
+
     /// The delay after failed attempt number `attempt` (from 1): between half of and the whole
     /// of `base * 2^(attempt - 1)`, at most `cap`.
     pub fn delay(&self, attempt: u32) -> Duration {

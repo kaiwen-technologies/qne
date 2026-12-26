@@ -13,7 +13,9 @@ use std::{
 
 use qne_core::{
     ModuleId,
-    manifest::{self, Capability, Manifest, PermissionRequest, is_safe_relative_path},
+    manifest::{
+        self, Capability, Manifest, PermissionRequest, content_type, is_safe_relative_path,
+    },
 };
 use tauri::{
     AppHandle, Manager as _, Runtime, State, UriSchemeContext, UriSchemeResponder, WebviewWindow,
@@ -376,18 +378,7 @@ fn read(directory: &Path, path: &str) -> Option<(&'static str, Vec<u8>)> {
     if !is_safe_relative_path(path) {
         return None;
     }
-    let mime = match path.rsplit_once('.')?.1 {
-        "html" => "text/html; charset=utf-8",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "json" => "application/json",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        "woff2" => "font/woff2",
-        _ => return None,
-    };
+    let mime = content_type(path)?;
     // Resolves links, so that one cannot lead out of the package.
     let file = directory.join(path).canonicalize().ok()?;
     if !file.starts_with(directory) {

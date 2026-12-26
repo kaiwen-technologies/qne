@@ -1,0 +1,12 @@
+/* Qne sets `color-scheme` to the user's theme, so these colors follow it. */
+body {
+  margin: 2rem;
+  background: Canvas;
+  color: CanvasText;
+  font-family: system-ui, sans-serif;
+}
+
+button {
+  padding: 0.5rem 1rem;
+  font: inherit;
+}
