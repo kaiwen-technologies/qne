@@ -96,8 +96,8 @@ impl From<ErrorClass> for Failure {
 }
 
 impl From<Error> for Failure {
-    fn from(_: Error) -> Self {
-        Self::Class(ErrorClass::Transient)
+    fn from(error: Error) -> Self {
+        Self::Class(error.into())
     }
 }
 
@@ -516,9 +516,11 @@ impl Shared {
                 });
                 match done {
                     Err(Error::LeaseLost) | Ok(()) => return done,
-                    Err(error) => self.report(&error),
+                    Err(error) => {
+                        self.report(&error);
+                        error.into()
+                    }
                 }
-                Failure::Class(ErrorClass::Transient)
             }
             // Otherwise it would start again at once, for ever.
             Err(Failure::Stopped) if !attempt.should_stop() => {

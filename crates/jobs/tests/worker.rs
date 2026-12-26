@@ -15,9 +15,10 @@ use std::{
 };
 
 use qne_jobs::{
-    Backoff, Clock, Error, ErrorClass, JobId, JobRecord, JobState, NewJob, SCHEMA, SystemClock,
-    cancel, enqueue, get,
-    outbox::{dead_letters, publish},
+    Backoff, Clock, Error, ErrorClass, JobId, JobRecord, JobState, MAX_OPEN_JOBS, NewJob, SCHEMA,
+    SystemClock, cancel, enqueue, get,
+    outbox::{dead_letters, publish, redeliver},
+    resume,
     worker::{Attempt, Delivery, Done, Failure, Options, Registry, Workers},
 };
 use qne_storage::{Database, DatabaseKey};
@@ -773,4 +774,194 @@ fn a_backlog_is_removed_while_events_keep_coming() {
         (left.unwrap() == 0).then_some(())
     });
     assert!(workers.stop(LONG));
+}
+
+/// Jobs are looked up one kind at a time, and that must not show.
+#[test]
+fn the_order_holds_across_kinds_of_jobs() {
+    let manual = Arc::new(ManualClock::default());
+    let setup = setup(manual.clone());
+    let kinds = ["a", "b", "c"];
+    // The most urgent first, then the one that is due longest, whatever was added first.
+    let expected = ["3 c", "3 a", "2 b", "1 c", "1 a", "0 b"];
+    for (due, name) in [
+        (5, "1 a"),
+        (0, "0 b"),
+        (3, "3 c"),
+        (1, "1 c"),
+        (2, "2 b"),
+        (4, "3 a"),
+    ] {
+        manual.0.store(due, Ordering::SeqCst);
+        let (priority, kind) = name.split_once(' ').unwrap();
+        let job = NewJob {
+            job_type: kind.into(),
+            priority: priority.parse().unwrap(),
+            payload_ref: name.into(),
+            idempotency_key: name.into(),
+            ..follow_up()
+        };
+        let clock = Arc::clone(&setup.clock);
+        (setup.database)
+            .write(move |tx| enqueue(tx, &clock, &job))
+            .unwrap();
+    }
+    manual.0.store(10, Ordering::SeqCst);
+    let mut registry = Registry::default();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    for kind in kinds {
+        let order = Arc::clone(&order);
+        registry.job(MODULE, kind, move |attempt| {
+            order
+                .lock()
+                .unwrap()
+                .push(attempt.job().payload_ref.clone());
+            Ok(Done::default())
+        });
+    }
+    let threads = 1;
+    let workers = setup.start(
+        registry,
+        Options {
+            threads,
+            ..options()
+        },
+    );
+    until(|| (order.lock().unwrap().len() == expected.len()).then_some(()));
+    assert!(workers.stop(LONG));
+    assert_eq!(*order.lock().unwrap(), expected);
+}
+
+/// The limit is on the file of this database only; the disk is not touched.
+#[test]
+fn a_full_disk_loses_nothing_and_work_goes_on_when_there_is_room() {
+    let setup = real();
+    (setup.database)
+        .write(|tx| {
+            tx.execute_batch("CREATE TABLE big (value BLOB NOT NULL) STRICT;")?;
+            let pages: i64 = tx.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+            tx.query_row(
+                &format!("PRAGMA max_page_count = {}", pages + 20),
+                [],
+                |_| Ok(()),
+            )?;
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+    let mut registry = Registry::default();
+    registry.job(MODULE, "upload", |_| {
+        Ok(Done::with(|tx| {
+            tx.execute("INSERT INTO effect VALUES ('half', 'x')", [])?;
+            tx.execute("INSERT INTO big VALUES (zeroblob(1000000))", [])?;
+            Ok(())
+        }))
+    });
+    let id = setup.add(MODULE, "upload", "a");
+    // As often as it takes.
+    (setup.database)
+        .write(|tx| Ok::<_, Error>(tx.execute("UPDATE job SET max_attempts = 1000000", [])?))
+        .unwrap();
+    let workers = setup.start(registry, options());
+    until(|| (setup.errors.lock().unwrap().len() >= 3).then_some(()));
+    assert_ne!(setup.job(id).state, JobState::Completed);
+    assert_eq!(effects(&setup.database, "half"), 0, "all or nothing");
+    (setup.database)
+        .write(|tx| {
+            tx.query_row("PRAGMA max_page_count = 1000000", [], |_| Ok(()))?;
+            Ok::<_, Error>(())
+        })
+        .unwrap();
+    setup.reaches(id, JobState::Completed);
+    assert_eq!(effects(&setup.database, "half"), 1);
+    assert!(workers.stop(LONG));
+    for error in setup.errors.lock().unwrap().drain(..) {
+        assert!(error.contains("full"), "{error}");
+    }
+}
+
+/// Fills the queue of the module up to its limit with copies of a job that nothing runs.
+fn fill(setup: &Setup) {
+    setup.add(MODULE, "never", "never");
+    let copy =
+        "INSERT INTO job (job_type, owner_module, workspace_id, payload_ref, state, priority,
+             max_attempts, next_attempt_at, idempotency_key, created_at, updated_at)
+         WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n
+             WHERE i < ?1 - (SELECT count(*) FROM job))
+         SELECT job_type, owner_module, workspace_id, payload_ref, state, 0, 3, 0, 'n' || i, 0, 0
+         FROM n, job WHERE job_type = 'never'";
+    (setup.database)
+        .write(move |tx| Ok::<_, Error>(tx.execute(copy, [MAX_OPEN_JOBS])?))
+        .unwrap();
+}
+
+/// Jobs that can only end by adding others would try for ever, and with them what they do outside.
+#[test]
+fn a_full_queue_neither_loses_work_nor_repeats_it_for_ever() {
+    let setup = real();
+    let id = setup.add(MODULE, "split", "split");
+    (setup.database)
+        .write(|tx| publish(tx, &SystemClock, &event("e"), &["timeline"]))
+        .unwrap();
+    fill(&setup);
+    let mut registry = Registry::default();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&runs);
+    registry.job(MODULE, "split", move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        // Ending the job makes room for one, but not for both.
+        Ok(Done::with(|tx| {
+            for part in ["part 1", "part 2"] {
+                let idempotency_key = part.into();
+                let part = NewJob {
+                    idempotency_key,
+                    ..follow_up()
+                };
+                enqueue(tx, &SystemClock, &part)?;
+            }
+            Ok(())
+        }))
+    });
+    registry.consumer("timeline", |delivery, _| {
+        delivery.enqueue(&follow_up())?;
+        Ok(())
+    });
+    let started = Instant::now();
+    let workers = setup.start(registry, options());
+    setup.reaches(id, JobState::Failed);
+    let attempts = 3;
+    assert_eq!(runs.load(Ordering::SeqCst), attempts as usize);
+    assert!(
+        started.elapsed() >= options().backoff.cap * (attempts - 1),
+        "the longest delay"
+    );
+    let letters = || (setup.database).read(dead_letters).unwrap();
+    until(|| (letters().len() == 1).then_some(()));
+    let count = |job_type: &'static str| {
+        let sql = "SELECT count(*) FROM job WHERE job_type = ?1";
+        let count = |c: &rusqlite::Connection| c.query_row(sql, [job_type], |row| row.get(0));
+        (setup.database)
+            .read(|c| Ok::<i64, Error>(count(c)?))
+            .unwrap()
+    };
+    assert_eq!(count("follow-up"), 0, "all or nothing");
+
+    // Nothing is lost: with room, the user can let both go on.
+    let letter = letters().remove(0);
+    (setup.database)
+        .write(move |tx| {
+            tx.execute(
+                "UPDATE job SET state = 'cancelled' WHERE job_type = 'never'",
+                [],
+            )?;
+            resume(tx, &SystemClock, id)?;
+            redeliver(tx, &SystemClock, &letter.consumer, &letter.key)
+        })
+        .unwrap();
+    workers.wake();
+    setup.reaches(id, JobState::Completed);
+    until(|| (count("follow-up") == 3).then_some(()));
+    assert!(workers.stop(LONG));
+    for error in setup.errors.lock().unwrap().drain(..) {
+        assert!(error.contains("too many jobs"), "{error}");
+    }
 }

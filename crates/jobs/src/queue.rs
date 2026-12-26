@@ -67,9 +67,14 @@ impl Lease {
     }
 }
 
+/// How many jobs of one module may be waiting, running, paused or failed at once, so that a module
+/// in a loop cannot fill the disk. Larger work belongs into fewer jobs with checkpoints.
+pub const MAX_OPEN_JOBS: u32 = 10_000;
+
 /// Adds a job, or returns the one already holding the idempotency key, as it was first
 /// enqueued. While that one is still being cancelled, this fails with
-/// [`Error::CancelPending`]: it will not do the work, and it has not released the key.
+/// [`Error::CancelPending`]: it will not do the work, and it has not released the key. With
+/// [`MAX_OPEN_JOBS`] it fails with [`Error::TooMany`].
 pub fn enqueue(tx: &Transaction<'_>, clock: &impl Clock, job: &NewJob) -> Result<JobId, Error> {
     enqueue_within(tx, clock, job)
 }
@@ -101,6 +106,15 @@ pub(crate) fn enqueue_within(
         Some((id, false)) => return Ok(id),
         None => {}
     }
+    let open: u32 = tx.query_row(
+        "SELECT count(*) FROM job INDEXED BY job_open
+         WHERE state NOT IN ('completed', 'cancelled') AND owner_module = ?1",
+        [&job.owner_module],
+        |row| row.get(0),
+    )?;
+    if open >= MAX_OPEN_JOBS {
+        return Err(Error::TooMany);
+    }
     let now = clock.now_ms();
     tx.execute(
         "INSERT INTO job (job_type, owner_module, workspace_id, payload_ref, state, priority,
@@ -123,6 +137,11 @@ pub(crate) fn enqueue_within(
             "INSERT INTO job_dependency (job_id, depends_on) VALUES (?1, ?2)",
             [id, dependency.0],
         )?;
+        // Otherwise a job that was cancelled long ago would not reach this one.
+        tx.execute(
+            "UPDATE job SET passed_on = 0 WHERE id = ?1 AND state = 'cancelled'",
+            [dependency.0],
+        )?;
     }
     Ok(JobId(id))
 }
@@ -134,15 +153,6 @@ pub(crate) struct Kind {
     pub job_type: String,
 }
 
-/// `AND (owner_module, job_type) IN (...)` with parameters from number `first`.
-fn only(kinds: &[Kind], first: usize) -> String {
-    let rows: Vec<_> = (0..kinds.len())
-        .map(|i| format!("(?{}, ?{})", first + 2 * i, first + 2 * i + 1))
-        .collect();
-    let rows = rows.join(", ");
-    format!("AND (owner_module, job_type) IN (VALUES {rows})")
-}
-
 /// Leases the most urgent due job whose dependencies have completed. Expired leases are
 /// recovered first, and jobs that depend on a cancelled job are cancelled.
 pub fn claim(
@@ -151,7 +161,19 @@ pub fn claim(
     backoff: Backoff,
     lease: Duration,
 ) -> Result<Option<(Lease, JobRecord)>, Error> {
-    claim_where(tx, clock, backoff, lease, "", &[])
+    recover_expired(tx, clock, backoff)?;
+    let now = clock.now_ms();
+    cancel_dependents(tx, now)?;
+    let due = tx
+        .query_row(
+            &format!(
+                "SELECT id FROM job WHERE {DUE} ORDER BY priority DESC, next_attempt_at, id LIMIT 1"
+            ),
+            [now],
+            |row| row.get(0),
+        )
+        .optional()?;
+    due.map(|id| take(tx, id, now, lease)).transpose()
 }
 
 /// [`claim`] for jobs of these kinds only, leaving out modules that already run `per_module` jobs
@@ -165,22 +187,31 @@ pub(crate) fn claim_for(
     per_module: usize,
     except: &[JobId],
 ) -> Result<Option<(Lease, JobRecord)>, Error> {
-    if kinds.is_empty() {
-        return Ok(None);
-    }
+    recover_expired(tx, clock, backoff)?;
+    let now = clock.now_ms();
+    cancel_dependents(tx, now)?;
     let per_module = i64::try_from(per_module.max(1)).unwrap_or(i64::MAX);
-    let mut values: Vec<&dyn rusqlite::ToSql> = vec![&per_module];
-    for kind in kinds {
-        values.extend::<[&dyn rusqlite::ToSql; 2]>([&kind.owner_module, &kind.job_type]);
-    }
-    let only = only(kinds, 3);
     let except: Vec<_> = except.iter().map(|id| id.0.to_string()).collect();
-    let except = except.join(", ");
-    let condition = format!(
-        "{only} AND id NOT IN ({except}) AND (SELECT count(*) FROM job r
-             WHERE r.state = 'running' AND r.owner_module = job.owner_module) < ?2"
-    );
-    claim_where(tx, clock, backoff, lease, &condition, &values)
+    // One kind at a time: a single query for all would read the whole backlog of a module that has
+    // to wait.
+    let mut next = tx.prepare(&format!(
+        "SELECT -priority, next_attempt_at, id FROM job INDEXED BY job_kind_due
+         WHERE owner_module = ?2 AND job_type = ?3
+             AND (SELECT count(*) FROM job r
+                 WHERE r.state = 'running' AND r.owner_module = ?2) < ?4
+             AND id NOT IN ({}) AND {DUE}
+         ORDER BY priority DESC, next_attempt_at, id LIMIT 1",
+        except.join(", ")
+    ))?;
+    let mut first: Option<(i64, i64, i64)> = None;
+    for kind in kinds {
+        let values = params![now, kind.owner_module, kind.job_type, per_module];
+        let found = next
+            .query_row(values, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .optional()?;
+        first = [first, found].into_iter().flatten().min();
+    }
+    first.map(|(_, _, id)| take(tx, id, now, lease)).transpose()
 }
 
 /// When a job of these kinds becomes due or a lease expires, after `now`.
@@ -189,58 +220,36 @@ pub(crate) fn next_due(
     kinds: &[Kind],
     now: i64,
 ) -> Result<Option<i64>, Error> {
-    if kinds.is_empty() {
-        return Ok(None);
-    }
-    let mut values: Vec<&dyn rusqlite::ToSql> = vec![&now];
+    let mut first: Option<i64> = connection.query_row(
+        "SELECT min(lease_expires_at) FROM job WHERE state = 'running' AND lease_expires_at > ?1",
+        [now],
+        |row| row.get(0),
+    )?;
+    let mut next = connection.prepare(
+        "SELECT min(next_attempt_at) FROM job INDEXED BY job_kind_next
+         WHERE state IN ('queued', 'retry_scheduled')
+             AND owner_module = ?2 AND job_type = ?3 AND next_attempt_at > ?1",
+    )?;
     for kind in kinds {
-        values.extend::<[&dyn rusqlite::ToSql; 2]>([&kind.owner_module, &kind.job_type]);
+        let values = params![now, kind.owner_module, kind.job_type];
+        let found: Option<i64> = next.query_row(values, |row| row.get(0))?;
+        first = [first, found].into_iter().flatten().min();
     }
-    let sql = format!(
-        "SELECT min(at) FROM (
-             SELECT next_attempt_at AS at FROM job
-             WHERE state IN ('queued', 'retry_scheduled') {}
-             UNION ALL
-             SELECT lease_expires_at FROM job WHERE state = 'running')
-         WHERE at > ?1",
-        only(kinds, 2)
-    );
-    Ok(connection.query_row(&sql, values.as_slice(), |row| row.get(0))?)
+    Ok(first)
 }
 
-/// `condition` starts with `AND`; its `values` start at `?2`.
-fn claim_where(
+/// Waiting jobs that can start at `?1`.
+const DUE: &str = "state IN ('queued', 'retry_scheduled') AND next_attempt_at <= ?1
+    AND NOT EXISTS (
+        SELECT 1 FROM job_dependency d JOIN job p ON p.id = d.depends_on
+        WHERE d.job_id = job.id AND p.state <> 'completed')";
+
+fn take(
     tx: &Transaction<'_>,
-    clock: &impl Clock,
-    backoff: Backoff,
+    id: i64,
+    now: i64,
     lease: Duration,
-    condition: &str,
-    values: &[&dyn rusqlite::ToSql],
-) -> Result<Option<(Lease, JobRecord)>, Error> {
-    recover_expired(tx, clock, backoff)?;
-    let now = clock.now_ms();
-    cancel_dependents(tx, now)?;
-    let mut all: Vec<&dyn rusqlite::ToSql> = vec![&now];
-    all.extend_from_slice(values);
-    let due = tx
-        .query_row(
-            &format!(
-                "SELECT id FROM job
-             WHERE state IN ('queued', 'retry_scheduled') AND next_attempt_at <= ?1
-               AND NOT EXISTS (
-                   SELECT 1 FROM job_dependency d JOIN job p ON p.id = d.depends_on
-                   WHERE d.job_id = job.id AND p.state <> 'completed')
-               {condition}
-             ORDER BY priority DESC, next_attempt_at, id
-             LIMIT 1"
-            ),
-            all.as_slice(),
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(id) = due else {
-        return Ok(None);
-    };
+) -> Result<(Lease, JobRecord), Error> {
     let token = tx.query_row(
         "UPDATE job SET state = 'running', attempt = attempt + 1, lease_token = lease_token + 1,
              lease_expires_at = ?2, heartbeat_at = ?3, error_class = NULL, updated_at = ?3
@@ -253,18 +262,25 @@ fn claim_where(
         job: JobId(id),
         token,
     };
-    Ok(Some((lease, get(tx, lease.job)?)))
+    Ok((lease, get(tx, lease.job)?))
 }
 
 /// Cancels every waiting job that depends, directly or through others, on a cancelled one.
 fn cancel_dependents(tx: &Connection, now: i64) -> Result<(), Error> {
-    let cancel = "UPDATE job SET state = 'cancelled', error_class = 'dependency_cancelled',
-             updated_at = ?1
-         WHERE state NOT IN ('running', 'completed', 'cancelled') AND EXISTS (
-             SELECT 1 FROM job_dependency d JOIN job p ON p.id = d.depends_on
-             WHERE d.job_id = job.id AND p.state = 'cancelled')";
-    // One level of the chain per pass.
-    while tx.execute(cancel, [now])? > 0 {}
+    let mut next = tx.prepare_cached(
+        "SELECT id FROM job INDEXED BY job_to_pass_on
+         WHERE state = 'cancelled' AND passed_on = 0 ORDER BY id LIMIT 1",
+    )?;
+    while let Some(id) = next.query_row([], |row| row.get::<_, i64>(0)).optional()? {
+        tx.execute(
+            "UPDATE job SET state = 'cancelled', error_class = 'dependency_cancelled',
+                 updated_at = ?2
+             WHERE id IN (SELECT job_id FROM job_dependency WHERE depends_on = ?1)
+                 AND state NOT IN ('running', 'completed', 'cancelled')",
+            [id, now],
+        )?;
+        tx.execute("UPDATE job SET passed_on = 1 WHERE id = ?1", [id])?;
+    }
     Ok(())
 }
 
@@ -345,11 +361,17 @@ pub fn fail(
         _ if cancel_requested => (JobState::Cancelled, attempt),
         ErrorClass::Network => (JobState::WaitingNetwork, attempt.saturating_sub(1)),
         ErrorClass::Auth => (JobState::AuthRequired, attempt.saturating_sub(1)),
-        ErrorClass::Transient if attempt < max_attempts => (JobState::RetryScheduled, attempt),
-        ErrorClass::Transient | ErrorClass::Permanent => (JobState::Failed, attempt),
+        ErrorClass::Transient | ErrorClass::Full if attempt < max_attempts => {
+            (JobState::RetryScheduled, attempt)
+        }
+        ErrorClass::Transient | ErrorClass::Full | ErrorClass::Permanent => {
+            (JobState::Failed, attempt)
+        }
     };
     let delay = match state {
-        JobState::RetryScheduled => retry_after.unwrap_or_else(|| backoff.delay(attempt)),
+        JobState::RetryScheduled => {
+            retry_after.unwrap_or_else(|| backoff.delay_after(class, attempt))
+        }
         _ => Duration::ZERO,
     };
     held(

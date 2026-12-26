@@ -121,9 +121,10 @@ pub fn deliver_next(
         .query_row(
             "SELECT o.event_id, o.event_type, o.version, o.source_module, o.workspace_id,
                  o.payload_ref, o.occurred_at, i.attempts
-             FROM inbox i JOIN outbox o USING (workspace_id, source_module, event_id)
+             FROM inbox i INDEXED BY inbox_waiting
+                 CROSS JOIN outbox o USING (workspace_id, source_module, event_id)
              WHERE i.consumer = ?1 AND i.state = 'pending' AND i.next_attempt_at <= ?2
-             ORDER BY o.rowid
+             ORDER BY i.rowid
              LIMIT 1",
             params![consumer, now],
             |row| {
@@ -157,7 +158,7 @@ pub fn deliver_next(
     let (delivery, state, next_attempt_at) = match outcome {
         Ok(()) => (Delivery::Done, "done", now),
         Err(class) if class != ErrorClass::Permanent && attempts < MAX_ATTEMPTS => {
-            let delay = millis(backoff.delay(attempts).as_millis());
+            let delay = millis(backoff.delay_after(class, attempts).as_millis());
             (Delivery::Retry, "pending", now.saturating_add(delay))
         }
         Err(_) => (Delivery::Dead, "dead", now),
