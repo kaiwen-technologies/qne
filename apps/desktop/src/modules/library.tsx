@@ -15,7 +15,7 @@ import {
 } from "./api";
 
 const BUTTON =
-  "rounded-md border border-border px-3 py-1.5 hover:bg-surface disabled:opacity-50 disabled:hover:bg-transparent";
+  "rounded-md border border-control px-3 py-1.5 hover:bg-surface disabled:opacity-50 disabled:hover:bg-transparent";
 
 /** The installed modules, and what can be installed. */
 export function Library({
