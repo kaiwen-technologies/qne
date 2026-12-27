@@ -410,7 +410,12 @@ fn lock(dir: &Path) -> Result<File, Error> {
 
 fn lock_existing(dir: &Path) -> Result<(File, PathBuf), Error> {
     if !dir.join(CURRENT).try_exists()? {
-        return Err(Error::NotFound);
+        let orphaned = dir.try_exists()? && holds_generations(dir)?;
+        return Err(if orphaned {
+            Error::OrphanedData
+        } else {
+            Error::NotFound
+        });
     }
     let lock = lock(dir)?;
     let pointer = fs::read(dir.join(CURRENT))?;
