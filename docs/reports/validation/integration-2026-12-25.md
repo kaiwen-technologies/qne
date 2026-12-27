@@ -103,3 +103,8 @@ The owner allowed one push of each branch. The candidates were not pushed under 
 | [qore 4](https://github.com/kaiwen-technologies/qore/pull/4), `feat/wp-04-ts-sdk` | `fccc0e7` | passed, also the new job `packages` |
 
 The failure is a fault of the app, not of 25. A module that F6 has hidden, and that asks for the focus every 10 ms, got it once a second. Measured on Windows 11 inside the module, it held the focus for 56 to 110 ms each time. The old test looked once and usually missed it. On the local branch `fix/wp-03-hidden-focus` the module never saw the focus in 12 tries of 3 s, and the longer test fails without the fix. A second measurement under heavy load did not finish, because the module's frame was not found in time; that also happened with the old build.
+
+## Addendum, 2026-12-27
+
+- That fix became [qne 27](https://github.com/kaiwen-technologies/qne/pull/27). An AI agent reviewed it, CI passed, and it was merged with the owner's approval (`8ae29bc`). Pull request 25 then passed in its third run.
+- The paragraph above judged by where the page says that the focus is. That was not enough: the keys can go to the hidden module all the same. [WP-03](../../work-packages/WP-03.md) has the measurement and the repair, which is not in `main`.

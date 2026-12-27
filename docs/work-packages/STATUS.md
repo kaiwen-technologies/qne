@@ -2,13 +2,13 @@
 
 The single source of truth for progress. States: not started, in progress, blocked, evidence recorded, closed. Only the owner closes a work package or gate.
 
-Last updated: 2026-12-26.
+Last updated: 2026-12-27.
 
 ## Pull requests
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4 and 6 to [16](https://github.com/kaiwen-technologies/qne/pull/16) | see below. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to [16](https://github.com/kaiwen-technologies/qne/pull/16) and [27](https://github.com/kaiwen-technologies/qne/pull/27) | see below. 3 and 5 were closed without merging, because 6 contains them |
 | qore | none | see below |
 | qne-registry | none | see below |
 
@@ -18,12 +18,12 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 
 | WP | State | Notes |
 |---|---|---|
-| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25; ADR-0011 and ADR-0012 are proposed |
-| WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; installer, signing, SBOM and dependency audit are not started |
-| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved; the library can run jobs (ADR-0012, proposed); encrypted profiles and jobs are not connected to the app |
-| WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011, proposed). Real modules wait for the root key; module storage is missing |
+| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25; ADR-0011 to ADR-0013 are proposed |
+| WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; dependencies checked once by hand; installer, signing and SBOM are not started |
+| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved; the library can run jobs (ADR-0012, proposed); modules can store data in a profile for development (ADR-0013, proposed). A release opens no profile, and jobs are not connected to the app |
+| WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011, proposed). Real modules wait for the root key, module storage for the passphrase rule |
 | WP-04 | in progress | Resolver, host contract (Qore's ADR-0003, proposed) and a TypeScript SDK exist as drafts in the Qore repository. Not connected to Qne |
-| WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls |
+| WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette |
 | WP-06 | blocked | Real models need the owner's download approval. Model-free interfaces are not started |
 | WP-07 to WP-09 | not started | |
 
@@ -59,7 +59,7 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 | `pnpm check`, `pnpm test` (at `d70c0aa`; frontend unchanged since) | clean, 5 passed |
 | Release build and `smoke.mjs` | passed |
 
-## Open pull requests and local branches, 2026-12-26
+## Open pull requests and local branches, 2026-12-27
 
 All are drafts, and none may be merged without the owner. "Reviewed" means by a separate AI agent. The [integration report](../reports/validation/integration-2026-12-25.md) has the order, the local candidates and their results.
 
@@ -73,7 +73,7 @@ All are drafts, and none may be merged without the owner. "Reviewed" means by a 
 | [qne 22](https://github.com/kaiwen-technologies/qne/pull/22) | Jobs: cost independent of the backlog, limit, crash tests, on top of 19 | `98c67c2` | 19 |
 | [qne 23](https://github.com/kaiwen-technologies/qne/pull/23) | Creating and checking a module, on top of 20 | `bbe5768` | 20 |
 | [qne 24](https://github.com/kaiwen-technologies/qne/pull/24) | Visible borders of controls | `23a9bbe` | merge approval |
-| [qne 25](https://github.com/kaiwen-technologies/qne/pull/25) | Kill during a migration | **failed** at `da22e6b` | the focus fix below |
+| [qne 25](https://github.com/kaiwen-technologies/qne/pull/25) | Kill during a migration | `da22e6b`, in the third run | merge approval |
 | [qore 1](https://github.com/kaiwen-technologies/qore/pull/1), [2](https://github.com/kaiwen-technologies/qore/pull/2) | Base and resolver | 2: `ff488ea`; 1 is red alone | merge approval |
 | [qore 3](https://github.com/kaiwen-technologies/qore/pull/3) | Host contract, on top of 2 | `91dcdbe` | Qore's ADR-0003 |
 | [qore 4](https://github.com/kaiwen-technologies/qore/pull/4) | TypeScript SDK, on top of 3 | `fccc0e7` | 3 |
@@ -81,9 +81,14 @@ All are drafts, and none may be merged without the owner. "Reviewed" means by a 
 | [registry 3](https://github.com/kaiwen-technologies/qne-registry/pull/3) | Release check like in the app, on top of 2 | `e3e9cda` | 2 |
 | [registry 4](https://github.com/kaiwen-technologies/qne-registry/pull/4) | SBOM and provenance, unsigned, on top of 3 | `52bdc08` | 3 |
 
-Pull request 25 changes test code only. Its CI failed in the keyboard scenario of the isolation suite, because of a fault that is in `main`: a hidden module got the focus once a second, for up to about 100 ms, in which a key could reach it. Any run can fail by this. The fix is on the local branch `fix/wp-03-hidden-focus`, tested on Windows 11 with all 14 scenarios, not reviewed and not pushed.
+Pull request 25 failed twice because of a fault that was in `main`, and passed once 27 had repaired what the test looked at.
 
-Next, once the owner agrees: push the fix, read its CI, then run 25 again.
+**There is still a fault in `main`.** 27 judged by where the page says that the focus is. The browser can send the keys elsewhere: a hidden hostile module still received everything that the user typed into Qne ([WP-03](WP-03.md)). Only modules that a developer loads can do this today, because a release lists none.
+
+| Local branch, not pushed, no CI | Content |
+|---|---|
+| `fix/wp-03-hidden-keys`, from `main` | the repair, and a test that counts keys |
+| `feat/wp-05-palette`, on top of 26 and the repair | command palette, module storage (ADR-0013), a check of GitHub's download server, this text |
 
 ## Owner decisions
 
@@ -93,7 +98,7 @@ Next, once the owner agrees: push the fix, read its CI, then run 25 again.
 4. The root signing key ceremony, before the app can install real modules.
 5. Public distribution of third-party community modules. Accepting ADR-0009 does not approve it.
 6. How long finished jobs and events are kept (ADR-0012 proposes 30 days).
-7. ADR-0011, ADR-0012 and Qore's ADR-0003.
-8. Pushing `fix/wp-03-hidden-focus`.
+7. ADR-0011, ADR-0012, ADR-0013 and Qore's ADR-0003.
+8. Pushing `fix/wp-03-hidden-keys`, then `feat/wp-05-palette`.
 9. Whether `diag/flood-on-ci`, a branch with 9 diagnostic commits, may be deleted.
 10. Later: license, model downloads.
