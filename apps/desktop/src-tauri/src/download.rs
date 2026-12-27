@@ -549,4 +549,38 @@ mod tests {
         }
         assert_eq!(setup.load(), Err(Failure::Unreachable));
     }
+
+    /// GitHub leads to another host, which has to continue a part. Needs a few KB of the internet,
+    /// so it runs only when asked for by name.
+    #[test]
+    #[ignore = "uses the internet"]
+    fn github_continues_a_download_and_knows_an_unchanged_file() {
+        const PACKAGE: &str = "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/\
+            ripgrep-14.1.1-x86_64-pc-windows-msvc.zip.sha256";
+        const SIZE: u64 = 178;
+        const LIST: &str = "https://raw.githubusercontent.com/github/gitignore/main/Rust.gitignore";
+        let root = tempfile::tempdir().unwrap();
+        let downloads = Downloads::default();
+        let id = "test.one".parse().unwrap();
+        let load = |file: &Path| {
+            let read = || fs::read(file).unwrap();
+            block(downloads.package(&id, &PACKAGE.parse().unwrap(), SIZE, file, read))
+        };
+        let whole = load(&root.path().join("whole")).unwrap();
+        assert_eq!(whole.len() as u64, SIZE);
+        // Had the server started over, the marks at the beginning would be gone.
+        let part = root.path().join("part");
+        fs::write(&part, "#".repeat(40)).unwrap();
+        let continued = load(&part).unwrap();
+        assert!(continued.starts_with(&[b'#'; 40]));
+        assert_eq!(continued[40..], whole[40..]);
+
+        let list = LIST.parse().unwrap();
+        let Ok(Small::New { tag, .. }) = block(downloads.small(&list, 100_000, None)) else {
+            panic!("the list was not loaded");
+        };
+        assert!(tag.is_some());
+        let again = block(downloads.small(&list, 100_000, tag.as_deref()));
+        assert_eq!(again, Ok(Small::Unchanged));
+    }
 }
