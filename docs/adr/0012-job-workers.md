@@ -1,6 +1,6 @@
 # ADR-0012: Running jobs and delivering events
 
-Status: Proposed.
+Status: Accepted by the owner on 2026-12-28.
 
 ## Context
 
@@ -27,7 +27,7 @@ ADR-0005 keeps jobs and events in the profile database, but nothing runs them. T
 - A full disk uses up attempts like any other error. When they are gone the job is failed, and the user can resume it.
 - Events for a consumer that never comes back, such as one of a removed module, wait for ever. There is no rule yet for what removing a module does to its jobs and events.
 - Limits for CPU, battery and metered connections do not exist yet. They need a resource governor.
-- `purge` removes completed and cancelled jobs, and events that every consumer has had, after a time that the app sets (`Options::keep`). Failed jobs and dead letters stay, because the user can resume them. **How long is not decided**, so by default nothing is removed. The keys of removed work are free again: a request or event repeated later than that runs again. Proposal for the owner: 30 days.
+- `purge` removes completed and cancelled jobs, and events that every consumer has had, after a time that the app sets (`Options::keep`): 30 days, decided by the owner on 2026-12-28. Failed jobs and dead letters stay, because the user can resume them. Without that option nothing is removed. The keys of removed work are free again: a request or event repeated later than that runs again.
 
 ## Alternatives
 
