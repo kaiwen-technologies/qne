@@ -633,6 +633,9 @@ const scenarios = {
       await act("Uninstall Test keeper", "status", "Its data was kept");
       await press(`Delete the data of ${KEEPER}`);
       await press("Cancel");
+      await until("the question is gone", () =>
+        shell.evaluate("!document.querySelector('dialog')"),
+      );
       assert.ok(await has(`Delete the data of ${KEEPER}`));
       await press(`Delete the data of ${KEEPER}`);
       await act("Delete for good", "status", "was deleted");

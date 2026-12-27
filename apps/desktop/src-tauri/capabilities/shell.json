@@ -17,6 +17,7 @@
     "allow-keep-update",
     "allow-undo-update",
     "allow-uninstall-module",
+    "allow-delete-module-data",
     "allow-load-preferences",
     "allow-change-preferences"
   ]

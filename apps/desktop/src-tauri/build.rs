@@ -15,6 +15,7 @@ fn main() {
         "keep_update",
         "undo_update",
         "uninstall_module",
+        "delete_module_data",
         "load_preferences",
         "change_preferences",
     ]);
