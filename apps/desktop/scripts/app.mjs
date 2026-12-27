@@ -1,6 +1,6 @@
 // Starts the built app and drives its real window through the DevTools protocol.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -58,6 +58,22 @@ export async function run(exe, port, env, test) {
     app.kill();
   }
 }
+
+/** Types into the field with this label like a user, whichever way the page listens. */
+export const fill = (label, value) => `{
+  const text = ${JSON.stringify(label)};
+  const field = [...document.querySelectorAll("label")].find((l) => l.textContent === text).control;
+  const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  set.call(field, ${JSON.stringify(value)});
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}`;
+
+/** The folder with the keys and the database of the profile that is in use. */
+export const liveProfile = (data) =>
+  join(data, "profile", readFileSync(join(data, "profile/CURRENT"), "utf8"));
+
+/** For builds with the feature dev-modules, which make a profile with it by themselves. */
+export const PROFILE = { QNE_DEV_PROFILE: "a passphrase for tests" };
 
 export const HEADING = "document.querySelector('h1')?.textContent";
 

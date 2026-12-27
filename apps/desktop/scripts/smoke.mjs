@@ -2,17 +2,23 @@
 // Usage: node scripts/smoke.mjs <qne-desktop.exe> [screenshot.png]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { HEADING, powershell, run, temporaryDirectory } from "./app.mjs";
+import { fill, HEADING, liveProfile, powershell, run, temporaryDirectory, until } from "./app.mjs";
 
 const [exe, screenshot] = process.argv.slice(2);
 const shown = "[document.documentElement.dataset.theme, document.documentElement.lang].join()";
 const modules = join(import.meta.dirname, "../tests/modules");
 let chosen;
 const dataDirectory = temporaryDirectory("data");
+
+const PASSPHRASE = "beş ilgisiz kelime";
+const status = "window.__TAURI_INTERNALS__.invoke('profile_status')";
+/** In any language, because the first start follows Windows. */
+const labels = "[...document.querySelectorAll('label')].map((label) => label.textContent)";
+const submit = "document.querySelector('button[type=submit]').click()";
 
 // Counts connections, not requests: a bare connection is already a leak.
 let connections = 0;
@@ -28,11 +34,14 @@ try {
   const env = {
     QNE_DATA_DIR: dataDirectory,
     QNE_DEV_MODULES: modules,
+    QNE_DEV_PROFILE: "a passphrase for tests",
     QNE_DEV_STORE: modules,
     QNE_DEV_STORE_URL: `https://127.0.0.1:${canary.address().port}/`,
   };
   await run(exe, 9333, env, check);
   await run(exe, 9334, env, checkRestart);
+  unlinkSync(join(liveProfile(dataDirectory), "key.dpapi"));
+  await run(exe, 9335, env, checkRecovery);
   await checkDoubleStart();
 } catch (error) {
   failed = true;
@@ -50,6 +59,8 @@ async function check({ send, evaluate }, app) {
     "no test module is loaded",
   );
   assert.equal(await evaluate("typeof RTCPeerConnection"), "undefined", "WebRTC is removed");
+
+  await makeProfile(evaluate);
 
   // Through the page, and the opposite of what this Windows account starts with.
   const [theme, language] = (await evaluate(shown)).split(",");
@@ -90,6 +101,39 @@ async function check({ send, evaluate }, app) {
     writeFileSync(screenshot, Buffer.from(data, "base64"));
   }
   console.log("smoke test passed", info);
+}
+
+async function makeProfile(evaluate) {
+  assert.equal(await evaluate(status), "none", "a release makes no profile by itself");
+  const fields = (await evaluate(labels)).slice(2, 4);
+  for (const label of fields) await evaluate(fill(label, "elevenchars"));
+  await evaluate(submit);
+  await until("the refusal", () => evaluate("!!document.querySelector('[role=alert]')"));
+  const invoke = (passphrase) =>
+    evaluate(`window.__TAURI_INTERNALS__.invoke("create_profile",
+      { passphrase: ${JSON.stringify(passphrase)} }).then(() => "made", (error) => error)`);
+  assert.equal(await invoke("elevenchars"), "too-short", "the host checks it as well");
+  assert.ok(!existsSync(join(dataDirectory, "profile")));
+  for (const label of fields) await evaluate(fill(label, PASSPHRASE));
+  await evaluate(submit);
+  await until("the profile is open", async () => (await evaluate(status)) === "open");
+  await until("the home page", () => evaluate("!!document.querySelector('header button')"));
+  assert.equal(await invoke(PASSPHRASE), "failed", "there is only one");
+}
+
+/** As if the Windows account had been set up again. */
+async function checkRecovery({ evaluate }) {
+  assert.equal(await evaluate(status), "locked");
+  const [label] = await evaluate(labels);
+  await evaluate(fill(label, "something else"));
+  await evaluate(submit);
+  await until("the refusal", () => evaluate("!!document.querySelector('[role=alert]')"));
+  assert.equal(await evaluate(status), "locked");
+  await evaluate(fill(label, PASSPHRASE));
+  await evaluate(submit);
+  await until("the profile is open", async () => (await evaluate(status)) === "open");
+  assert.ok(existsSync(join(liveProfile(dataDirectory), "key.dpapi")), "Windows has a key again");
+  console.log("recovery test passed");
 }
 
 /** A second Qne for the same data shows the first one's window and ends. */
@@ -141,6 +185,7 @@ async function checkDoubleStart() {
 }
 
 async function checkRestart({ evaluate }) {
+  assert.equal(await evaluate(status), "open", "nobody has to type the passphrase");
   assert.equal(
     await evaluate(shown),
     `${chosen.theme},${chosen.language}`,

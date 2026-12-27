@@ -15,13 +15,15 @@ use qne_core::{
     module_state::Health,
 };
 use qne_package_manager::{
-    Active, Authorized, Environment, Limits, MAX_CATALOG_BYTES, MAX_ROOT_BYTES, PackageStore,
-    Release, StoreError, Timestamp, TrustError, TrustStore, UnknownData, permission_diff,
+    Active, Authorized, Environment, Installed, Limits, MAX_CATALOG_BYTES, MAX_ROOT_BYTES,
+    PackageStore, Release, StoreError, Timestamp, TrustError, TrustStore, UnknownData,
+    permission_diff,
 };
 use reqwest::Url;
 use tauri::State;
 
 use crate::{
+    choices::{Choices, ENABLED},
     download::{Downloads, Failure, Small},
     modules::{Modules, Package},
     storage::{ModuleData, Storage},
@@ -61,7 +63,15 @@ struct Store {
     /// Packages that are being loaded, named by their digest, and the tag of the catalog.
     downloads: PathBuf,
     data: ModuleData,
+    /// Where the user's choices are kept.
+    directory: PathBuf,
+    enabled: Choices,
+    hidden: BTreeSet<ModuleId>,
+    /// Language to display name, of every module that could run if it were enabled.
+    names: BTreeMap<ModuleId, BTreeMap<String, String>>,
 }
+
+const HIDDEN: &str = "modules-hidden.json";
 
 /// What the interface can tell the user. Details go to the log.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
@@ -87,6 +97,8 @@ pub enum Error {
 enum Status {
     NotInstalled,
     Ready,
+    /// The user does not let it run.
+    Disabled,
     /// Installed, but must not run.
     Damaged,
     Revoked,
@@ -116,6 +128,10 @@ pub struct Listed {
     /// From the catalog, unlike the names, which the module chose.
     publisher: Option<String>,
     status: Status,
+    /// Whether the user lets it run. It may still be damaged, for example.
+    enabled: bool,
+    /// Whether the user does not want to see it. It works all the same.
+    hidden: bool,
     version: Option<String>,
     /// Whether the user still has to keep or undo an update.
     undoable: bool,
@@ -217,6 +233,28 @@ pub fn delete_module_data(
     })
 }
 
+/// Lets a module run or not. Its package and its data stay.
+#[tauri::command(async)]
+pub fn enable_module(
+    library: State<'_, Library>,
+    modules: State<'_, Modules>,
+    id: ModuleId,
+    enabled: bool,
+) -> Result<(), Error> {
+    library.change(&modules, Some(&id), |store| store.enable(&id, enabled))
+}
+
+/// Shows a module in the list and in the search or not. It works all the same.
+#[tauri::command(async)]
+pub fn show_module(
+    library: State<'_, Library>,
+    modules: State<'_, Modules>,
+    id: ModuleId,
+    shown: bool,
+) -> Result<(), Error> {
+    library.change(&modules, None, |store| store.show(&id, shown))
+}
+
 impl Library {
     /// Without a registry there is nothing to install. A store that cannot be opened is reported
     /// when the user looks at the modules; the rest of Qne works without it.
@@ -229,10 +267,30 @@ impl Library {
         let Some(registry) = registry else {
             return Self(Ok(Mutex::new(None)));
         };
-        Self(Store::open(registry, directory, storage).map(|store| {
+        Self(Store::open(registry, directory, storage).map(|mut store| {
             store.publish(modules);
             Mutex::new(Some(store))
         }))
+    }
+
+    /// Runs `open`, which makes module data reachable, while nothing changes a module, and then
+    /// finishes what had to wait for the data.
+    pub fn when_opened<E>(
+        &self,
+        modules: &Modules,
+        open: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        let Ok(mut guard) = self.lock() else {
+            return open();
+        };
+        open()?;
+        if let Some(store) = guard.as_mut() {
+            if store.recover().is_err() {
+                eprintln!("modules: what was interrupted could not be finished");
+            }
+            store.publish(modules);
+        }
+        Ok(())
     }
 
     fn list(&self, modules: &Modules) -> Result<Overview, Error> {
@@ -246,6 +304,8 @@ impl Library {
                     id: id.clone(),
                     names: package.names.clone(),
                     status: Status::Ready,
+                    enabled: true,
+                    hidden: false,
                     version: Some(package.manifest.version.to_string()),
                     undoable: false,
                     publisher: None,
@@ -380,15 +440,24 @@ impl Store {
             source: registry.source,
             downloads: directory.join("downloads"),
             data: ModuleData::new(storage, directory.join("snapshots")),
+            directory: directory.to_owned(),
+            enabled: Choices::load(directory, ENABLED),
+            hidden: load_hidden(directory),
+            names: BTreeMap::new(),
         };
-        for (id, error) in store.packages.recover(&mut store.data)?.failed {
-            eprintln!("{id}: {error}");
-        }
+        store.recover()?;
         // The last trusted catalog still counts if this one cannot be used. From the internet it
         // is loaded only when the user asks.
         let _ = store.refresh_from_folder();
         store.sweep();
         Ok(store)
+    }
+
+    fn recover(&mut self) -> Result<(), Error> {
+        for (id, error) in self.packages.recover(&mut self.data)?.failed {
+            eprintln!("{id}: {error}");
+        }
+        Ok(())
     }
 
     fn refresh_from_folder(&mut self) -> Result<(), Error> {
@@ -512,7 +581,12 @@ impl Store {
         }
         // A first version has nothing to go back to.
         match self.packages.active(id)? {
-            Some(active) if active.previous.is_none() => self.confirm(id),
+            Some(active) if active.previous.is_none() => {
+                // Whoever installs a module wants to see and use it, whatever was chosen before.
+                self.show(id, true)?;
+                self.set_enabled(id, true)?;
+                self.confirm(id)
+            }
             _ => Ok(()),
         }
     }
@@ -523,6 +597,47 @@ impl Store {
             Ok(()) | Err(StoreError::NothingPending | StoreError::Corrupted(_)) => Ok(()),
             Err(error) => Err(error.into()),
         }
+    }
+
+    fn enable(&mut self, id: &ModuleId, enabled: bool) -> Result<(), Error> {
+        let installed = self.packages.installed()?;
+        if !installed.contains_key(id) {
+            return Err(Error::Failed);
+        }
+        let needs = |(other, module): (&ModuleId, &Installed)| {
+            self.enabled.allows(other) && module.dependencies.contains_key(id)
+        };
+        // Otherwise it would take others down without a word.
+        if !enabled && installed.iter().any(needs) {
+            return Err(Error::Required);
+        }
+        self.set_enabled(id, enabled)
+    }
+
+    fn set_enabled(&mut self, id: &ModuleId, enabled: bool) -> Result<(), Error> {
+        if self.enabled.allows(id) == enabled {
+            return Ok(());
+        }
+        let mut choices = self.enabled.clone();
+        choices.set(id, enabled);
+        choices.save(&self.directory, ENABLED).map_err(failed)?;
+        self.enabled = choices;
+        Ok(())
+    }
+
+    fn show(&mut self, id: &ModuleId, shown: bool) -> Result<(), Error> {
+        let mut hidden = self.hidden.clone();
+        let changed = if shown {
+            hidden.remove(id)
+        } else {
+            hidden.insert(id.clone())
+        };
+        if changed {
+            let bytes = serde_json::to_vec_pretty(&hidden).map_err(failed)?;
+            crate::preferences::replace(&self.directory, HIDDEN, &bytes).map_err(failed)?;
+            self.hidden = hidden;
+        }
+        Ok(())
     }
 
     /// The newest version that can be installed over what is there.
@@ -565,6 +680,14 @@ impl Store {
             let status = match health.get(id) {
                 None => Status::NotInstalled,
                 Some(Health::Healthy) if runnable.contains_key(id) => Status::Ready,
+                Some(Health::Healthy) if self.names.contains_key(id) => {
+                    if self.enabled.allows(id) {
+                        // What it needs is disabled.
+                        Status::MissingDependency
+                    } else {
+                        Status::Disabled
+                    }
+                }
                 Some(Health::Revoked) => Status::Revoked,
                 Some(Health::MissingDependency) => Status::MissingDependency,
                 Some(_) => Status::Damaged,
@@ -585,11 +708,10 @@ impl Store {
             }
             Some(Listed {
                 id: id.clone(),
-                names: runnable
-                    .get(id)
-                    .map(|p| p.names.clone())
-                    .unwrap_or_default(),
+                names: self.names.get(id).cloned().unwrap_or_default(),
                 status,
+                enabled: self.enabled.allows(id),
+                hidden: self.hidden.contains(id),
                 version: active.as_ref().map(|a| a.current.version.to_string()),
                 undoable: active.is_some_and(|a| !a.confirmed),
                 publisher,
@@ -602,8 +724,9 @@ impl Store {
         Ok(listed.collect())
     }
 
-    /// Lets exactly the healthy modules run.
-    fn publish(&self, modules: &Modules) {
+    /// Lets exactly the healthy modules run that are enabled, with everything that they need.
+    fn publish(&mut self, modules: &Modules) {
+        self.names.clear();
         let mut runnable = BTreeMap::new();
         let health = self.packages.health(&self.trust).unwrap_or_default();
         for (id, _) in health.into_iter().filter(|(_, h)| *h == Health::Healthy) {
@@ -612,13 +735,37 @@ impl Store {
             };
             match Package::read(&self.packages.package_dir(&id, &active.current)) {
                 Ok(package) => {
-                    runnable.insert(id, package);
+                    self.names.insert(id.clone(), package.names.clone());
+                    if self.enabled.allows(&id) {
+                        runnable.insert(id, package);
+                    }
                 }
                 Err(error) => eprintln!("{id}: {error}"),
             }
         }
+        // Each round may take away what another one needs.
+        loop {
+            let there: BTreeSet<ModuleId> = runnable.keys().cloned().collect();
+            runnable.retain(|_, package: &mut Package| {
+                (package.manifest.dependencies.keys()).all(|id| there.contains(id))
+            });
+            if runnable.len() == there.len() {
+                break;
+            }
+        }
         modules.publish(runnable);
     }
+}
+
+/// If this is lost, modules are seen that the user had hidden.
+fn load_hidden(directory: &Path) -> BTreeSet<ModuleId> {
+    let Ok(bytes) = fs::read(directory.join(HIDDEN)) else {
+        return BTreeSet::new();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+        eprintln!("{HIDDEN}: {error}");
+        BTreeSet::new()
+    })
 }
 
 fn environment() -> Result<Environment, Error> {

@@ -16,6 +16,6 @@ Status: **Proposed** (needs evidence or approval), **Accepted** (reversible engi
 | [0008](0008-module-api.md) | Module interface | Accepted |
 | [0009](0009-module-network.md) | Network access for modules | Accepted |
 | [0010](0010-network-choices.md) | Keeping the user's network choices | Accepted |
-| [0011](0011-downloads.md) | Downloading the module list and packages | Proposed |
-| [0012](0012-job-workers.md) | Job workers | Proposed |
-| [0013](0013-module-storage.md) | Module storage | Proposed |
+| [0011](0011-downloads.md) | Downloading the module list and packages | Accepted |
+| [0012](0012-job-workers.md) | Job workers | Accepted |
+| [0013](0013-module-storage.md) | Module storage | Accepted |

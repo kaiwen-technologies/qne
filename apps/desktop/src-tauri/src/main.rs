@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod choices;
 mod download;
 mod leave_key;
 mod library;
@@ -7,7 +8,6 @@ mod memory_guard;
 mod module_api;
 mod modules;
 mod network;
-mod network_choices;
 mod preferences;
 mod server_trust;
 mod shell_window;
@@ -78,26 +78,19 @@ fn registry() -> Result<Option<library::Registry>, Box<dyn std::error::Error>> {
     Ok(None)
 }
 
-/// An encrypted profile whose recovery passphrase is in QNE_DEV_PROFILE.
+/// Makes a profile without asking, so that tests can start on the home page.
 #[cfg(feature = "dev-modules")]
-fn storage(directory: &Path) -> Result<storage::Storage, Box<dyn std::error::Error>> {
-    use qne_storage::{Error, Profile};
-    let Ok(passphrase) = std::env::var("QNE_DEV_PROFILE") else {
-        return Ok(storage::Storage::closed(directory)?);
-    };
-    let schemas = [qne_module_data::SCHEMA];
-    let profile = match Profile::open(directory, &schemas) {
-        Err(Error::NotFound) => Profile::create(directory, &passphrase, &schemas),
-        opened => opened,
-    };
-    Ok(storage::Storage::new(profile?))
+fn prepare(storage: &storage::Storage) {
+    if let Ok(passphrase) = std::env::var("QNE_DEV_PROFILE")
+        && storage.status() == storage::Status::None
+        && let Err(error) = storage.create(&passphrase)
+    {
+        eprintln!("QNE_DEV_PROFILE: {error:?}");
+    }
 }
 
-/// None until the owner has decided the rule for recovery passphrases (ADR-0004).
 #[cfg(not(feature = "dev-modules"))]
-fn storage(directory: &Path) -> Result<storage::Storage, Box<dyn std::error::Error>> {
-    Ok(storage::Storage::closed(directory)?)
-}
+fn prepare(_: &storage::Storage) {}
 
 fn main() {
     tauri::Builder::default()
@@ -117,8 +110,13 @@ fn main() {
             library::undo_update,
             library::uninstall_module,
             library::delete_module_data,
+            library::enable_module,
+            library::show_module,
             preferences::load_preferences,
-            preferences::change_preferences
+            preferences::change_preferences,
+            storage::profile_status,
+            storage::create_profile,
+            storage::recover_profile
         ])
         .register_asynchronous_uri_scheme_protocol(modules::SCHEME, modules::serve)
         .setup(|app| {
@@ -131,8 +129,9 @@ fn main() {
             let claim = single_instance::claim_or_exit(&directory)?;
             let data = directory.clone();
             let modules = modules()?;
-            modules.restore_choices(network_choices::Choices::load(&directory));
-            let storage = Arc::new(storage(&directory.join("profile"))?);
+            modules.restore_choices(choices::Choices::load(&directory, choices::NETWORK));
+            let storage = Arc::new(storage::Storage::open(directory.join("profile")));
+            prepare(&storage);
             let library = library::Library::open(
                 registry()?,
                 &directory.join("modules"),
@@ -152,6 +151,13 @@ fn main() {
             claim.hold(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("the Qne window could not be started");
+        .build(tauri::generate_context!())
+        .expect("the Qne window could not be started")
+        .run(|app, event| {
+            if let (tauri::RunEvent::Exit, Some(storage)) =
+                (event, app.try_state::<Arc<storage::Storage>>())
+            {
+                storage.close();
+            }
+        });
 }

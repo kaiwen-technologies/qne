@@ -13,6 +13,7 @@ tauri-build = "2"
 
 [dependencies]
 qne-core.workspace = true
+qne-jobs.workspace = true
 qne-module-data.workspace = true
 qne-package-manager.workspace = true
 qne-storage.workspace = true

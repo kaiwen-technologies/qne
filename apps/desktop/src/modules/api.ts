@@ -9,7 +9,11 @@ export interface Module {
   names: Record<string, string>;
   /** From the catalog, unlike the names, which the module chose. */
   publisher: string | null;
-  status: "not-installed" | "ready" | "damaged" | "revoked" | "missing-dependency";
+  status: "not-installed" | "ready" | "disabled" | "damaged" | "revoked" | "missing-dependency";
+  /** Whether the user lets it run. It may still be damaged, for example. */
+  enabled: boolean;
+  /** Whether the user does not want to see it. It works all the same. */
+  hidden: boolean;
   version: string | null;
   /** Whether the user still has to keep or undo an update. */
   undoable: boolean;
@@ -85,6 +89,12 @@ export const installModule = (id: string, version: string) =>
 export const keepUpdate = (id: string) => invoke<void>("keep_update", { id });
 export const undoUpdate = (id: string) => invoke<void>("undo_update", { id });
 export const uninstallModule = (id: string) => invoke<void>("uninstall_module", { id });
+/** Its package and its data stay. */
+export const enableModule = (id: string, enabled: boolean) =>
+  invoke<void>("enable_module", { id, enabled });
+/** Only whether it is seen. It works all the same. */
+export const showModule = (id: string, shown: boolean) =>
+  invoke<void>("show_module", { id, shown });
 
 /** For good. Only for a module that is not installed, and only after the user has confirmed it. */
 export const deleteModuleData = (id: string) => invoke<void>("delete_module_data", { id });

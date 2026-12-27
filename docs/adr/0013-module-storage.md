@@ -1,6 +1,6 @@
 # ADR-0013: Module storage
 
-Status: Proposed. The code is not in `main`; no release opens a profile yet, so no module can store anything in one.
+Status: Accepted by the owner on 2026-12-28.
 
 ## Context
 
@@ -31,7 +31,7 @@ Option 3, in `crates/module-data`.
 - A copy before an update doubles the space that a module uses, until the update is kept or undone.
 - Deleted data leaves the database at once, but SQLite reuses its pages later, so an encrypted remainder can stay in the file. Whoever has the key could find it. Backups are not changed.
 - Modules are installed for the computer and data belongs to a profile. With several profiles an update has to copy the data of each, also of those that are locked. That is not solved; there is one profile.
-- The release build now contains SQLCipher and OpenSSL, although it opens no profile.
+- The release build now contains SQLCipher and OpenSSL, because every start opens the profile (ADR-0004).
 - A module that is closed loses what it had not sent yet. The host cannot know about it.
 
 ## What would reverse this

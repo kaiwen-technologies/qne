@@ -12,6 +12,7 @@ import {
   attach,
   connect,
   HEADING,
+  PROFILE,
   powershell,
   run,
   targets,
@@ -478,7 +479,7 @@ async function clipboard(shell, module, write, env) {
 function isolated() {
   const data = temporaryDirectory("data");
   writeFileSync(join(data, "preferences.json"), '{"theme":"dark","language":"en"}');
-  return { QNE_DEV_MODULES: modules, QNE_DATA_DIR: data };
+  return { ...PROFILE, QNE_DEV_MODULES: modules, QNE_DATA_DIR: data };
 }
 
 /** A harmful module is closed, and the shell stays usable meanwhile and afterwards. */

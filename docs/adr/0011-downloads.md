@@ -1,6 +1,6 @@
 # ADR-0011: Downloading the module list and packages
 
-Status: Proposed.
+Status: Accepted by the owner on 2026-12-28.
 
 ## Context
 

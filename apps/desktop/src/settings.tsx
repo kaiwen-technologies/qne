@@ -12,7 +12,7 @@ interface Props {
 }
 
 export function Settings({ theme, onChange, onClose }: Props) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const heading = useRef<HTMLHeadingElement>(null);
   const [version, setVersion] = useState<string | null>();
 
@@ -37,6 +37,22 @@ export function Settings({ theme, onChange, onClose }: Props) {
       <h1 ref={heading} tabIndex={-1} className="mb-4 font-semibold text-xl outline-none">
         {t("settings.title")}
       </h1>
+      <Appearance theme={theme} onChange={onChange} />
+      {version !== undefined && (
+        <p className="flex justify-between py-3">
+          <span>{t("settings.version")}</span>
+          <span className="text-muted">{version ?? t("settings.versionUnavailable")}</span>
+        </p>
+      )}
+    </main>
+  );
+}
+
+/** Also asked when Qne starts for the first time. */
+export function Appearance({ theme, onChange }: Pick<Props, "theme" | "onChange">) {
+  const { t, i18n } = useTranslation();
+  return (
+    <>
       <Select
         label={t("settings.theme")}
         value={theme}
@@ -59,13 +75,7 @@ export function Settings({ theme, onChange, onClose }: Props) {
           </option>
         ))}
       </Select>
-      {version !== undefined && (
-        <p className="flex justify-between py-3">
-          <span>{t("settings.version")}</span>
-          <span className="text-muted">{version ?? t("settings.versionUnavailable")}</span>
-        </p>
-      )}
-    </main>
+    </>
   );
 }
 

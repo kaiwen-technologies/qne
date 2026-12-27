@@ -4,18 +4,50 @@
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io,
+    io, mem,
     path::{Path, PathBuf},
     sync::{Arc, PoisonError, RwLock},
+    time::Duration,
 };
 
 use qne_core::ModuleId;
+use qne_jobs::{
+    SystemClock,
+    worker::{Options, Registry, Workers},
+};
 use qne_module_data::{Error, Limits};
 use qne_package_manager::{DataVersion, Migration, MigrationStep};
-use qne_storage::{Database, Profile};
+use qne_storage::{Profile, Schema};
 use serde_json::{Value, json};
+use tauri::State as Managed;
 
-use crate::modules::Modules;
+use crate::{library::Library, modules::Modules};
+
+#[tauri::command]
+pub fn profile_status(storage: Managed<'_, Arc<Storage>>) -> Status {
+    storage.status()
+}
+
+#[tauri::command(async)]
+pub fn create_profile(
+    storage: Managed<'_, Arc<Storage>>,
+    library: Managed<'_, Library>,
+    modules: Managed<'_, Modules>,
+    passphrase: String,
+) -> Result<(), Refusal> {
+    library.when_opened(&modules, || storage.create(&passphrase))
+}
+
+/// Opens the profile when Windows cannot, for example after its account was set up again.
+#[tauri::command(async)]
+pub fn recover_profile(
+    storage: Managed<'_, Arc<Storage>>,
+    library: Managed<'_, Library>,
+    modules: Managed<'_, Modules>,
+    passphrase: String,
+) -> Result<(), Refusal> {
+    library.when_opened(&modules, || storage.recover(&passphrase))
+}
 
 /// A call of `qne.storage`.
 #[derive(Debug, PartialEq)]
@@ -45,71 +77,187 @@ pub struct Write {
     changes: BTreeMap<String, Option<String>>,
 }
 
+/// Decided by the owner (ADR-0004). Counted as Unicode characters.
+const MIN_PASSPHRASE: usize = 12;
+/// How long finished jobs and events are kept. Decided by the owner (ADR-0012).
+const KEEP_FINISHED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// For jobs that are running when Qne closes. They start again next time.
+const GRACE: Duration = Duration::from_secs(2);
+
 #[derive(Default)]
 enum State {
     /// There is no profile, so no module has stored anything.
     #[default]
     None,
-    /// There is one that is not open. What modules have stored in it is unknown.
+    /// Windows could not give the key back. The recovery passphrase can open it.
     Locked,
-    #[cfg_attr(
-        not(feature = "dev-modules"),
-        allow(
-            dead_code,
-            reason = "no release opens a profile before the passphrase rule"
-        )
-    )]
-    Open(Profile),
+    /// There is one that could not be opened. Like for a locked one, what is in it is unknown.
+    Unusable,
+    Open {
+        profile: Arc<Profile>,
+        workers: Workers,
+    },
+}
+
+/// What the interface has to ask the user for.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status {
+    None,
+    Locked,
+    Unusable,
+    Open,
+}
+
+/// Why a profile was neither made nor opened. Details go to the log, never a passphrase.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Refusal {
+    TooShort,
+    Wrong,
+    Failed,
+}
+
+impl From<qne_storage::Error> for Refusal {
+    fn from(error: qne_storage::Error) -> Self {
+        if matches!(error, qne_storage::Error::RecoveryFailed) {
+            return Self::Wrong;
+        }
+        eprintln!("profile: {error}");
+        Self::Failed
+    }
 }
 
 #[derive(Default)]
 pub struct Storage {
-    state: State,
+    directory: PathBuf,
+    state: RwLock<State>,
     /// Held for reading by every call of a module while it runs.
     calls: RwLock<()>,
 }
 
+fn schemas() -> [Schema; 2] {
+    [qne_module_data::SCHEMA, qne_jobs::SCHEMA]
+}
+
+fn opened(profile: Profile) -> Result<State, qne_storage::Error> {
+    // The passphrase stays the same. Without this, losing Windows' key would lose the data. If it
+    // fails, for example on a full disk, the data can still be used, and the next start tries again.
+    let repaired = profile.recovery_intact().and_then(|intact| {
+        if intact {
+            return Ok(());
+        }
+        eprintln!("profile: the recovery file was damaged and is written again");
+        profile.repair_recovery()
+    });
+    if let Err(error) = repaired {
+        eprintln!("profile: the recovery file could not be checked or written: {error}");
+    }
+    let profile = Arc::new(profile);
+    let options = Options {
+        keep: Some(KEEP_FINISHED),
+        ..Options::default()
+    };
+    // Nothing can be run yet. Jobs of a type that nobody knows wait.
+    let registry = Registry::default();
+    let workers = Workers::start(profile.clone(), Arc::new(SystemClock), registry, options);
+    let workers = workers.map_err(|error| match error {
+        qne_jobs::Error::Storage(error) => error,
+        error => qne_storage::Error::Io(io::Error::other(error)),
+    })?;
+    Ok(State::Open { profile, workers })
+}
+
 impl Storage {
-    #[cfg_attr(
-        not(feature = "dev-modules"),
-        allow(
-            dead_code,
-            reason = "no release opens a profile before the passphrase rule"
-        )
-    )]
-    pub fn new(profile: Profile) -> Self {
+    /// Opens the profile in this directory with the key that Windows keeps, if there is one.
+    pub fn open(directory: PathBuf) -> Self {
+        let state = match Profile::open(&directory, &schemas()).and_then(opened) {
+            Ok(state) => state,
+            Err(qne_storage::Error::NotFound) => State::None,
+            Err(qne_storage::Error::OsKeyUnavailable) => State::Locked,
+            Err(error) => {
+                eprintln!("profile: {error}");
+                State::Unusable
+            }
+        };
         Self {
-            state: State::Open(profile),
+            directory,
+            state: RwLock::new(state),
             calls: RwLock::default(),
         }
     }
 
-    /// Without opening the profile that may be in this directory.
-    pub fn closed(directory: &Path) -> io::Result<Self> {
-        let state = if is_empty(directory)? {
-            State::None
-        } else {
-            State::Locked
-        };
-        Ok(Self {
-            state,
-            ..Self::default()
-        })
-    }
-
-    fn database(&self) -> Option<&Database> {
-        match &self.state {
-            State::Open(profile) => Some(profile.database()),
-            State::None | State::Locked => None,
+    pub fn status(&self) -> Status {
+        match &*self.state.read().unwrap_or_else(PoisonError::into_inner) {
+            State::None => Status::None,
+            State::Locked => Status::Locked,
+            State::Unusable => Status::Unusable,
+            State::Open { .. } => Status::Open,
         }
     }
 
-    /// None if there certainly is no data. While a profile is locked, nobody may act as if there
+    /// Makes the profile. The passphrase is the only way to the data without this Windows account.
+    pub fn create(&self, passphrase: &str) -> Result<(), Refusal> {
+        if passphrase.chars().count() < MIN_PASSPHRASE {
+            return Err(Refusal::TooShort);
+        }
+        self.enter(Status::None, || {
+            match Profile::create(&self.directory, passphrase, &schemas()) {
+                // It exists, and opening finishes it.
+                Err(qne_storage::Error::PublicationPending) => {
+                    Profile::open(&self.directory, &schemas())
+                }
+                result => result,
+            }
+        })
+    }
+
+    pub fn recover(&self, passphrase: &str) -> Result<(), Refusal> {
+        self.enter(Status::Locked, || {
+            Profile::recover(&self.directory, passphrase, &schemas())
+        })
+    }
+
+    fn enter(
+        &self,
+        from: Status,
+        open: impl FnOnce() -> Result<Profile, qne_storage::Error>,
+    ) -> Result<(), Refusal> {
+        // Two calls at once would both try. The second one finds the profile open.
+        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        match (&*state, from) {
+            (State::None, Status::None) | (State::Locked, Status::Locked) => {}
+            _ => return Err(Refusal::Failed),
+        }
+        *state = opened(open()?)?;
+        Ok(())
+    }
+
+    /// Before Qne ends, so that nothing is cut off in the middle.
+    pub fn close(&self) {
+        self.settle();
+        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        if let State::Open { workers, .. } = mem::replace(&mut *state, State::Unusable)
+            && !workers.stop(GRACE)
+        {
+            eprintln!("profile: a job did not end in time");
+        }
+    }
+
+    fn profile(&self) -> Option<Arc<Profile>> {
+        match &*self.state.read().unwrap_or_else(PoisonError::into_inner) {
+            State::Open { profile, .. } => Some(profile.clone()),
+            State::None | State::Locked | State::Unusable => None,
+        }
+    }
+
+    /// None if there certainly is no data. While a profile is not open, nobody may act as if there
     /// were none: undoing an update would then delete what the profile holds.
-    fn known(&self) -> io::Result<Option<&Database>> {
-        match &self.state {
-            State::Locked => Err(io::Error::other("the profile is locked")),
-            State::None | State::Open(_) => Ok(self.database()),
+    fn known(&self) -> io::Result<Option<Arc<Profile>>> {
+        match &*self.state.read().unwrap_or_else(PoisonError::into_inner) {
+            State::None => Ok(None),
+            State::Open { profile, .. } => Ok(Some(profile.clone())),
+            State::Locked | State::Unusable => Err(io::Error::other("the profile is not open")),
         }
     }
 
@@ -118,7 +266,8 @@ impl Storage {
         let _running = self.calls.read().unwrap_or_else(PoisonError::into_inner);
         // Only now, so that `settle` either waits for this call or makes it end here.
         let module = modules.may_store(instance).ok_or("denied")?;
-        let database = self.database().ok_or("unavailable")?;
+        let profile = self.profile().ok_or("unavailable")?;
+        let database = profile.database();
         let result = match call {
             Call::Get(Get { key }) => database
                 .read(|connection| qne_module_data::get(connection, &module, &key))
@@ -152,10 +301,10 @@ impl Storage {
 
     /// Bytes of every module that has data, installed or not.
     pub fn sizes(&self) -> BTreeMap<ModuleId, i64> {
-        let Some(database) = self.database() else {
+        let Some(profile) = self.profile() else {
             return BTreeMap::new();
         };
-        (database.read(qne_module_data::stored)).unwrap_or_else(|error| {
+        (profile.database().read(qne_module_data::stored)).unwrap_or_else(|error| {
             eprintln!("storage: {error}");
             BTreeMap::new()
         })
@@ -196,11 +345,11 @@ impl ModuleData {
         step: &MigrationStep,
         change: fn(&rusqlite::Transaction<'_>, &ModuleId, u64) -> Result<(), Error>,
     ) -> io::Result<()> {
-        let Some(database) = self.storage.known()? else {
+        let Some(profile) = self.storage.known()? else {
             return Ok(());
         };
         let (module, number) = (step.module.clone(), step.snapshot);
-        database
+        (profile.database())
             .write(move |transaction| change(transaction, &module, number))
             .map_err(io::Error::other)
     }
@@ -225,19 +374,20 @@ fn refuse_files(step: &MigrationStep) -> io::Result<()> {
 
 impl Migration for ModuleData {
     fn holds_data(&mut self, module: &ModuleId) -> io::Result<bool> {
-        let Some(database) = self.storage.known()? else {
+        let Some(profile) = self.storage.known()? else {
             return Ok(false);
         };
-        let usage = database.read(|connection| qne_module_data::usage(connection, module));
+        let usage =
+            (profile.database()).read(|connection| qne_module_data::usage(connection, module));
         Ok(usage.map_err(io::Error::other)?.items > 0)
     }
 
     fn erase(&mut self, module: &ModuleId) -> io::Result<()> {
-        let Some(database) = self.storage.known()? else {
+        let Some(profile) = self.storage.known()? else {
             return Ok(());
         };
         let module = module.clone();
-        database
+        (profile.database())
             .write(move |transaction| qne_module_data::erase(transaction, &module))
             .map_err(io::Error::other)
     }
@@ -253,8 +403,9 @@ impl Migration for ModuleData {
                 }
             }
         }
-        if let Some(database) = self.storage.known()? {
-            let kept = database.read(|connection| qne_module_data::snapshots(connection, module));
+        if let Some(profile) = self.storage.known()? {
+            let kept = (profile.database())
+                .read(|connection| qne_module_data::snapshots(connection, module));
             found.extend(kept.map_err(io::Error::other)?);
         }
         found.sort_unstable();
@@ -279,9 +430,9 @@ impl Migration for ModuleData {
     }
 
     fn restore(&mut self, step: &MigrationStep) -> io::Result<()> {
-        if let Some(database) = self.storage.known()? {
+        if let Some(profile) = self.storage.known()? {
             let (module, number) = (step.module.clone(), step.snapshot);
-            let restored = database
+            let restored = (profile.database())
                 .write(move |transaction| qne_module_data::restore(transaction, &module, number));
             if restored.map_err(io::Error::other)? {
                 return Ok(());
@@ -315,10 +466,82 @@ mod tests {
         id.parse().unwrap()
     }
 
+    const PASSPHRASE: &str = "for tests only";
+
     fn storage(root: &Path) -> Arc<Storage> {
-        let schemas = [qne_module_data::SCHEMA];
-        let profile = Profile::create(&root.join("profile"), "for tests", &schemas).unwrap();
-        Arc::new(Storage::new(profile))
+        let storage = Storage::open(root.join("profile"));
+        storage.create(PASSPHRASE).unwrap();
+        Arc::new(storage)
+    }
+
+    fn lose_windows_key(root: &Path) {
+        let folders = fs::read_dir(root.join("profile")).unwrap();
+        let live = folders
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.is_dir())
+            .unwrap();
+        fs::remove_file(live.join("key.dpapi")).unwrap();
+    }
+
+    #[test]
+    fn a_profile_needs_twelve_characters_and_then_opens_by_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("profile");
+        let new = Storage::open(folder.clone());
+        assert_eq!(new.status(), Status::None);
+        assert_eq!(new.recover(PASSPHRASE), Err(Refusal::Failed));
+        // Eleven characters, but more bytes.
+        assert_eq!(new.create("şifreleğiöü"), Err(Refusal::TooShort));
+        assert!(!folder.exists());
+        assert_eq!(new.create("şifreleğiöüı"), Ok(()));
+        assert_eq!(new.status(), Status::Open);
+        assert_eq!(new.create(PASSPHRASE), Err(Refusal::Failed));
+        new.close();
+        assert_eq!(new.status(), Status::Unusable);
+        assert_eq!(Storage::open(folder).status(), Status::Open);
+    }
+
+    #[test]
+    fn without_the_key_of_windows_only_the_passphrase_opens_the_data() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("profile");
+        let (_files, modules) = crate::modules::tests::with_storage(&[ID]);
+        let instance = modules.open(&module(ID)).unwrap().instance;
+        let first = storage(root.path());
+        first.run(&modules, instance, set("a", "1")).unwrap();
+        first.close();
+        lose_windows_key(root.path());
+
+        let locked = Storage::open(folder.clone());
+        assert_eq!(locked.status(), Status::Locked);
+        assert_eq!(locked.create(PASSPHRASE), Err(Refusal::Failed));
+        assert_eq!(locked.recover("something else"), Err(Refusal::Wrong));
+        assert_eq!(locked.status(), Status::Locked);
+        assert_eq!(locked.recover(PASSPHRASE), Ok(()));
+        assert_eq!(locked.run(&modules, instance, get("a")), Ok(json!("1")));
+        locked.close();
+        assert_eq!(Storage::open(folder).status(), Status::Open);
+    }
+
+    #[test]
+    fn a_damaged_recovery_file_is_repaired_and_other_damage_changes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("profile");
+        storage(root.path()).close();
+        let entries = || fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path());
+        let live = entries().find(|path| path.is_dir()).unwrap();
+        fs::write(live.join("key.recovery"), "damaged").unwrap();
+        Storage::open(folder.clone()).close();
+        lose_windows_key(root.path());
+        let locked = Storage::open(folder.clone());
+        assert_eq!(locked.recover(PASSPHRASE), Ok(()), "it was written again");
+        locked.close();
+
+        fs::remove_file(folder.join("CURRENT")).unwrap();
+        let unusable = Storage::open(folder.clone());
+        assert_eq!(unusable.status(), Status::Unusable);
+        assert_eq!(unusable.create(PASSPHRASE), Err(Refusal::Failed));
+        assert!(live.join("qne.db").exists());
     }
 
     fn set(key: &str, value: &str) -> Call {
@@ -461,7 +684,7 @@ mod tests {
     fn while_the_profile_is_locked_no_data_is_taken_for_missing() {
         let root = tempfile::tempdir().unwrap();
         let markers = root.path().join("snapshots");
-        let empty = Storage::closed(&root.path().join("profile")).unwrap();
+        let empty = Storage::open(root.path().join("profile"));
         assert!(
             !ModuleData::new(Arc::new(empty), markers.clone())
                 .holds_data(&module(ID))
@@ -469,7 +692,8 @@ mod tests {
         );
 
         drop(storage(root.path()));
-        let locked = Arc::new(Storage::closed(&root.path().join("profile")).unwrap());
+        lose_windows_key(root.path());
+        let locked = Arc::new(Storage::open(root.path().join("profile")));
         let (_files, modules) = crate::modules::tests::with_storage(&[ID]);
         let instance = modules.open(&module(ID)).unwrap().instance;
         assert_eq!(locked.run(&modules, instance, get("a")), Err("unavailable"));

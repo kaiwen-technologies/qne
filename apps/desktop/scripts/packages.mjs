@@ -2,10 +2,19 @@
 // Usage: node scripts/packages.mjs <qne-desktop.exe built with the dev-modules feature> [scenario...]
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { connect, run, targets, temporaryDirectory, until } from "./app.mjs";
+import {
+  connect,
+  fill,
+  liveProfile,
+  PROFILE,
+  run,
+  targets,
+  temporaryDirectory,
+  until,
+} from "./app.mjs";
 import { serveHttps } from "./https-server.mjs";
 import { Registry } from "./registry.mjs";
 
@@ -20,7 +29,7 @@ function prepare() {
   registry.add(ONE, "1.0.0");
   registry.add(TWO, "1.0.0", { manifest: { dependencies: { [ONE]: "^1.0.0" } } });
   registry.publish();
-  return { registry, env: { QNE_DATA_DIR: data, QNE_DEV_STORE: registry.directory } };
+  return { registry, env: { ...PROFILE, QNE_DATA_DIR: data, QNE_DEV_STORE: registry.directory } };
 }
 
 /**
@@ -64,6 +73,7 @@ async function prepareWeb() {
     parts,
     env: {
       ...env,
+      ...PROFILE,
       QNE_DATA_DIR: data,
       QNE_DEV_STORE: registry.directory,
       QNE_DEV_STORE_URL: `https://${host}/`,
@@ -109,7 +119,7 @@ function drive(shell, port) {
 const scenarios = {
   async lifecycle(port) {
     const { registry, env } = prepare();
-    await run(exe, port, env, async (shell, app) => {
+    await run(exe, port, env, async (shell) => {
       const { has, act, openAndRead, leave } = drive(shell, port);
       await act("Install test.one", "status", "was installed");
       assert.equal(await openAndRead("Test one", ONE), "1.0.0");
@@ -136,6 +146,30 @@ const scenarios = {
       await act("Keep the update of Test one", "status", "was kept");
       assert.ok(!(await has("Undo the update of Test one")));
 
+      await act("Disable Test one", "alert", "Another installed module");
+      await act("Disable Test two", "status", "is disabled");
+      await act("Hide Test two", "status", "is hidden");
+      const refused = await shell.evaluate(`window.__TAURI_INTERNALS__
+        .invoke("open_module", { id: "${TWO}" }).then(() => "opened", (error) => error)`);
+      assert.equal(refused, "not installed", "not even past the interface");
+      await act("Disable Test one", "status", "is disabled");
+      await act("Enable Test two", "status", "can run again");
+      await until("it needs the other one", () =>
+        shell.evaluate(`document.body.textContent.includes("Needs a module that is")`),
+      );
+      await act("Enable Test one", "status", "can run again");
+      await act("Disable Test two", "status", "is disabled");
+    });
+    // Chosen for good, and undone by installing again.
+    await run(exe, port + 40, env, async (shell, app) => {
+      const { has, act, openAndRead, leave } = drive(shell, port + 40);
+      await until("the module is listed", () => has("Enable Test two"));
+      assert.ok(await has("Show Test two in the list"));
+      await act("Uninstall Test two", "status", "was uninstalled");
+      await act("Install test.two", "status", "was installed");
+      assert.ok(await has("Hide Test two"));
+      assert.equal(await openAndRead("Test two", TWO), "1.0.0");
+      await leave();
       await act("Uninstall Test two", "status", "was uninstalled");
       await act("Uninstall Test one", "status", "was uninstalled");
       assert.ok(await has("Install test.one"));
@@ -541,13 +575,12 @@ const scenarios = {
     registry.add(OTHER, "1.0.0", { manifest: { permissions } });
     registry.publish();
     const secret = "a sentence that only the module knows";
-    const profile = { ...env, QNE_DEV_PROFILE: "a passphrase for tests" };
     const call = async (port, id, expression) => {
       const frame = await connect(port, "iframe", `qne-module.${id}.i`);
       return frame.evaluate(`${expression}.catch((error) => error.code)`);
     };
 
-    await run(exe, port, profile, async (shell) => {
+    await run(exe, port, env, async (shell) => {
       const { act, openAndRead, leave } = drive(shell, port);
       for (const id of [KEEPER, OTHER, ONE]) await act(`Install ${id}`, "status", "was installed");
       await openAndRead("Test keeper", KEEPER);
@@ -600,17 +633,24 @@ const scenarios = {
 
     registry.add(KEEPER, "1.1.0", { manifest: { permissions } });
     registry.publish();
-    // With the profile closed nobody knows what the module has stored, so nothing changes it.
+    // As if the Windows account had been set up again. With the profile closed nobody knows what
+    // the module has stored, so nothing changes it, and nothing is stored without encryption.
+    unlinkSync(join(liveProfile(env.QNE_DATA_DIR), "key.dpapi"));
     await run(exe, port + 60, env, async (shell) => {
-      const { act, openAndRead, leave } = drive(shell, port + 60);
+      const { press, act, openAndRead, leave } = drive(shell, port + 60);
+      await press("Continue without your data");
       await act("Check for updates", "status", "up to date");
       await act("Update Test keeper to 1.1.0", "alert", "");
       assert.equal(await openAndRead("Test keeper", KEEPER), "1.0.0");
       assert.equal(await call(port + 60, KEEPER, "qne.storage.get('note')"), "unavailable");
       await leave();
     });
-    await run(exe, port + 20, profile, async (shell) => {
+    await run(exe, port + 20, env, async (shell) => {
       const { has, press, act, openAndRead, leave } = drive(shell, port + 20);
+      await shell.evaluate(fill("Recovery passphrase", "not the right one"));
+      await act("Open profile", "alert", "does not open the profile");
+      await shell.evaluate(fill("Recovery passphrase", PROFILE.QNE_DEV_PROFILE));
+      await press("Open profile");
       const read = () =>
         call(port + 20, KEEPER, "qne.storage.get('note').then((n) => n?.text ?? 'nothing')");
       await act("Check for updates", "status", "up to date");
@@ -647,17 +687,6 @@ const scenarios = {
       await openAndRead("Test reader", OTHER);
       const own = "qne.storage.set('own', 1).then(() => qne.storage.get('own'))";
       assert.equal(await call(port + 20, OTHER, own), 1);
-    });
-
-    // Without a profile nothing is stored anywhere, rather than without encryption.
-    const without = prepare();
-    without.registry.add(KEEPER, "1.0.0", { manifest: { permissions } });
-    without.registry.publish();
-    await run(exe, port + 40, without.env, async (shell) => {
-      const { act, openAndRead } = drive(shell, port + 40);
-      await act(`Install ${KEEPER}`, "status", "was installed");
-      await openAndRead("Test keeper", KEEPER);
-      assert.equal(await call(port + 40, KEEPER, "qne.storage.set('a', 1)"), "unavailable");
     });
   },
 

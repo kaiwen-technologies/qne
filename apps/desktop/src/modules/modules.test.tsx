@@ -45,7 +45,16 @@ beforeEach(async () => {
         store: true,
         catalog: { generated: "2026-01-02T12:00:00Z", expired: false },
         modules: [
-          { ...module, undoable: false, offer: null, network: null, data: null, ...listed },
+          {
+            ...module,
+            enabled: true,
+            hidden: false,
+            undoable: false,
+            offer: null,
+            network: null,
+            data: null,
+            ...listed,
+          },
         ],
       };
     }
@@ -554,4 +563,37 @@ test("the user learns that undoing an update also changes the data", async () =>
   await settle();
   expect(screen.getByText(/also brings its data back/)).toBeVisible();
   expect(screen.getByText("Stored data: 0.1 KB")).toBeVisible();
+});
+
+test("a disabled module cannot be opened, and can be enabled again", async () => {
+  listed = { status: "disabled", enabled: false };
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  expect(screen.getByRole("button", { name: "One" })).toBeDisabled();
+  expect(screen.getByText("Disabled")).toBeInTheDocument();
+  listed = {};
+  fireEvent.click(screen.getByRole("button", { name: "Enable One" }));
+  await settle();
+  expect(calls).toContainEqual(["enable_module", { id: "test.one", enabled: true }]);
+  expect(screen.getByRole("status")).toHaveTextContent("One can run again");
+  expect(screen.getByRole("button", { name: "One" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Disable One" }));
+  await settle();
+  expect(calls).toContainEqual(["enable_module", { id: "test.one", enabled: false }]);
+});
+
+test("a hidden module moves to the end of the list and out of the search", async () => {
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  expect(screen.queryByText(/Hidden modules/)).toBeNull();
+  listed = { hidden: true };
+  fireEvent.click(screen.getByRole("button", { name: "Hide One" }));
+  await settle();
+  expect(calls).toContainEqual(["show_module", { id: "test.one", shown: false }]);
+  const more = screen.getByText("Hidden modules (1)").closest("details");
+  expect(more).toContainElement(screen.getByRole("button", { name: "One", hidden: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await settle();
+  expect(screen.queryByRole("option", { name: /One/ })).toBeNull();
+  expect(screen.getAllByRole("option").length).toBeGreaterThan(0);
 });

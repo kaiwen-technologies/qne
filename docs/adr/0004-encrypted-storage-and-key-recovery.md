@@ -1,6 +1,6 @@
 # ADR-0004: Encrypted storage and key recovery
 
-Status: Accepted. Accepted by the owner on 2026-12-24, except the recovery passphrase rule, which stays open.
+Status: Accepted. Accepted by the owner on 2026-12-24, and the recovery passphrase rule on 2026-12-28.
 
 ## Context
 
@@ -42,10 +42,16 @@ Specification sections 12, 57 and 59 require SQLCipher through `rusqlite` on Win
 
 FTS5 `unicode61` folds case and diacritics, so `cicekci` finds `çiçekçi` and `İSTANBUL` finds `İstanbul`. It does not apply Turkish casing: dotless `ı` is its own letter and `I` folds to `i`. So `IŞIK` does not find `ışık`, and `ısparta` does not find `ISPARTA`. Before search is a user feature, index and query a normalized column (for example mapping `ı`, `I` and `İ` to `i`, which trades precision for recall). Not implemented.
 
-## Open for the owner
+## Recovery passphrase
 
-- A minimum length or other rules for the recovery passphrase. None is chosen; only an empty one is refused.
-- Whether a user may create a profile without a recovery passphrase.
+Decided by the owner on 2026-12-28:
+
+- Every profile has one. It has at least 12 characters, counted as Unicode characters. There are no other rules.
+- Qne asks for it, twice, on the first start, before anything else, and says what happens if it is lost. In daily use it asks for nothing.
+- If Windows cannot give the key back, Qne asks for the passphrase and then protects the key for this Windows account again. The user can go on without the data instead; modules then store nothing, and modules with unknown data cannot be changed.
+- The app checks the rule when it makes a profile. `qne-storage` itself refuses only an empty one, and opening never checks the length.
+
+Not decided: how to change the passphrase, and what replaces a profile whose passphrase is lost.
 
 ## Consequences and limits
 

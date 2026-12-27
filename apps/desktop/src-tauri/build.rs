@@ -16,8 +16,13 @@ fn main() {
         "undo_update",
         "uninstall_module",
         "delete_module_data",
+        "enable_module",
+        "show_module",
         "load_preferences",
         "change_preferences",
+        "profile_status",
+        "create_profile",
+        "recover_profile",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("Tauri build configuration is valid");

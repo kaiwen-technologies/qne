@@ -4,10 +4,12 @@ import {
   cancelDownload,
   checkUpdates,
   deleteModuleData,
+  enableModule,
   installModule,
   keepUpdate,
   type Module,
   moduleName,
+  showModule,
   undoUpdate,
   uninstallModule,
 } from "./api";
@@ -61,6 +63,7 @@ export function Library({
   const failed = message?.problem && message.problem !== "cancelled";
   const name = (module: Module) => moduleName(module, i18n.language);
   const installed = modules.filter((module) => module.status !== "not-installed");
+  const hidden = installed.filter((module) => module.hidden);
   const absent = modules.filter((module) => module.status === "not-installed");
   const available = absent.filter((module) => module.offer);
   const withData = absent.filter((module) => module.data !== null);
@@ -68,6 +71,145 @@ export function Library({
     const version = module.offer?.version;
     if (version) change(() => installModule(module.id, version), done, true);
   };
+  const row = (module: Module) => (
+    <li
+      key={module.id}
+      className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3"
+    >
+      <button
+        type="button"
+        className="min-w-40 flex-1 truncate rounded-md px-3 py-1.5 text-left hover:bg-surface disabled:opacity-50"
+        // Modules can be used while a package loads.
+        disabled={running === "changing" || module.status !== "ready"}
+        onClick={() => onOpen(module)}
+      >
+        {name(module)}
+      </button>
+      <Origin module={module} />
+      {module.version && <span className="text-muted text-sm">{module.version}</span>}
+      {module.data !== null && (
+        <span className="text-muted text-sm">
+          {t("library.stored", { size: size(module.data) })}
+        </span>
+      )}
+      {module.status !== "ready" && <span>{t(`library.status.${module.status}`)}</span>}
+      {module.network !== null && (
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={running === "changing"}
+          aria-label={t(`library.network.${module.network ? "on" : "off"}Label`, {
+            name: name(module),
+          })}
+          onClick={() => onNetwork(module)}
+        >
+          {t(`library.network.${module.network ? "on" : "off"}`)}
+        </button>
+      )}
+      {module.offer && (
+        <>
+          <Offer module={module} id={`offer-${module.id}`} />
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={busy}
+            aria-describedby={`offer-${module.id}`}
+            aria-label={t("library.updateLabel", {
+              name: name(module),
+              version: module.offer.version,
+            })}
+            onClick={() => installOffer(module, t("library.updated", { name: name(module) }))}
+          >
+            {t("library.update", { version: module.offer.version })}
+          </button>
+        </>
+      )}
+      {module.undoable && (
+        <>
+          {module.data !== null && <span>{t("library.pendingData")}</span>}
+          {module.status === "ready" && (
+            <>
+              <span>{t("library.pending")}</span>
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                aria-label={t("library.keepLabel", { name: name(module) })}
+                onClick={() =>
+                  change(() => keepUpdate(module.id), t("library.kept", { name: name(module) }))
+                }
+              >
+                {t("library.keep")}
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={busy}
+            aria-label={t("library.undoLabel", { name: name(module) })}
+            onClick={() =>
+              change(() => undoUpdate(module.id), t("library.undone", { name: name(module) }))
+            }
+          >
+            {t("library.undo")}
+          </button>
+        </>
+      )}
+      {store && module.version && (
+        <>
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={busy}
+            aria-label={t(`library.${module.enabled ? "disable" : "enable"}Label`, {
+              name: name(module),
+            })}
+            onClick={() =>
+              change(
+                () => enableModule(module.id, !module.enabled),
+                t(`library.${module.enabled ? "disabled" : "enabled"}`, { name: name(module) }),
+              )
+            }
+          >
+            {t(`library.${module.enabled ? "disable" : "enable"}`)}
+          </button>
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={busy}
+            aria-label={t(`library.${module.hidden ? "show" : "hide"}Label`, {
+              name: name(module),
+            })}
+            onClick={() =>
+              change(
+                () => showModule(module.id, module.hidden),
+                t(`library.${module.hidden ? "shown" : "hidden"}`, { name: name(module) }),
+              )
+            }
+          >
+            {t(`library.${module.hidden ? "show" : "hide"}`)}
+          </button>
+        </>
+      )}
+      {store && (
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={busy}
+          aria-label={t("library.uninstallLabel", { name: name(module) })}
+          onClick={() =>
+            change(
+              () => uninstallModule(module.id),
+              t("library.uninstalled", { name: name(module) }),
+            )
+          }
+        >
+          {t("library.uninstall")}
+        </button>
+      )}
+    </li>
+  );
 
   return (
     <main className="flex flex-1 flex-col gap-6 p-6" aria-busy={busy}>
@@ -124,114 +266,15 @@ export function Library({
           <p className="text-muted">{t("home.emptyBody")}</p>
         </div>
       )}
-      <ul className="grid gap-3">
-        {installed.map((module) => (
-          <li
-            key={module.id}
-            className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3"
-          >
-            <button
-              type="button"
-              className="min-w-40 flex-1 truncate rounded-md px-3 py-1.5 text-left hover:bg-surface disabled:opacity-50"
-              // Modules can be used while a package loads.
-              disabled={running === "changing" || module.status !== "ready"}
-              onClick={() => onOpen(module)}
-            >
-              {name(module)}
-            </button>
-            <Origin module={module} />
-            {module.version && <span className="text-muted text-sm">{module.version}</span>}
-            {module.data !== null && (
-              <span className="text-muted text-sm">
-                {t("library.stored", { size: size(module.data) })}
-              </span>
-            )}
-            {module.status !== "ready" && <span>{t(`library.status.${module.status}`)}</span>}
-            {module.network !== null && (
-              <button
-                type="button"
-                className={BUTTON}
-                disabled={running === "changing"}
-                aria-label={t(`library.network.${module.network ? "on" : "off"}Label`, {
-                  name: name(module),
-                })}
-                onClick={() => onNetwork(module)}
-              >
-                {t(`library.network.${module.network ? "on" : "off"}`)}
-              </button>
-            )}
-            {module.offer && (
-              <>
-                <Offer module={module} id={`offer-${module.id}`} />
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy}
-                  aria-describedby={`offer-${module.id}`}
-                  aria-label={t("library.updateLabel", {
-                    name: name(module),
-                    version: module.offer.version,
-                  })}
-                  onClick={() => installOffer(module, t("library.updated", { name: name(module) }))}
-                >
-                  {t("library.update", { version: module.offer.version })}
-                </button>
-              </>
-            )}
-            {module.undoable && (
-              <>
-                {module.data !== null && <span>{t("library.pendingData")}</span>}
-                {module.status === "ready" && (
-                  <>
-                    <span>{t("library.pending")}</span>
-                    <button
-                      type="button"
-                      className={BUTTON}
-                      disabled={busy}
-                      aria-label={t("library.keepLabel", { name: name(module) })}
-                      onClick={() =>
-                        change(
-                          () => keepUpdate(module.id),
-                          t("library.kept", { name: name(module) }),
-                        )
-                      }
-                    >
-                      {t("library.keep")}
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy}
-                  aria-label={t("library.undoLabel", { name: name(module) })}
-                  onClick={() =>
-                    change(() => undoUpdate(module.id), t("library.undone", { name: name(module) }))
-                  }
-                >
-                  {t("library.undo")}
-                </button>
-              </>
-            )}
-            {store && (
-              <button
-                type="button"
-                className={BUTTON}
-                disabled={busy}
-                aria-label={t("library.uninstallLabel", { name: name(module) })}
-                onClick={() =>
-                  change(
-                    () => uninstallModule(module.id),
-                    t("library.uninstalled", { name: name(module) }),
-                  )
-                }
-              >
-                {t("library.uninstall")}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
+      <ul className="grid gap-3">{installed.filter((module) => !module.hidden).map(row)}</ul>
+      {hidden.length > 0 && (
+        <details>
+          <summary className="cursor-pointer font-medium">
+            {t("library.hiddenModules", { count: hidden.length })}
+          </summary>
+          <ul className="mt-3 grid gap-3">{hidden.map(row)}</ul>
+        </details>
+      )}
       {available.length > 0 && (
         <section className="grid gap-3">
           <h2 className="font-medium">{t("library.available")}</h2>

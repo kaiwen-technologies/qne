@@ -40,7 +40,8 @@
     "status": {
       "damaged": "Damaged",
       "revoked": "Withdrawn for safety reasons",
-      "missing-dependency": "Needs another module"
+      "missing-dependency": "Needs a module that is missing or disabled",
+      "disabled": "Disabled"
     },
     "problems": {
       "open": "Close the module first.",
@@ -74,7 +75,20 @@
     "deleteMeaning": "Everything this module has stored in Qne ({{size}}) is removed, including the copies from before updates. This cannot be undone. Backups that you made stay.",
     "deleteConfirm": "Delete for good",
     "deleteCancel": "Cancel",
-    "deleted": "The data of {{name}} was deleted."
+    "deleted": "The data of {{name}} was deleted.",
+    "enable": "Enable",
+    "enableLabel": "Enable {{name}}",
+    "enabled": "{{name}} can run again.",
+    "disable": "Disable",
+    "disableLabel": "Disable {{name}}",
+    "disabled": "{{name}} is disabled and does not run. Its data stays.",
+    "hide": "Hide",
+    "hideLabel": "Hide {{name}}",
+    "hidden": "{{name}} is hidden. You find it at the end of the list.",
+    "show": "Show",
+    "showLabel": "Show {{name}} in the list",
+    "shown": "{{name}} is in the list again.",
+    "hiddenModules": "Hidden modules ({{count}})"
   },
   "module": {
     "undo": "Go back to the previous version",
@@ -148,5 +162,35 @@
     "module": "Open {{name}} ({{id}})",
     "network": "Internet access of {{name}} ({{id}})",
     "check": "Check for module updates"
+  },
+  "profile": {
+    "none": {
+      "title": "Welcome to Qne",
+      "meaning": "Qne keeps your data on this computer, in an encrypted profile. Windows opens it for you, so you do not type anything in daily use. If Windows can no longer do that, for example after a problem with your Windows account, your recovery passphrase opens the data that is still on this computer. It does not replace a backup, and Qne cannot make one yet.",
+      "submit": "Create profile"
+    },
+    "locked": {
+      "title": "Enter your recovery passphrase",
+      "meaning": "Windows could not open your profile. This happens, for example, when the Windows account was set up again. Your data is still here. The passphrase that you chose at the beginning opens it.",
+      "submit": "Open profile"
+    },
+    "unusable": {
+      "title": "Your profile could not be opened",
+      "meaning": "Qne changed nothing. Close Qne completely and start it again. If a newer version of Qne was used on this computer, use that one."
+    },
+    "passphrase": "Recovery passphrase",
+    "repeat": "The same passphrase again",
+    "hint": "At least {{count}} characters. Several words that do not belong together are easy to remember and hard to guess.",
+    "show": "Show what I type",
+    "warning": "Write it down and keep it in a safe place. Nobody can reset it, not even the makers of Qne. If both Windows' key and this passphrase are lost, your data is lost.",
+    "busy": "One moment…",
+    "without": "Continue without your data",
+    "withoutMeaning": "You can use Qne until you close it, but modules cannot store anything, and none can be installed or updated. Next time Qne asks again.",
+    "problems": {
+      "too-short": "The passphrase needs at least {{count}} characters.",
+      "different": "The two passphrases are not the same.",
+      "wrong": "This passphrase does not open the profile. Check upper and lower case and the keyboard language.",
+      "failed": "This did not work. Nothing was lost. Start Qne again and try once more."
+    }
   }
 }
