@@ -3,7 +3,8 @@
     "title": "Home",
     "emptyTitle": "No modules installed",
     "emptyBody": "Modules you install will appear here.",
-    "listFailed": "The module list could not be loaded."
+    "listFailed": "The module list could not be loaded.",
+    "search": "Search"
   },
   "library": {
     "installed": "Installed modules",
@@ -121,5 +122,19 @@
     "saveFailed": "Your change could not be saved and will be lost when Qne closes.",
     "version": "Version",
     "versionUnavailable": "Unavailable"
+  },
+  "palette": {
+    "title": "Commands",
+    "label": "What do you want to do?",
+    "count_one": "{{count}} result",
+    "count_other": "{{count}} results",
+    "none": "Nothing found.",
+    "home": "Go to the home page",
+    "settings": "Open settings",
+    "theme": "Theme: {{name}}",
+    "language": "Language: {{name}}",
+    "module": "Open {{name}} ({{id}})",
+    "network": "Internet access of {{name}} ({{id}})",
+    "check": "Check for module updates"
   }
 }

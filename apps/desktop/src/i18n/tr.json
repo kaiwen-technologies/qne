@@ -3,7 +3,8 @@
     "title": "Ana ekran",
     "emptyTitle": "Yüklü modül yok",
     "emptyBody": "Yüklediğiniz modüller burada görünür.",
-    "listFailed": "Modül listesi yüklenemedi."
+    "listFailed": "Modül listesi yüklenemedi.",
+    "search": "Ara"
   },
   "library": {
     "installed": "Yüklü modüller",
@@ -121,5 +122,19 @@
     "saveFailed": "Değişikliğiniz kaydedilemedi, Qne kapanınca kaybolacak.",
     "version": "Sürüm",
     "versionUnavailable": "Alınamadı"
+  },
+  "palette": {
+    "title": "Komutlar",
+    "label": "Ne yapmak istiyorsunuz?",
+    "count_one": "{{count}} sonuç",
+    "count_other": "{{count}} sonuç",
+    "none": "Sonuç yok.",
+    "home": "Ana ekrana git",
+    "settings": "Ayarları aç",
+    "theme": "Tema: {{name}}",
+    "language": "Dil: {{name}}",
+    "module": "{{name}} modülünü aç ({{id}})",
+    "network": "{{name}} modülünün internet erişimi ({{id}})",
+    "check": "Modül güncellemelerini denetle"
   }
 }

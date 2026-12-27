@@ -57,7 +57,7 @@ async function check({ send, evaluate }, app) {
     theme: theme === "dark" ? "light" : "dark",
     language: language === "tr" ? "en" : "tr",
   };
-  await evaluate("document.querySelector('header button').click()");
+  await evaluate("document.querySelector('header button:last-of-type').click()");
   await sleep(200);
   for (const [index, value] of [chosen.theme, chosen.language].entries()) {
     await evaluate(`{ const select = document.querySelectorAll("select")[${index}];

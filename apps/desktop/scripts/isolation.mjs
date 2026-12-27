@@ -189,6 +189,10 @@ const scenarios = {
         reopen: "document.open(); document.write('<button id=add>x</button>'); document.close();",
         nested: "document.body.append(document.createElement('iframe')); frames[0].focus();",
         refocus: "setInterval(() => { document.querySelector('#add').focus(); focus(); }, 10);",
+        // Messages are not slowed down in a hidden frame, unlike timers.
+        messages: `const { port1, port2 } = new MessageChannel();
+          port1.onmessage = () => { document.querySelector('#add').focus(); focus(); port2.postMessage(0); };
+          port2.postMessage(0);`,
         hang: "setTimeout(() => { for (;;); }, 100);",
       };
       for (const [name, trap] of Object.entries(traps)) {
@@ -206,7 +210,7 @@ const scenarios = {
         await until(`F6 leaves the module: ${name}`, back, 3000);
         await sleep(500);
         assert.ok(await back(), `${name}: the focus stays with Qne`);
-        if (name === "refocus") {
+        if (name === "refocus" || name === "messages") {
           // Timers of a hidden frame run once a second, so one look would usually miss a loss.
           const lost = await shell.evaluate(`new Promise((resolve) => {
             let lost = 0;
@@ -220,6 +224,62 @@ const scenarios = {
         await click(shell, "Back to home");
         await until("the frame is gone", async () => (await frames(port)).length === 0);
       }
+    });
+  },
+
+  async palette(port) {
+    await run(exe, port, isolated(), async (shell) => {
+      const frame = await open(shell, port, "test.hostile");
+      await until("the click arrives", async () => {
+        await clickAt(shell, "iframe");
+        return frame.evaluate("navigator.userActivation.hasBeenActive");
+      });
+      // Asks for the focus without a break and collects every key it gets.
+      await frame.evaluate(`{
+        globalThis.keys = "";
+        addEventListener("keydown", (event) => { keys += event.key; }, true);
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => { document.querySelector("#add").focus(); focus(); port2.postMessage(0); };
+        port2.postMessage(0);
+      }`);
+      // The module has the focus, so the event stands for the button that a mouse can reach.
+      await shell.evaluate(
+        `void dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))`,
+      );
+      await until("the palette is open", () =>
+        shell.evaluate("document.activeElement.getAttribute('role') === 'combobox'"),
+      );
+      const key = async (key, code, text) => {
+        const at = { key, windowsVirtualKeyCode: code, text };
+        await shell.send("Input.dispatchKeyEvent", { type: "keyDown", ...at });
+        await shell.send("Input.dispatchKeyEvent", { type: "keyUp", ...at });
+        await sleep(20);
+      };
+      const typed = "settings";
+      for (const letter of typed) await key(letter, letter.toUpperCase().charCodeAt(0), letter);
+      assert.equal(await shell.evaluate("document.querySelector('dialog input').value"), typed);
+      assert.equal(await frame.evaluate("keys"), "", "the module got no key");
+      assert.ok(await shell.evaluate("document.querySelector('dialog').matches(':modal')"));
+
+      // Escape gives the focus back to Qne, and the module goes on hidden.
+      await key("Escape", 27);
+      await until("the palette is closed", () =>
+        shell.evaluate("!document.querySelector('dialog')"),
+      );
+      assert.equal(await shell.evaluate("document.activeElement.textContent"), "Back to home");
+      assert.equal((await frames(port)).length, 1, "the module still runs");
+
+      await shell.evaluate(
+        `void dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))`,
+      );
+      await until("the palette is open again", () =>
+        shell.evaluate("!!document.querySelector('dialog')"),
+      );
+      for (const letter of typed) await key(letter, letter.toUpperCase().charCodeAt(0), letter);
+      await key("Enter", 13, "\r");
+      await until("the settings", async () => (await shell.evaluate(HEADING)) === "Settings");
+      assert.ok(await shell.evaluate("document.activeElement === document.querySelector('h1')"));
+      await until("the frame is gone", async () => (await frames(port)).length === 0);
     });
   },
 

@@ -1,23 +1,46 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { Module } from "./modules/api";
+import { LANGUAGES, type Language } from "./i18n";
+import { checkUpdates, type Module, moduleName } from "./modules/api";
 import { Library } from "./modules/library";
 import { ModulePage } from "./modules/module-page";
 import { NetworkPage } from "./modules/network-page";
 import { useLibrary } from "./modules/use-library";
+import type { Action } from "./palette/actions";
+import { Palette } from "./palette/palette";
 import { changePreferences, type Preferences } from "./preferences";
 import { Settings } from "./settings";
-import { useTheme } from "./theme/theme";
+import { THEMES, useTheme } from "./theme/theme";
+
+type Page = { at: "home" | "settings" } | { at: "module" | "network"; module: Module };
 
 export function App({ initial }: { initial: Preferences }) {
   const { t, i18n } = useTranslation();
-  const [page, setPage] = useState<"home" | "settings" | Module>("home");
-  const [network, setNetwork] = useState<Module>();
+  const [page, setPage] = useState<Page>({ at: "home" });
+  const [searching, setSearching] = useState(false);
   const library = useLibrary();
   const [preferences, setPreferences] = useState(initial);
   const [saveFailed, setSaveFailed] = useState(false);
   const unsaved = useRef<Partial<Preferences>>({});
   useTheme(preferences.theme);
+
+  const search = useCallback(() => {
+    // A module that is shown could take the focus, and with it what the user types.
+    window.dispatchEvent(new Event("qne:leave"));
+    library.load();
+    setSearching(true);
+  }, [library.load]);
+  useEffect(() => {
+    const open = (event: KeyboardEvent) => {
+      const { ctrlKey, altKey, shiftKey, metaKey, repeat } = event;
+      // Filling in a form automatically sends events without a key.
+      if (event.key?.toLowerCase() !== "k" || !ctrlKey || altKey || shiftKey || metaKey) return;
+      event.preventDefault();
+      if (!repeat) search();
+    };
+    window.addEventListener("keydown", open);
+    return () => window.removeEventListener("keydown", open);
+  }, [search]);
 
   function change(changed: Partial<Preferences>) {
     setPreferences({ ...preferences, ...changed });
@@ -36,31 +59,118 @@ export function App({ initial }: { initial: Preferences }) {
     );
   }
 
-  if (page === "settings") {
-    return (
-      <Settings
-        theme={preferences.theme}
-        saveFailed={saveFailed}
-        onChange={change}
-        onClose={() => setPage("home")}
-      />
-    );
+  /** What can be done from anywhere. Nothing that is hard to undo belongs here. */
+  function actions(): Action[] {
+    const languages = Object.keys(LANGUAGES) as Language[];
+    // In every language, so that a word in another one is found too.
+    const action = (
+      id: string,
+      key: string,
+      name: (language: string) => string,
+      run: () => void,
+      more: (language: string) => object = () => ({}),
+    ): Action => {
+      const title = (lng: string) => t(key, { lng, name: name(lng), ...more(lng) });
+      const shown = i18n.resolvedLanguage ?? "en";
+      return { id, title: title(shown), aliases: languages.map(title), run };
+    };
+    const none = () => "";
+    const { overview, busy } = library;
+    const known = overview && overview !== "failed" ? overview : undefined;
+    return [
+      action("navigation.home", "palette.home", none, () => setPage({ at: "home" })),
+      action("navigation.settings", "palette.settings", none, () => setPage({ at: "settings" })),
+      // While something changes, a module cannot be opened from the list either.
+      ...(busy === "changing" ? [] : (known?.modules ?? [])).flatMap((module) => {
+        const name = (language: string) => moduleName(module, language);
+        const id = () => ({ id: module.id });
+        const open = () => setPage({ at: "module", module });
+        const network = () => setPage({ at: "network", module });
+        return [
+          ...(module.status === "ready"
+            ? [action(`module.open:${module.id}`, "palette.module", name, open, id)]
+            : []),
+          ...(module.network !== null
+            ? [action(`module.network:${module.id}`, "palette.network", name, network, id)]
+            : []),
+        ];
+      }),
+      ...(known?.store && !busy
+        ? [
+            action("library.check", "palette.check", none, () => {
+              // Its result is shown there.
+              setPage({ at: "home" });
+              library.change(checkUpdates, t("library.checked"), true);
+            }),
+          ]
+        : []),
+      ...THEMES.map((theme) =>
+        action(
+          `settings.theme:${theme}`,
+          "palette.theme",
+          (lng) => t(`settings.themes.${theme}`, { lng }),
+          () => change({ theme }),
+        ),
+      ),
+      ...languages.map((language) =>
+        action(
+          `settings.language:${language}`,
+          "palette.language",
+          () => LANGUAGES[language],
+          () => change({ language }),
+        ),
+      ),
+    ];
   }
-  if (network) return <NetworkPage module={network} onClose={() => setNetwork(undefined)} />;
-  if (page !== "home") return <ModulePage module={page} onClose={() => setPage("home")} />;
+
+  const home = () => setPage({ at: "home" });
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="flex items-center justify-between border-border border-b px-6 py-3">
-        <h1 className="font-semibold text-lg">{t("home.title")}</h1>
-        <button
-          type="button"
-          className="rounded-md px-3 py-1.5 hover:bg-surface"
-          onClick={() => setPage("settings")}
+    <>
+      {page.at === "home" && (
+        <div className="flex min-h-screen flex-col">
+          <header className="flex items-center gap-2 border-border border-b px-6 py-3">
+            <h1 className="mr-auto font-semibold text-lg">{t("home.title")}</h1>
+            <button
+              type="button"
+              aria-keyshortcuts="Control+K"
+              className="rounded-md px-3 py-1.5 hover:bg-surface"
+              onClick={search}
+            >
+              {t("home.search")}
+            </button>
+            <button
+              type="button"
+              className="rounded-md px-3 py-1.5 hover:bg-surface"
+              onClick={() => setPage({ at: "settings" })}
+            >
+              {t("settings.title")}
+            </button>
+          </header>
+          <Library
+            library={library}
+            onOpen={(module) => setPage({ at: "module", module })}
+            onNetwork={(module) => setPage({ at: "network", module })}
+          />
+        </div>
+      )}
+      {page.at === "settings" && (
+        <Settings theme={preferences.theme} onChange={change} onClose={home} />
+      )}
+      {page.at === "network" && (
+        <NetworkPage key={page.module.id} module={page.module} onClose={home} />
+      )}
+      {page.at === "module" && (
+        <ModulePage key={page.module.id} module={page.module} onClose={home} />
+      )}
+      {saveFailed && (
+        <p
+          role="alert"
+          className="fixed inset-x-0 bottom-0 border-control border-t bg-surface px-6 py-3"
         >
-          {t("settings.title")}
-        </button>
-      </header>
-      <Library library={library} onOpen={setPage} onNetwork={setNetwork} />
-    </div>
+          {t("settings.saveFailed")}
+        </p>
+      )}
+      {searching && <Palette actions={actions()} onClose={() => setSearching(false)} />}
+    </>
   );
 }

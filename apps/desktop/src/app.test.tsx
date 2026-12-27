@@ -63,6 +63,7 @@ test("the theme follows Windows until the user picks one", async () => {
 
 test("settings can be reached and left with the keyboard", async () => {
   render(<App initial={DEFAULTS} />);
+  await userEvent.tab(); // Search
   await userEvent.tab();
   await userEvent.keyboard("{Enter}");
   expect(screen.getByRole("heading", { name: "Settings" })).toHaveFocus();
