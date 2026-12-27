@@ -148,5 +148,35 @@
     "module": "{{name}} modülünü aç ({{id}})",
     "network": "{{name}} modülünün internet erişimi ({{id}})",
     "check": "Modül güncellemelerini denetle"
+  },
+  "profile": {
+    "none": {
+      "title": "Qne'ye hoş geldin",
+      "meaning": "Qne verilerini bu bilgisayarda, şifreli bir profilde saklar. Profili Windows senin için açar, günlük kullanımda bir şey yazman gerekmez. Windows'un açamayacağı bir gün için, örneğin yeniden kurulumdan sonra ya da başka bir bilgisayarda, bir kurtarma parolası seç.",
+      "submit": "Profili oluştur"
+    },
+    "locked": {
+      "title": "Kurtarma parolanı gir",
+      "meaning": "Windows profilini açamadı. Bu, örneğin Windows hesabı yeniden kurulunca olur. Verilerin hâlâ burada. Başta seçtiğin parola onları açar.",
+      "submit": "Profili aç"
+    },
+    "unusable": {
+      "title": "Profilin açılamadı",
+      "meaning": "Qne hiçbir şeyi değiştirmedi. Qne'yi tamamen kapatıp yeniden başlat. Bu bilgisayarda daha yeni bir Qne sürümü kullanıldıysa onu kullan."
+    },
+    "passphrase": "Kurtarma parolası",
+    "repeat": "Aynı parola, bir kez daha",
+    "hint": "En az {{count}} karakter. Birbiriyle ilgisiz birkaç kelimeyi hatırlamak kolay, tahmin etmek zordur.",
+    "show": "Yazdığımı göster",
+    "warning": "Bir yere yaz ve güvenli bir yerde sakla. Bu parolayı kimse sıfırlayamaz, Qne'yi yapanlar da. Hem Windows'un anahtarı hem bu parola kaybolursa verilerin de kaybolur.",
+    "busy": "Bir saniye…",
+    "without": "Verilerim olmadan devam et",
+    "withoutMeaning": "Qne'yi kapatana kadar kullanabilirsin, ama modüller hiçbir şey okuyamaz ve saklayamaz. Qne bir sonraki açılışta yeniden sorar.",
+    "problems": {
+      "too-short": "Parola en az {{count}} karakter olmalı.",
+      "different": "İki parola aynı değil.",
+      "wrong": "Bu parola profili açmıyor. Büyük-küçük harfleri ve klavye dilini kontrol et.",
+      "failed": "Bu işe yaramadı. Hiçbir şey kaybolmadı. Qne'yi yeniden başlatıp bir daha dene."
+    }
   }
 }

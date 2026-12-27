@@ -235,6 +235,26 @@ impl Library {
         }))
     }
 
+    /// Runs `open`, which makes module data reachable, while nothing changes a module, and then
+    /// finishes what had to wait for the data.
+    pub fn when_opened<E>(
+        &self,
+        modules: &Modules,
+        open: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        let Ok(mut guard) = self.lock() else {
+            return open();
+        };
+        open()?;
+        if let Some(store) = guard.as_mut() {
+            if store.recover().is_err() {
+                eprintln!("modules: what was interrupted could not be finished");
+            }
+            store.publish(modules);
+        }
+        Ok(())
+    }
+
     fn list(&self, modules: &Modules) -> Result<Overview, Error> {
         let store = self.lock()?;
         let listed = match &*store {
@@ -381,14 +401,19 @@ impl Store {
             downloads: directory.join("downloads"),
             data: ModuleData::new(storage, directory.join("snapshots")),
         };
-        for (id, error) in store.packages.recover(&mut store.data)?.failed {
-            eprintln!("{id}: {error}");
-        }
+        store.recover()?;
         // The last trusted catalog still counts if this one cannot be used. From the internet it
         // is loaded only when the user asks.
         let _ = store.refresh_from_folder();
         store.sweep();
         Ok(store)
+    }
+
+    fn recover(&mut self) -> Result<(), Error> {
+        for (id, error) in self.packages.recover(&mut self.data)?.failed {
+            eprintln!("{id}: {error}");
+        }
+        Ok(())
     }
 
     fn refresh_from_folder(&mut self) -> Result<(), Error> {

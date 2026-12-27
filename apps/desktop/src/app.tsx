@@ -9,15 +9,24 @@ import { useLibrary } from "./modules/use-library";
 import type { Action } from "./palette/actions";
 import { Palette } from "./palette/palette";
 import { changePreferences, type Preferences } from "./preferences";
-import { Settings } from "./settings";
+import type { ProfileStatus } from "./profile/api";
+import { ProfilePage } from "./profile/profile-page";
+import { Appearance, Settings } from "./settings";
 import { THEMES, useTheme } from "./theme/theme";
 
 type Page = { at: "home" | "settings" } | { at: "module" | "network"; module: Module };
 
-export function App({ initial }: { initial: Preferences }) {
+interface AppProps {
+  initial: Preferences;
+  profile?: ProfileStatus;
+}
+
+export function App({ initial, profile = "open" }: AppProps) {
   const { t, i18n } = useTranslation();
   const [page, setPage] = useState<Page>({ at: "home" });
   const [searching, setSearching] = useState(false);
+  // What still has to be asked for before anything else.
+  const [waiting, setWaiting] = useState(profile === "open" ? undefined : profile);
   const library = useLibrary();
   const [preferences, setPreferences] = useState(initial);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -31,6 +40,7 @@ export function App({ initial }: { initial: Preferences }) {
     setSearching(true);
   }, [library.load]);
   useEffect(() => {
+    if (waiting) return;
     const open = (event: KeyboardEvent) => {
       const { ctrlKey, altKey, shiftKey, metaKey, repeat } = event;
       // Filling in a form automatically sends events without a key.
@@ -41,7 +51,7 @@ export function App({ initial }: { initial: Preferences }) {
     };
     window.addEventListener("keydown", open);
     return () => window.removeEventListener("keydown", open);
-  }, [search]);
+  }, [search, waiting]);
 
   function change(changed: Partial<Preferences>) {
     setPreferences({ ...preferences, ...changed });
@@ -125,6 +135,26 @@ export function App({ initial }: { initial: Preferences }) {
   }
 
   const home = () => setPage({ at: "home" });
+  const failure = saveFailed && (
+    <p
+      role="alert"
+      className="fixed inset-x-0 bottom-0 border-control border-t bg-surface px-6 py-3"
+    >
+      {t("settings.saveFailed")}
+    </p>
+  );
+  if (waiting) {
+    return (
+      <>
+        <ProfilePage
+          status={waiting}
+          appearance={<Appearance theme={preferences.theme} onChange={change} />}
+          onDone={() => setWaiting(undefined)}
+        />
+        {failure}
+      </>
+    );
+  }
   return (
     <>
       {page.at === "home" && (
@@ -163,14 +193,7 @@ export function App({ initial }: { initial: Preferences }) {
       {page.at === "module" && (
         <ModulePage key={page.module.id} module={page.module} onClose={home} />
       )}
-      {saveFailed && (
-        <p
-          role="alert"
-          className="fixed inset-x-0 bottom-0 border-control border-t bg-surface px-6 py-3"
-        >
-          {t("settings.saveFailed")}
-        </p>
-      )}
+      {failure}
       {searching && <Palette actions={actions()} onClose={() => setSearching(false)} />}
     </>
   );
