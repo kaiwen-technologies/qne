@@ -104,14 +104,13 @@ fn check_manifest(manifest: &Manifest, files: &BTreeMap<String, PathBuf>, report
     }
     for request in &manifest.permissions {
         match request.capability {
-            Capability::NetworkFetch | Capability::ClipboardWrite => {}
-            Capability::StorageModule
-            | Capability::NotificationsShow
-            | Capability::ClipboardRead
-            | Capability::JobsEnqueue => notes.push(format!(
-                "permissions: Qne has nothing for {} yet",
-                name_of(request.capability)
-            )),
+            Capability::NetworkFetch | Capability::ClipboardWrite | Capability::StorageModule => {}
+            Capability::NotificationsShow | Capability::ClipboardRead | Capability::JobsEnqueue => {
+                notes.push(format!(
+                    "permissions: Qne has nothing for {} yet",
+                    name_of(request.capability)
+                ))
+            }
         }
     }
 }
@@ -162,6 +161,7 @@ fn check_files(manifest: &Manifest, files: &BTreeMap<String, PathBuf>, report: &
     let uses = [
         ("qne.fetch", Capability::NetworkFetch),
         ("qne.clipboard.writeText", Capability::ClipboardWrite),
+        ("qne.storage", Capability::StorageModule),
     ];
     for (name, path) in files {
         if fs::metadata(path).is_ok_and(|file| file.len() > MAX_FILE) {

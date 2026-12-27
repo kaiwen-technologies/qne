@@ -18,7 +18,7 @@ beforeEach(async () => {
     addEventListener() {},
     removeEventListener() {},
   }));
-  const module = { version: "1.0.0", publisher: "P", undoable: false, offer: null };
+  const module = { version: "1.0.0", publisher: "P", undoable: false, offer: null, data: null };
   mockIPC((command, args) => {
     calls.push([command, args]);
     if (command === "app_info") return { version: "1.2.3" };

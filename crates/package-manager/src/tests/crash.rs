@@ -843,6 +843,12 @@ fn remains(store: &PackageStore, dir: &Path) -> bool {
 struct Keeps(External);
 
 impl Migration for Keeps {
+    fn holds_data(&mut self, _: &ModuleId) -> io::Result<bool> {
+        Ok(false)
+    }
+    fn erase(&mut self, _: &ModuleId) -> io::Result<()> {
+        Ok(())
+    }
     fn list(&mut self, module: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>> {
         self.0.list(module, data_dir)
     }

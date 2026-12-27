@@ -63,7 +63,18 @@
     "listFrom": "Module list of {{date}}.",
     "listExpired": "The module list of {{date}} is too old to install from. Check for updates.",
     "noList": "There is no module list yet. Check for updates to load it from the internet.",
-    "downloadSize": "Download size: {{size}}"
+    "downloadSize": "Download size: {{size}}",
+    "stored": "Stored data: {{size}}",
+    "pendingData": "Undoing also brings its data back to how it was before the update.",
+    "leftData": "Data of uninstalled modules",
+    "leftDataMeaning": "It is kept so that a module finds it again when you install it later.",
+    "delete": "Delete data",
+    "deleteLabel": "Delete the data of {{name}}",
+    "deleteTitle": "Delete the data of {{name}}?",
+    "deleteMeaning": "Everything this module has stored in Qne ({{size}}) is removed, including the copies from before updates. This cannot be undone. Backups that you made stay.",
+    "deleteConfirm": "Delete for good",
+    "deleteCancel": "Cancel",
+    "deleted": "The data of {{name}} was deleted."
   },
   "module": {
     "undo": "Go back to the previous version",

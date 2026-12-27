@@ -6,6 +6,7 @@ import sdk from "../../../../packages/module-sdk/package.json";
 import api from "../../src-tauri/src/module_api.rs?raw";
 import script from "../../src-tauri/src/module_host.js?raw";
 import network from "../../src-tauri/src/network.rs?raw";
+import storage from "../../src-tauri/src/storage.rs?raw";
 import { LANGUAGES } from "../i18n";
 import { THEMES } from "../theme/theme";
 
@@ -51,15 +52,26 @@ test("the interface has exactly what the types say", () => {
     context: "undefined",
     onContext: "function",
     fetch: "function",
+    storage: "object",
     clipboard: "object",
+  };
+  const storage: Record<keyof Qne["storage"], string> = {
+    get: "function",
+    set: "function",
+    remove: "function",
+    write: "function",
+    entries: "function",
   };
   const clipboard: Record<keyof Qne["clipboard"], string> = { writeText: "function" };
   const kinds = (value: object) =>
     Object.fromEntries(Object.entries(value).map(([name, member]) => [name, typeof member]));
   expect(kinds(qne)).toEqual(names);
   expect(kinds(qne.clipboard)).toEqual(clipboard);
+  expect(kinds(qne.storage)).toEqual(storage);
   expect(qne.ready).toBeInstanceOf(Promise);
-  expect(Object.isFrozen(qne) && Object.isFrozen(qne.clipboard)).toBe(true);
+  expect(
+    Object.isFrozen(qne) && Object.isFrozen(qne.storage) && Object.isFrozen(qne.clipboard),
+  ).toBe(true);
 });
 
 test("the types name every error that the host and the script can give", () => {
@@ -68,6 +80,8 @@ test("the types name every error that the host and the script can give", () => {
     inactive: true,
     invalid: true,
     busy: true,
+    full: true,
+    unavailable: true,
     "too-long": true,
     unknown: true,
     failed: true,
@@ -78,6 +92,7 @@ test("the types name every error that the host and the script can give", () => {
   const failures = /fn code\(self\)[\s\S]*?\n {4}}/.exec(network)?.[0] ?? "";
   const given = [
     ...calls.matchAll(/"([a-z-]+)"/g),
+    ...storage.matchAll(/(?:ok_or\(|=> |^ +)"([a-z-]+)"/gm),
     ...failures.matchAll(/=> "([a-z-]+)"/g),
     ...script.matchAll(/failure\("([a-z-]+)"\)/g),
   ].map((match) => match[1]);
@@ -181,6 +196,57 @@ test("a burst of calls is spread, and one that is too long never leaves", async 
   await vi.advanceTimersByTimeAsync(2000);
   expect(sent).toHaveLength(25);
   expect(sent.map(({ id }) => id)).toEqual([...sent.map(({ id }) => id)].sort((x, y) => x - y));
+});
+
+test("stored values are JSON, and a change of several keys is one call", async () => {
+  const { qne, sent, connect, answer } = open();
+  connect();
+  answer(dark);
+  const written = qne.storage.write({ a: { x: [1, "ı"] }, b: undefined, c: null });
+  expect(sent.at(-1)).toMatchObject({
+    name: "storage.write",
+    args: { changes: { a: '{"x":[1,"ı"]}', b: null, c: "null" } },
+  });
+  answer({ id: 1, result: null });
+  expect(await written).toBeUndefined();
+  await expect(qne.storage.set("a", () => {})).rejects.toMatchObject({ code: "invalid" });
+  expect(sent).toHaveLength(1);
+
+  const got = [qne.storage.get("c"), qne.storage.get("d")];
+  answer({ id: 2, result: "null" });
+  answer({ id: 3, result: null });
+  expect(await Promise.all(got)).toEqual([null, undefined]);
+});
+
+test("all entries are loaded page by page", async () => {
+  const { qne, sent, connect, answer } = open();
+  connect();
+  answer(dark);
+  const all = (async () => {
+    const found = [];
+    for await (const entry of qne.storage.entries("n.")) found.push(entry);
+    return found;
+  })();
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]?.args).toEqual({ prefix: "n.", after: null });
+  answer({
+    id: 1,
+    result: {
+      items: [
+        ["n.1", "1"],
+        ["n.2", "2"],
+      ],
+      more: true,
+    },
+  });
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]?.args).toEqual({ prefix: "n.", after: "n.2" });
+  answer({ id: 2, result: { items: [["n.3", '"x"']], more: false } });
+  expect(await all).toEqual([
+    ["n.1", 1],
+    ["n.2", 2],
+    ["n.3", "x"],
+  ]);
 });
 
 test("the clipboard is tried again while a click may still be on its way, but not for ever", async () => {

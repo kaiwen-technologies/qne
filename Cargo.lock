@@ -2822,9 +2822,12 @@ name = "qne-desktop"
 version = "0.0.0"
 dependencies = [
  "qne-core",
+ "qne-module-data",
  "qne-package-manager",
+ "qne-storage",
  "rcgen",
  "reqwest",
+ "rusqlite",
  "rustls",
  "schannel",
  "serde",
@@ -2858,6 +2861,17 @@ dependencies = [
  "semver",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "qne-module-data"
+version = "0.0.0"
+dependencies = [
+ "qne-core",
+ "qne-storage",
+ "rusqlite",
+ "tempfile",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

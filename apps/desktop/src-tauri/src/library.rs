@@ -4,9 +4,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::SystemTime,
 };
 
@@ -16,9 +15,8 @@ use qne_core::{
     module_state::Health,
 };
 use qne_package_manager::{
-    Active, Authorized, Environment, Limits, MAX_CATALOG_BYTES, MAX_ROOT_BYTES, Migration,
-    MigrationStep, PackageStore, Release, StoreError, Timestamp, TrustError, TrustStore,
-    UnknownData, permission_diff,
+    Active, Authorized, Environment, Limits, MAX_CATALOG_BYTES, MAX_ROOT_BYTES, PackageStore,
+    Release, StoreError, Timestamp, TrustError, TrustStore, UnknownData, permission_diff,
 };
 use reqwest::Url;
 use tauri::State;
@@ -26,6 +24,7 @@ use tauri::State;
 use crate::{
     download::{Downloads, Failure, Small},
     modules::{Modules, Package},
+    storage::{ModuleData, Storage},
 };
 
 /// Where packages come from, and the root that vouches for them.
@@ -61,7 +60,7 @@ struct Store {
     source: Source,
     /// Packages that are being loaded, named by their digest, and the tag of the catalog.
     downloads: PathBuf,
-    data: NoData,
+    data: ModuleData,
 }
 
 /// What the interface can tell the user. Details go to the log.
@@ -123,6 +122,8 @@ pub struct Listed {
     offer: Option<Offer>,
     /// Whether it may use the network. None if it does not ask for it or cannot run.
     network: Option<bool>,
+    /// Bytes it has stored, with the copies made before updates. None if there is nothing.
+    data: Option<i64>,
 }
 
 /// A version that can be installed now.
@@ -204,14 +205,31 @@ pub fn uninstall_module(
     })
 }
 
+/// Deletes for good what an uninstalled module has stored. The interface asks the user first.
+#[tauri::command(async)]
+pub fn delete_module_data(
+    library: State<'_, Library>,
+    modules: State<'_, Modules>,
+    id: ModuleId,
+) -> Result<(), Error> {
+    library.change(&modules, Some(&id), |store| {
+        Ok(store.packages.delete_data(&id, &mut store.data)?)
+    })
+}
+
 impl Library {
     /// Without a registry there is nothing to install. A store that cannot be opened is reported
     /// when the user looks at the modules; the rest of Qne works without it.
-    pub fn open(registry: Option<Registry>, directory: &Path, modules: &Modules) -> Self {
+    pub fn open(
+        registry: Option<Registry>,
+        directory: &Path,
+        modules: &Modules,
+        storage: Arc<Storage>,
+    ) -> Self {
         let Some(registry) = registry else {
             return Self(Ok(Mutex::new(None)));
         };
-        Self(Store::open(registry, directory).map(|store| {
+        Self(Store::open(registry, directory, storage).map(|store| {
             store.publish(modules);
             Mutex::new(Some(store))
         }))
@@ -233,6 +251,7 @@ impl Library {
                     publisher: None,
                     offer: None,
                     network: package.hosts().map(|_| modules.may_use_network(id)),
+                    data: None,
                 })
                 .collect(),
         };
@@ -335,6 +354,9 @@ impl Library {
                 }
                 return Err(Error::Open);
             }
+            // What it stored last belongs to the data that is about to be copied.
+            modules.forget_closed(id);
+            store.data.storage().settle();
         }
         let result = action(store);
         store.publish(modules);
@@ -349,7 +371,7 @@ impl Library {
 }
 
 impl Store {
-    fn open(registry: Registry, directory: &Path) -> Result<Self, Error> {
+    fn open(registry: Registry, directory: &Path, storage: Arc<Storage>) -> Result<Self, Error> {
         let trust = TrustStore::open(&directory.join("trust"), &registry.root)?;
         let packages = PackageStore::open(&directory.join("store"), Limits::default())?;
         let mut store = Self {
@@ -357,7 +379,7 @@ impl Store {
             packages,
             source: registry.source,
             downloads: directory.join("downloads"),
-            data: NoData(directory.join("snapshots")),
+            data: ModuleData::new(storage, directory.join("snapshots")),
         };
         for (id, error) in store.packages.recover(&mut store.data)?.failed {
             eprintln!("{id}: {error}");
@@ -465,9 +487,9 @@ impl Store {
             Source::Web(_) => self.part(release.release()),
         };
         let package = File::open(package).map_err(failed)?;
-        // After damaged records nobody knows what the data was. An empty folder settles it, and
-        // `NoData` refuses any other.
-        let unknown = if NoData::is_empty(&self.packages.data_dir(id)).map_err(failed)? {
+        // After damaged records nobody knows what the data was. That there is none settles it.
+        let data_dir = self.packages.data_dir(id);
+        let unknown = if self.data.is_empty(id, &data_dir).map_err(failed)? {
             UnknownData::Adopt
         } else {
             UnknownData::Refuse
@@ -534,7 +556,9 @@ impl Store {
         let now = SystemTime::now();
         let health = self.packages.health(&self.trust)?;
         let offered = self.trust.catalog().into_iter().flat_map(|c| &c.modules);
-        let ids: BTreeSet<&ModuleId> = health.keys().chain(offered.map(|m| &m.id)).collect();
+        let data = self.data.storage().sizes();
+        let ids = health.keys().chain(offered.map(|m| &m.id));
+        let ids: BTreeSet<&ModuleId> = ids.chain(data.keys()).collect();
         let runnable = modules.packages();
         let listed = ids.into_iter().filter_map(|id| {
             let active = self.packages.active(id).ok().flatten();
@@ -556,7 +580,7 @@ impl Store {
                 size: release.release().size,
                 permissions: permission_diff(before, &release.release().permissions).added,
             });
-            if matches!(status, Status::NotInstalled) && offer.is_none() {
+            if matches!(status, Status::NotInstalled) && offer.is_none() && !data.contains_key(id) {
                 return None;
             }
             Some(Listed {
@@ -572,6 +596,7 @@ impl Store {
                 offer,
                 network: (runnable.get(id).and_then(Package::hosts))
                     .map(|_| modules.may_use_network(id)),
+                data: data.get(id).copied(),
             })
         });
         Ok(listed.collect())
@@ -653,115 +678,17 @@ impl From<StoreError> for Error {
     }
 }
 
-/// Modules have no way to store data yet, so a snapshot only records that there was none. Should
-/// there be data after all, every change is refused rather than made without a real snapshot.
-struct NoData(PathBuf);
-
-impl NoData {
-    fn marker(&self, step: &MigrationStep) -> PathBuf {
-        let folder = self.0.join(step.module.as_str());
-        folder.join(step.snapshot.to_string())
-    }
-
-    fn is_empty(data_dir: &Path) -> io::Result<bool> {
-        match fs::read_dir(data_dir) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
-            entries => Ok(entries?.next().is_none()),
-        }
-    }
-
-    fn check(step: &MigrationStep) -> io::Result<()> {
-        if Self::is_empty(&step.data_dir)? {
-            Ok(())
-        } else {
-            Err(io::Error::other("module data cannot be migrated yet"))
-        }
-    }
-}
-
-impl Migration for NoData {
-    fn list(&mut self, module: &ModuleId, _: &Path) -> io::Result<Vec<u64>> {
-        let entries = match fs::read_dir(self.0.join(module.as_str())) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            entries => entries?,
-        };
-        entries
-            .filter_map(|entry| {
-                let name = entry.map(|e| e.file_name().into_string().ok()?.parse().ok());
-                name.transpose()
-            })
-            .collect()
-    }
-
-    fn preserve(&mut self, step: &MigrationStep) -> io::Result<()> {
-        Self::check(step)?;
-        let marker = self.marker(step);
-        fs::create_dir_all(self.0.join(step.module.as_str()))?;
-        File::create(marker)?.sync_all()
-    }
-
-    fn migrate(&mut self, step: &MigrationStep) -> io::Result<()> {
-        self.preserve(step)
-    }
-
-    fn restore(&mut self, step: &MigrationStep) -> io::Result<()> {
-        if self.marker(step).try_exists()? {
-            Self::check(step)?;
-        }
-        Ok(())
-    }
-
-    fn discard(&mut self, step: &MigrationStep) -> io::Result<()> {
-        match fs::remove_file(self.marker(step)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use qne_package_manager::DataVersion;
-
     use super::*;
-
-    #[test]
-    fn data_that_cannot_be_kept_safe_stops_every_change() {
-        let root = tempfile::tempdir().unwrap();
-        let id: ModuleId = "test.one".parse().unwrap();
-        let step = MigrationStep {
-            module: id.clone(),
-            data_dir: root.path().join("data"),
-            snapshot: 7,
-            from: DataVersion::Absent,
-            to: DataVersion::Absent,
-        };
-        let mut hook = NoData(root.path().join("snapshots"));
-        hook.migrate(&step).unwrap();
-        assert_eq!(hook.list(&id, &step.data_dir).unwrap(), [7]);
-        hook.restore(&step).unwrap();
-
-        fs::create_dir(&step.data_dir).unwrap();
-        fs::write(step.data_dir.join("notes"), "x").unwrap();
-        assert!(hook.migrate(&step).is_err());
-        assert!(hook.preserve(&step).is_err());
-        assert!(hook.restore(&step).is_err());
-
-        hook.discard(&step).unwrap();
-        hook.discard(&step).unwrap();
-        assert!(hook.list(&id, &step.data_dir).unwrap().is_empty());
-        // Nothing to put back, so nothing to refuse.
-        hook.restore(&step).unwrap();
-        assert!(step.data_dir.join("notes").exists());
-    }
 
     #[test]
     fn without_a_registry_nothing_can_be_installed() {
         let root = tempfile::tempdir().unwrap();
         let modules = Modules::default();
-        let library = Library::open(None, root.path(), &modules);
+        let library = Library::open(None, root.path(), &modules, Arc::default());
         let overview = library.list(&modules).unwrap();
         assert!(!overview.store && overview.modules.is_empty());
         let changed = library.change(&modules, None, Store::refresh_from_folder);
@@ -777,7 +704,12 @@ mod tests {
             root: b"{}".to_vec(),
             source: Source::Folder(root.path().to_owned()),
         };
-        let library = Library::open(Some(registry), &root.path().join("modules"), &modules);
+        let library = Library::open(
+            Some(registry),
+            &root.path().join("modules"),
+            &modules,
+            Arc::default(),
+        );
         assert_eq!(library.list(&modules).err(), Some(Error::Rejected));
     }
 }

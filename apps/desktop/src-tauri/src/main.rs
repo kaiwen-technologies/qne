@@ -12,8 +12,12 @@ mod preferences;
 mod server_trust;
 mod shell_window;
 mod single_instance;
+mod storage;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use tauri::Manager as _;
 
@@ -74,6 +78,27 @@ fn registry() -> Result<Option<library::Registry>, Box<dyn std::error::Error>> {
     Ok(None)
 }
 
+/// An encrypted profile whose recovery passphrase is in QNE_DEV_PROFILE.
+#[cfg(feature = "dev-modules")]
+fn storage(directory: &Path) -> Result<storage::Storage, Box<dyn std::error::Error>> {
+    use qne_storage::{Error, Profile};
+    let Ok(passphrase) = std::env::var("QNE_DEV_PROFILE") else {
+        return Ok(storage::Storage::default());
+    };
+    let schemas = [qne_module_data::SCHEMA];
+    let profile = match Profile::open(directory, &schemas) {
+        Err(Error::NotFound) => Profile::create(directory, &passphrase, &schemas),
+        opened => opened,
+    };
+    Ok(storage::Storage::new(profile?))
+}
+
+/// None until the owner has decided the rule for recovery passphrases (ADR-0004).
+#[cfg(not(feature = "dev-modules"))]
+fn storage(_: &Path) -> Result<storage::Storage, Box<dyn std::error::Error>> {
+    Ok(storage::Storage::default())
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -91,6 +116,7 @@ fn main() {
             library::keep_update,
             library::undo_update,
             library::uninstall_module,
+            library::delete_module_data,
             preferences::load_preferences,
             preferences::change_preferences
         ])
@@ -106,7 +132,14 @@ fn main() {
             let data = directory.clone();
             let modules = modules()?;
             modules.restore_choices(network_choices::Choices::load(&directory));
-            let library = library::Library::open(registry()?, &directory.join("modules"), &modules);
+            let storage = Arc::new(storage(&directory.join("profile"))?);
+            let library = library::Library::open(
+                registry()?,
+                &directory.join("modules"),
+                &modules,
+                storage.clone(),
+            );
+            app.manage(storage);
             app.manage(preferences::Directory(directory));
             app.manage(modules);
             app.manage(library);

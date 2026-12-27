@@ -63,7 +63,18 @@
     "listFrom": "Modül listesinin tarihi: {{date}}.",
     "listExpired": "{{date}} tarihli modül listesi kurulum için çok eski. Güncellemeleri denetleyin.",
     "noList": "Henüz modül listesi yok. İnternetten indirmek için güncellemeleri denetleyin.",
-    "downloadSize": "İndirme boyutu: {{size}}"
+    "downloadSize": "İndirme boyutu: {{size}}",
+    "stored": "Saklanan veri: {{size}}",
+    "pendingData": "Geri aldığınızda verileri de güncellemeden önceki hâline döner.",
+    "leftData": "Kaldırılmış modüllerin verileri",
+    "leftDataMeaning": "Modülü ileride yeniden yüklerseniz verilerini bulabilsin diye saklanır.",
+    "delete": "Verileri sil",
+    "deleteLabel": "{{name}} verilerini sil",
+    "deleteTitle": "{{name}} verileri silinsin mi?",
+    "deleteMeaning": "Bu modülün Qne'de sakladığı her şey ({{size}}), güncellemelerden önce alınan kopyalarla birlikte silinir. Bu işlem geri alınamaz. Sizin aldığınız yedekler kalır.",
+    "deleteConfirm": "Kalıcı olarak sil",
+    "deleteCancel": "Vazgeç",
+    "deleted": "{{name}} verileri silindi."
   },
   "module": {
     "undo": "Önceki sürüme dön",

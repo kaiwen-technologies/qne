@@ -2,9 +2,11 @@
 //! number of the opening it came from, and the answer depends on that module's manifest.
 #![allow(unsafe_code)]
 
+use std::sync::Arc;
+
 use qne_core::manifest::{Capability, PermissionRequest};
 use serde_json::{Value, json};
-use tauri::{State, WebviewWindow};
+use tauri::{Manager as _, State, WebviewWindow};
 use tokio::sync::oneshot;
 use windows::{
     ApplicationModel::DataTransfer::{Clipboard, DataPackage},
@@ -15,6 +17,7 @@ use windows::{
 use crate::{
     modules::Modules,
     network::{self, Network},
+    storage::{self, Storage},
 };
 
 #[derive(serde::Deserialize)]
@@ -35,6 +38,7 @@ struct WriteText {
 enum Call {
     WriteText(String),
     Fetch(network::Request),
+    Store(storage::Call),
 }
 
 /// Answers one message of a module. An error means that the module breaks the rules of the
@@ -45,6 +49,7 @@ pub async fn call_module_api(
     window: WebviewWindow,
     modules: State<'_, Modules>,
     network: State<'_, Network>,
+    storage: State<'_, Arc<Storage>>,
     instance: u64,
     message: String,
     acted: bool,
@@ -53,6 +58,7 @@ pub async fn call_module_api(
     let result = match call {
         Ok(Call::WriteText(text)) => copy(&window, text, acted).await.map(|()| Value::Null),
         Ok(Call::Fetch(request)) => fetch(&modules, &network, instance, request).await,
+        Ok(Call::Store(call)) => store(&window, &storage, instance, call).await,
         Err(error) => Err(error),
     };
     Ok(match result {
@@ -79,6 +85,19 @@ fn read(
             let request = serde_json::from_value(args).map_err(|_| "malformed")?;
             granted(Capability::NetworkFetch).map(|_| Call::Fetch(request))
         }
+        // The permission for these is checked when they run.
+        "storage.get" => {
+            let call = serde_json::from_value(args).map_err(|_| "malformed")?;
+            Some(Call::Store(storage::Call::Get(call)))
+        }
+        "storage.page" => {
+            let call = serde_json::from_value(args).map_err(|_| "malformed")?;
+            Some(Call::Store(storage::Call::Page(call)))
+        }
+        "storage.write" => {
+            let call = serde_json::from_value(args).map_err(|_| "malformed")?;
+            Some(Call::Store(storage::Call::Write(call)))
+        }
         // Not a reason to close it: a newer Qne may know the call.
         _ => return Ok((id, Err("unknown"))),
     };
@@ -96,6 +115,18 @@ async fn fetch(
         Ok(response) => Ok(json!(response)),
         Err(failure) => Err(failure.code()),
     }
+}
+
+/// On a thread of its own, because it waits for the disk.
+async fn store(
+    window: &WebviewWindow,
+    storage: &Arc<Storage>,
+    instance: u64,
+    call: storage::Call,
+) -> Result<Value, &'static str> {
+    let (app, storage) = (window.app_handle().clone(), storage.clone());
+    let run = move || storage.run(&app.state::<Modules>(), instance, call);
+    (tauri::async_runtime::spawn_blocking(run).await).map_err(|_| "failed")?
 }
 
 async fn copy(window: &WebviewWindow, text: String, acted: bool) -> Result<(), &'static str> {
@@ -167,6 +198,26 @@ mod tests {
             (FETCH, vec![read_clipboard, write]),
         ] {
             assert_eq!(read(message, &others).unwrap().1.err(), Some("denied"));
+        }
+    }
+
+    #[test]
+    fn calls_for_storage_are_read_strictly() {
+        let call = |name: &str, args: &str| {
+            let message = format!(r#"{{"id":1,"name":"storage.{name}","args":{args}}}"#);
+            read(&message, &[]).map(|(_, call)| matches!(call, Ok(Call::Store(_))))
+        };
+        assert_eq!(call("get", r#"{"key":"a"}"#), Ok(true));
+        assert_eq!(call("page", r#"{"prefix":"a","after":null}"#), Ok(true));
+        assert_eq!(call("write", r#"{"changes":{"a":"1","b":null}}"#), Ok(true));
+        for (name, args) in [
+            ("get", "{}"),
+            ("get", r#"{"key":"a","module":"test.two"}"#),
+            ("page", r#"{"prefix":1}"#),
+            ("write", r#"{"changes":{"a":1}}"#),
+            ("write", r#"{"changes":["a"]}"#),
+        ] {
+            assert_eq!(call(name, args), Err("malformed"), "{name} {args}");
         }
     }
 

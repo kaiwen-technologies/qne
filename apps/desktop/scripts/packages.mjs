@@ -532,6 +532,123 @@ const scenarios = {
     });
   },
 
+  /** What a module stores is encrypted, its own, and survives everything except being deleted. */
+  async storage(port) {
+    const { registry, env } = prepare();
+    const permissions = [{ capability: "storage.module", reasonKey: "module.name" }];
+    const [KEEPER, OTHER] = ["test.keeper", "test.reader"];
+    registry.add(KEEPER, "1.0.0", { manifest: { permissions } });
+    registry.add(OTHER, "1.0.0", { manifest: { permissions } });
+    registry.publish();
+    const secret = "a sentence that only the module knows";
+    const profile = { ...env, QNE_DEV_PROFILE: "a passphrase for tests" };
+    const call = async (port, id, expression) => {
+      const frame = await connect(port, "iframe", `qne-module.${id}.i`);
+      return frame.evaluate(`${expression}.catch((error) => error.code)`);
+    };
+
+    await run(exe, port, profile, async (shell) => {
+      const { act, openAndRead, leave } = drive(shell, port);
+      for (const id of [KEEPER, OTHER, ONE]) await act(`Install ${id}`, "status", "was installed");
+      await openAndRead("Test keeper", KEEPER);
+      const many = `(async () => {
+        for (let part = 0; part < 4; part++) {
+          const changes = {};
+          for (let n = 0; n < 400; n++) changes["n." + String(part * 400 + n).padStart(4, "0")] = n;
+          await qne.storage.write(changes);
+        }
+        const keys = [];
+        for await (const [key] of qne.storage.entries("n.")) keys.push(key);
+        return keys.length + " " + new Set(keys).size + " " + (keys.join() === keys.toSorted().join());
+      })()`;
+      assert.equal(await call(port, KEEPER, many), "1600 1600 true");
+      assert.equal(await call(port, KEEPER, "qne.storage.set('a b', 1)"), "invalid");
+      const text = JSON.stringify({ text: secret });
+      const stored = `qne.storage.set("note", ${text}).then(() => "stored")`;
+      assert.equal(await call(port, KEEPER, stored), "stored");
+      await leave();
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await call(port, KEEPER, "qne.storage.get('note').then((n) => n.text)"), secret);
+      await leave();
+      await openAndRead("Test reader", OTHER);
+      assert.equal(await call(port, OTHER, "qne.storage.get('note').then(String)"), "undefined");
+      await leave();
+      await openAndRead("Test one", ONE);
+      assert.equal(await call(port, ONE, "qne.storage.get('note')"), "denied");
+      await leave();
+    });
+
+    // Nothing readable on the disk. The names of modules are looked for as well.
+    const folder = join(env.QNE_DATA_DIR, "profile");
+    const files = readdirSync(folder, { recursive: true, withFileTypes: true });
+    const contents = files
+      .filter((file) => file.isFile())
+      .map((file) => {
+        try {
+          return readFileSync(join(file.parentPath, file.name));
+        } catch {
+          return Buffer.alloc(0); // the lock
+        }
+      });
+    assert.ok(
+      contents.some((bytes) => bytes.length > 50_000),
+      "the database is there",
+    );
+    for (const bytes of contents) {
+      assert.ok(!bytes.includes(secret) && !bytes.includes(KEEPER) && !bytes.includes("SQLite"));
+    }
+
+    registry.add(KEEPER, "1.1.0", { manifest: { permissions } });
+    registry.publish();
+    await run(exe, port + 20, profile, async (shell) => {
+      const { has, press, act, openAndRead, leave } = drive(shell, port + 20);
+      const read = () =>
+        call(port + 20, KEEPER, "qne.storage.get('note').then((n) => n?.text ?? 'nothing')");
+      await act("Check for updates", "status", "up to date");
+      await act("Update Test keeper to 1.1.0", "status", "was updated");
+      assert.equal(await openAndRead("Test keeper", KEEPER), "1.1.0");
+      assert.equal(await read(), secret, "the new version finds the data");
+      const change = "qne.storage.set('note', { text: 'converted' }).then(() => 'done')";
+      assert.equal(await call(port + 20, KEEPER, change), "done");
+      await leave();
+      await act("Undo the update of Test keeper", "status", "previous version");
+      assert.equal(await openAndRead("Test keeper", KEEPER), "1.0.0");
+      assert.equal(await read(), secret, "the old version finds its own data again");
+      await leave();
+
+      await act("Uninstall Test keeper", "status", "Its data was kept");
+      await act(`Install ${KEEPER}`, "status", "was installed");
+      assert.equal(await openAndRead("Test keeper", KEEPER), "1.1.0");
+      assert.equal(await read(), secret, "a reinstalled module finds its data");
+      await leave();
+      await act("Uninstall Test keeper", "status", "Its data was kept");
+      await press(`Delete the data of ${KEEPER}`);
+      await press("Cancel");
+      assert.ok(await has(`Delete the data of ${KEEPER}`));
+      await press(`Delete the data of ${KEEPER}`);
+      await act("Delete for good", "status", "was deleted");
+      assert.ok(!(await has(`Delete the data of ${KEEPER}`)));
+      await act(`Install ${KEEPER}`, "status", "was installed");
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await read(), "nothing");
+      await leave();
+      await openAndRead("Test reader", OTHER);
+      const own = "qne.storage.set('own', 1).then(() => qne.storage.get('own'))";
+      assert.equal(await call(port + 20, OTHER, own), 1);
+    });
+
+    // Without a profile nothing is stored anywhere, rather than without encryption.
+    const without = prepare();
+    without.registry.add(KEEPER, "1.0.0", { manifest: { permissions } });
+    without.registry.publish();
+    await run(exe, port + 40, without.env, async (shell) => {
+      const { act, openAndRead } = drive(shell, port + 40);
+      await act(`Install ${KEEPER}`, "status", "was installed");
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await call(port + 40, KEEPER, "qne.storage.set('a', 1)"), "unavailable");
+    });
+  },
+
   async refusals(port) {
     const { registry, env } = prepare();
     await run(exe, port, env, async (shell) => {

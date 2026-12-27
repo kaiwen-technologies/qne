@@ -24,6 +24,12 @@ use qne_package_manager::{
 struct NoData;
 
 impl Migration for NoData {
+    fn holds_data(&mut self, _: &ModuleId) -> io::Result<bool> {
+        Ok(false)
+    }
+    fn erase(&mut self, _: &ModuleId) -> io::Result<()> {
+        Ok(())
+    }
     fn list(&mut self, _: &ModuleId, _: &Path) -> io::Result<Vec<u64>> {
         Ok(Vec::new())
     }

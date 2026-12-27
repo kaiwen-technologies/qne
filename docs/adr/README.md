@@ -18,3 +18,4 @@ Status: **Proposed** (needs evidence or approval), **Accepted** (reversible engi
 | [0010](0010-network-choices.md) | Keeping the user's network choices | Accepted |
 | [0011](0011-downloads.md) | Downloading the module list and packages | Proposed |
 | [0012](0012-job-workers.md) | Job workers | Proposed |
+| [0013](0013-module-storage.md) | Module storage | Proposed |

@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   cancelDownload,
   checkUpdates,
+  deleteModuleData,
   installModule,
   keepUpdate,
   type Module,
@@ -31,6 +32,7 @@ export function Library({
   // Gone together with the end of the download, so that the focus on Stop counts as lost.
   const progress = running === "loading" ? library.progress : null;
   const heading = useRef<HTMLHeadingElement>(null);
+  const [deleting, setDeleting] = useState<Module>();
 
   useEffect(() => {
     load();
@@ -59,7 +61,9 @@ export function Library({
   const failed = message?.problem && message.problem !== "cancelled";
   const name = (module: Module) => moduleName(module, i18n.language);
   const installed = modules.filter((module) => module.status !== "not-installed");
-  const available = modules.filter((module) => module.status === "not-installed");
+  const absent = modules.filter((module) => module.status === "not-installed");
+  const available = absent.filter((module) => module.offer);
+  const withData = absent.filter((module) => module.data !== null);
   const installOffer = (module: Module, done: string) => {
     const version = module.offer?.version;
     if (version) change(() => installModule(module.id, version), done, true);
@@ -137,6 +141,11 @@ export function Library({
             </button>
             <Origin module={module} />
             {module.version && <span className="text-muted text-sm">{module.version}</span>}
+            {module.data !== null && (
+              <span className="text-muted text-sm">
+                {t("library.stored", { size: size(module.data) })}
+              </span>
+            )}
             {module.status !== "ready" && <span>{t(`library.status.${module.status}`)}</span>}
             {module.network !== null && (
               <button
@@ -173,7 +182,10 @@ export function Library({
               <>
                 {module.status === "ready" && (
                   <>
-                    <span>{t("library.pending")}</span>
+                    <span>
+                      {t("library.pending")}
+                      {module.data !== null && ` ${t("library.pendingData")}`}
+                    </span>
                     <button
                       type="button"
                       className={BUTTON}
@@ -250,7 +262,94 @@ export function Library({
           </ul>
         </section>
       )}
+      {withData.length > 0 && (
+        <section className="grid gap-3">
+          <h2 className="font-medium">{t("library.leftData")}</h2>
+          <p className="text-muted text-sm">{t("library.leftDataMeaning")}</p>
+          <ul className="grid gap-3">
+            {withData.map((module) => (
+              <li
+                key={module.id}
+                className="flex flex-wrap items-center gap-3 rounded-md border border-border p-3"
+              >
+                <span className="min-w-40 flex-1 truncate px-3">{module.id}</span>
+                <span className="text-muted text-sm">
+                  {t("library.stored", { size: size(module.data ?? 0) })}
+                </span>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  aria-label={t("library.deleteLabel", { name: module.id })}
+                  onClick={() => setDeleting(module)}
+                >
+                  {t("library.delete")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {deleting && (
+        <ConfirmDelete
+          name={deleting.id}
+          size={size(deleting.data ?? 0)}
+          onClose={() => setDeleting(undefined)}
+          onConfirm={() =>
+            change(() => deleteModuleData(deleting.id), t("library.deleted", { name: deleting.id }))
+          }
+        />
+      )}
     </main>
+  );
+}
+
+/** Asks once more, because this cannot be undone. Cancel comes first, so it gets the focus. */
+function ConfirmDelete({
+  name,
+  size,
+  onConfirm,
+  onClose,
+}: {
+  name: string;
+  size: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  useEffect(() => dialog.current?.showModal(), []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-meaning`}
+      className="m-auto max-w-md rounded-lg border border-control bg-background p-6 text-foreground backdrop:bg-black/50"
+      onClose={onClose}
+    >
+      <h2 id={`${id}-title`} className="mb-2 font-semibold">
+        {t("library.deleteTitle", { name })}
+      </h2>
+      <p id={`${id}-meaning`} className="mb-4">
+        {t("library.deleteMeaning", { size })}
+      </p>
+      <div className="flex justify-end gap-3">
+        <button type="button" className={BUTTON} onClick={() => dialog.current?.close()}>
+          {t("library.deleteCancel")}
+        </button>
+        <button
+          type="button"
+          className={BUTTON}
+          onClick={() => {
+            dialog.current?.close();
+            onConfirm();
+          }}
+        >
+          {t("library.deleteConfirm")}
+        </button>
+      </div>
+    </dialog>
   );
 }
 

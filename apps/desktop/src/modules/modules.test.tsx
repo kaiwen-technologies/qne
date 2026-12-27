@@ -40,7 +40,9 @@ beforeEach(async () => {
       return {
         store: true,
         catalog: { generated: "2026-01-02T12:00:00Z", expired: false },
-        modules: [{ ...module, undoable: false, offer: null, network: null, ...listed }],
+        modules: [
+          { ...module, undoable: false, offer: null, network: null, data: null, ...listed },
+        ],
       };
     }
     if (command === "download_progress") return progress;
@@ -501,4 +503,37 @@ test("a module that does not ask for the network has no such button", async () =
   render(<App initial={DEFAULTS} />);
   await settle();
   expect(screen.queryByRole("button", { name: /Internet/ })).toBeNull();
+});
+
+test("data of a removed module is deleted only after the user has confirmed it", async () => {
+  listed = { status: "not-installed", version: null, names: {}, data: 2048 };
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  // Without an offer there is nothing to install.
+  expect(screen.queryByRole("button", { name: "Install test.one" })).toBeNull();
+  const start = screen.getByRole("button", { name: "Delete the data of test.one" });
+  const deleted = () => calls.filter(([command]) => command === "delete_module_data");
+
+  fireEvent.click(start);
+  const dialog = screen.getByRole("dialog", { name: "Delete the data of test.one?" });
+  expect(dialog).toHaveAccessibleDescription(/2 KB.*cannot be undone/);
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await settle();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(deleted()).toEqual([]);
+
+  fireEvent.click(start);
+  fireEvent.click(screen.getByRole("button", { name: "Delete for good" }));
+  await settle();
+  expect(deleted()).toEqual([["delete_module_data", { id: "test.one" }]]);
+  expect(screen.getByRole("status")).toHaveTextContent("was deleted");
+});
+
+test("the user learns that undoing an update also changes the data", async () => {
+  listed = { undoable: true, data: 10 };
+  render(<App initial={DEFAULTS} />);
+  await settle();
+  expect(screen.getByText(/also brings its data back/)).toBeVisible();
+  expect(screen.getByText("Stored data: 0.1 KB")).toBeVisible();
 });

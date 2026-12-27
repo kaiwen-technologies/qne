@@ -17,6 +17,8 @@ export interface Module {
   offer: { version: string; size: number; permissions: Permission[] } | null;
   /** Whether it may use the network. Null if it does not ask for it or cannot run. */
   network: boolean | null;
+  /** Bytes it has stored, with the copies made before updates. Null if there is nothing. */
+  data: number | null;
 }
 
 /** One finished request. Path, headers and content are never recorded. */
@@ -83,6 +85,9 @@ export const installModule = (id: string, version: string) =>
 export const keepUpdate = (id: string) => invoke<void>("keep_update", { id });
 export const undoUpdate = (id: string) => invoke<void>("undo_update", { id });
 export const uninstallModule = (id: string) => invoke<void>("uninstall_module", { id });
+
+/** For good. Only for a module that is not installed, and only after the user has confirmed it. */
+export const deleteModuleData = (id: string) => invoke<void>("delete_module_data", { id });
 
 export function refusal(error: unknown): Refusal {
   const known: unknown[] = ["open", "required", "rejected", "stuck", "unreachable", "cancelled"];

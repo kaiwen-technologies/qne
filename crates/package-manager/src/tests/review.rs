@@ -489,6 +489,12 @@ fn a_repair_never_touches_the_interrupted_updates_snapshot() {
 fn a_failed_repair_leaves_no_trace_of_its_version() {
     struct From(crate::DataVersion);
     impl crate::Migration for From {
+        fn holds_data(&mut self, _: &qne_core::ModuleId) -> std::io::Result<bool> {
+            Ok(false)
+        }
+        fn erase(&mut self, _: &qne_core::ModuleId) -> std::io::Result<()> {
+            Ok(())
+        }
         fn list(
             &mut self,
             _: &qne_core::ModuleId,
@@ -711,6 +717,12 @@ fn a_damaged_journal_leaves_the_data_version_unknown() {
 struct Seen(DataVersion);
 
 impl crate::Migration for Seen {
+    fn holds_data(&mut self, _: &qne_core::ModuleId) -> std::io::Result<bool> {
+        Ok(false)
+    }
+    fn erase(&mut self, _: &qne_core::ModuleId) -> std::io::Result<()> {
+        Ok(())
+    }
     fn list(
         &mut self,
         module: &qne_core::ModuleId,

@@ -38,6 +38,8 @@ const MODULE_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self
 
 /// Files per window for one opening. A module that asks for more is closed.
 const MAX_REQUESTS: u32 = 2000;
+/// How long a call may take from the shell to its execution after the module was closed.
+const LATE_WRITES: Duration = Duration::from_secs(5);
 const REQUEST_WINDOW: Duration = Duration::from_secs(10);
 
 /// A module that may run.
@@ -86,6 +88,8 @@ enum Access {
 struct Open {
     last: u64,
     modules: BTreeMap<u64, Instance>,
+    /// Closed a moment ago. What such a module had already asked to store is still stored.
+    closed: Vec<(u64, ModuleId, Instant)>,
     /// Which modules may use the network, if their manifest asks for it.
     choices: Choices,
     /// Modules that lost the network although that could not be saved.
@@ -170,7 +174,33 @@ impl Modules {
     }
 
     pub fn close(&self, instance: u64) {
-        self.lock().modules.remove(&instance);
+        let mut open = self.lock();
+        open.closed.retain(|(_, _, at)| at.elapsed() < LATE_WRITES);
+        if let Some(Instance { id, .. }) = open.modules.remove(&instance) {
+            open.closed.push((instance, id, Instant::now()));
+        }
+    }
+
+    /// The module of this opening, if it may store data. The shell passes nothing on after closing,
+    /// but what it passed on before may arrive later.
+    pub fn may_store(&self, instance: u64) -> Option<ModuleId> {
+        let packages = self.packages();
+        let open = self.lock();
+        let late = |(number, _, at): &&(u64, ModuleId, Instant)| {
+            *number == instance && at.elapsed() < LATE_WRITES
+        };
+        let id = match open.modules.get(&instance) {
+            Some(instance) => &instance.id,
+            None => &open.closed.iter().find(late)?.1,
+        };
+        let asked = (packages.get(id)?.manifest.permissions.iter())
+            .any(|p| p.capability == Capability::StorageModule);
+        asked.then(|| id.clone())
+    }
+
+    /// Before its version changes: an earlier opening must not write into the data of the new one.
+    pub fn forget_closed(&self, id: &ModuleId) {
+        self.lock().closed.retain(|(_, closed, _)| closed != id);
     }
 
     pub fn newest(&self) -> Option<u64> {
@@ -463,15 +493,29 @@ pub mod tests {
 
     /// Modules that may reach `host`. The directory must outlive them.
     pub fn with_network(ids: &[&str], host: &str) -> (tempfile::TempDir, Modules) {
+        let network = serde_json::json!(
+            { "capability": "network.fetch", "reasonKey": "module.name", "hosts": [host] }
+        );
+        with_permission(ids, &network)
+    }
+
+    pub fn with_storage(ids: &[&str]) -> (tempfile::TempDir, Modules) {
+        let storage =
+            serde_json::json!({ "capability": "storage.module", "reasonKey": "module.name" });
+        with_permission(ids, &storage)
+    }
+
+    fn with_permission(
+        ids: &[&str],
+        permission: &serde_json::Value,
+    ) -> (tempfile::TempDir, Modules) {
         let root = tempfile::tempdir().unwrap();
         for id in ids {
             write(root.path(), id, "isolated");
             let file = root.path().join(id).join("manifest.json");
             let mut manifest: serde_json::Value =
                 serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-            manifest["permissions"] = serde_json::json!([
-                { "capability": "network.fetch", "reasonKey": "module.name", "hosts": [host] }
-            ]);
+            manifest["permissions"] = serde_json::json!([permission]);
             fs::write(file, manifest.to_string()).unwrap();
         }
         let modules = Modules::from_directory(root.path()).unwrap();
