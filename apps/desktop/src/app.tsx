@@ -93,6 +93,7 @@ export function App({ initial, profile = "open" }: AppProps) {
       action("navigation.settings", "palette.settings", none, () => setPage({ at: "settings" })),
       // While something changes, a module cannot be opened from the list either.
       ...(busy === "changing" ? [] : (known?.modules ?? [])).flatMap((module) => {
+        if (module.hidden) return [];
         const name = (language: string) => moduleName(module, language);
         const id = () => ({ id: module.id });
         const open = () => setPage({ at: "module", module });

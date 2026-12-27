@@ -40,7 +40,8 @@
     "status": {
       "damaged": "Damaged",
       "revoked": "Withdrawn for safety reasons",
-      "missing-dependency": "Needs another module"
+      "missing-dependency": "Needs another module",
+      "disabled": "Disabled"
     },
     "problems": {
       "open": "Close the module first.",
@@ -74,7 +75,20 @@
     "deleteMeaning": "Everything this module has stored in Qne ({{size}}) is removed, including the copies from before updates. This cannot be undone. Backups that you made stay.",
     "deleteConfirm": "Delete for good",
     "deleteCancel": "Cancel",
-    "deleted": "The data of {{name}} was deleted."
+    "deleted": "The data of {{name}} was deleted.",
+    "enable": "Enable",
+    "enableLabel": "Enable {{name}}",
+    "enabled": "{{name}} can run again.",
+    "disable": "Disable",
+    "disableLabel": "Disable {{name}}",
+    "disabled": "{{name}} is disabled and does not run. Its data stays.",
+    "hide": "Hide",
+    "hideLabel": "Hide {{name}}",
+    "hidden": "{{name}} is hidden. It still works, and you find it at the end of the list.",
+    "show": "Show",
+    "showLabel": "Show {{name}} in the list",
+    "shown": "{{name}} is in the list again.",
+    "hiddenModules": "Hidden modules ({{count}})"
   },
   "module": {
     "undo": "Go back to the previous version",

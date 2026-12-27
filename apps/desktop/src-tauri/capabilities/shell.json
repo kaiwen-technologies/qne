@@ -18,6 +18,8 @@
     "allow-undo-update",
     "allow-uninstall-module",
     "allow-delete-module-data",
+    "allow-enable-module",
+    "allow-show-module",
     "allow-load-preferences",
     "allow-change-preferences",
     "allow-profile-status",

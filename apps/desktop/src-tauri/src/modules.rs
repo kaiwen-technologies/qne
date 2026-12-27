@@ -23,7 +23,7 @@ use tauri::{
 };
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::{memory_guard, network_choices::Choices};
+use crate::{choices::Choices, memory_guard};
 
 /// WebView2 serves a custom scheme from `http://<scheme>.<host>`, and Tauri treats exactly
 /// `<scheme>.localhost` as its own. Here the host is `<module>.i<instance>.localhost`: Chromium

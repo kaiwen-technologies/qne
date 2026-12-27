@@ -119,7 +119,7 @@ function drive(shell, port) {
 const scenarios = {
   async lifecycle(port) {
     const { registry, env } = prepare();
-    await run(exe, port, env, async (shell, app) => {
+    await run(exe, port, env, async (shell) => {
       const { has, act, openAndRead, leave } = drive(shell, port);
       await act("Install test.one", "status", "was installed");
       assert.equal(await openAndRead("Test one", ONE), "1.0.0");
@@ -146,6 +146,30 @@ const scenarios = {
       await act("Keep the update of Test one", "status", "was kept");
       assert.ok(!(await has("Undo the update of Test one")));
 
+      await act("Disable Test one", "alert", "Another installed module");
+      await act("Disable Test two", "status", "is disabled");
+      await act("Hide Test two", "status", "is hidden");
+      const refused = await shell.evaluate(`window.__TAURI_INTERNALS__
+        .invoke("open_module", { id: "${TWO}" }).then(() => "opened", (error) => error)`);
+      assert.equal(refused, "not installed", "not even past the interface");
+      await act("Disable Test one", "status", "is disabled");
+      await act("Enable Test two", "status", "can run again");
+      await until("it needs the other one", () =>
+        shell.evaluate(`document.body.textContent.includes("Needs another module")`),
+      );
+      await act("Enable Test one", "status", "can run again");
+      await act("Disable Test two", "status", "is disabled");
+    });
+    // Chosen for good, and undone by installing again.
+    await run(exe, port + 40, env, async (shell, app) => {
+      const { has, act, openAndRead, leave } = drive(shell, port + 40);
+      await until("the module is listed", () => has("Enable Test two"));
+      assert.ok(await has("Show Test two in the list"));
+      await act("Uninstall Test two", "status", "was uninstalled");
+      await act("Install test.two", "status", "was installed");
+      assert.ok(await has("Hide Test two"));
+      assert.equal(await openAndRead("Test two", TWO), "1.0.0");
+      await leave();
       await act("Uninstall Test two", "status", "was uninstalled");
       await act("Uninstall Test one", "status", "was uninstalled");
       assert.ok(await has("Install test.one"));

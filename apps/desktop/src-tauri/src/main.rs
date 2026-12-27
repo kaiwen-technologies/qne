@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod choices;
 mod download;
 mod leave_key;
 mod library;
@@ -7,7 +8,6 @@ mod memory_guard;
 mod module_api;
 mod modules;
 mod network;
-mod network_choices;
 mod preferences;
 mod server_trust;
 mod shell_window;
@@ -110,6 +110,8 @@ fn main() {
             library::undo_update,
             library::uninstall_module,
             library::delete_module_data,
+            library::enable_module,
+            library::show_module,
             preferences::load_preferences,
             preferences::change_preferences,
             storage::profile_status,
@@ -127,7 +129,7 @@ fn main() {
             let claim = single_instance::claim_or_exit(&directory)?;
             let data = directory.clone();
             let modules = modules()?;
-            modules.restore_choices(network_choices::Choices::load(&directory));
+            modules.restore_choices(choices::Choices::load(&directory, choices::NETWORK));
             let storage = Arc::new(storage::Storage::open(directory.join("profile")));
             prepare(&storage);
             let library = library::Library::open(

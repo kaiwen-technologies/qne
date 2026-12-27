@@ -1,5 +1,5 @@
-//! Which modules the user lets use the network (ADR-0010). The file is not encrypted, like the
-//! list of installed modules itself.
+//! What the user chose for each module: whether it may use the network (ADR-0010), may run and is
+//! shown. The files are not encrypted, like the list of installed modules itself.
 
 use std::{
     collections::BTreeMap,
@@ -11,13 +11,16 @@ use std::{
 use qne_core::ModuleId;
 use serde::{Deserialize, Serialize};
 
-const FILE: &str = "module-network.json";
+/// Which modules may use the network.
+pub const NETWORK: &str = "module-network.json";
+/// Which modules may run.
+pub const ENABLED: &str = "module-enabled.json";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Choices {
     /// For modules without a choice of their own. False only after the choices were lost, because
-    /// nobody knows then which modules the user had taken the network from.
+    /// nobody knows then what the user had forbidden.
     others: bool,
     modules: BTreeMap<ModuleId, bool>,
 }
@@ -36,7 +39,7 @@ impl Choices {
         *self.modules.get(id).unwrap_or(&self.others)
     }
 
-    /// Whether the module is without the network only because the choices were lost.
+    /// Whether it is forbidden only because the choices were lost.
     pub fn lost(&self, id: &ModuleId) -> bool {
         !self.others && !self.modules.contains_key(id)
     }
@@ -45,15 +48,15 @@ impl Choices {
         self.modules.insert(id.clone(), allowed);
     }
 
-    /// If the file is there but cannot be used, no module gets the network.
-    pub fn load(directory: &Path) -> Self {
-        let read = match fs::read(directory.join(FILE)) {
+    /// If the file is there but cannot be used, nothing is allowed.
+    pub fn load(directory: &Path, file: &str) -> Self {
+        let read = match fs::read(directory.join(file)) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Self::default(),
             read => read,
         };
         let parsed = read.and_then(|bytes| Ok(serde_json::from_slice(&bytes)?));
         parsed.unwrap_or_else(|error| {
-            eprintln!("modules have no network, their choices cannot be read: {error}");
+            eprintln!("{file} cannot be read, so it allows nothing: {error}");
             Self {
                 others: false,
                 modules: BTreeMap::new(),
@@ -61,8 +64,8 @@ impl Choices {
         })
     }
 
-    pub fn save(&self, directory: &Path) -> io::Result<()> {
-        crate::preferences::replace(directory, FILE, &serde_json::to_vec_pretty(self)?)
+    pub fn save(&self, directory: &Path, file: &str) -> io::Result<()> {
+        crate::preferences::replace(directory, file, &serde_json::to_vec_pretty(self)?)
     }
 }
 
@@ -76,15 +79,15 @@ mod tests {
     fn choices_survive() {
         let root = tempfile::tempdir().unwrap();
         let [one, two] = ["test.one", "test.two"].map(|id| id.parse().unwrap());
-        let mut choices = Choices::load(root.path());
+        let mut choices = Choices::load(root.path(), NETWORK);
         assert!(choices.allows(&one));
         choices.set(&one, false);
-        choices.save(root.path()).unwrap();
-        let mut choices = Choices::load(root.path());
+        choices.save(root.path(), NETWORK).unwrap();
+        let mut choices = Choices::load(root.path(), NETWORK);
         assert!(!choices.allows(&one) && choices.allows(&two));
         choices.set(&one, true);
-        choices.save(root.path()).unwrap();
-        assert!(Choices::load(root.path()).allows(&one));
+        choices.save(root.path(), NETWORK).unwrap();
+        assert!(Choices::load(root.path(), NETWORK).allows(&one));
     }
 
     #[test]
@@ -99,18 +102,21 @@ mod tests {
             r#"{"others":true,"modules":{},"later":1}"#,
         ] {
             let root = tempfile::tempdir().unwrap();
-            fs::write(root.path().join(FILE), damaged).unwrap();
-            let mut choices = Choices::load(root.path());
+            fs::write(root.path().join(NETWORK), damaged).unwrap();
+            let mut choices = Choices::load(root.path(), NETWORK);
             assert!(!choices.allows(&one) && !choices.allows(&two), "{damaged}");
             assert!(choices.lost(&one));
             choices.set(&one, true);
-            choices.save(root.path()).unwrap();
-            let choices = Choices::load(root.path());
+            choices.save(root.path(), NETWORK).unwrap();
+            let choices = Choices::load(root.path(), NETWORK);
             assert!(!choices.lost(&one) && choices.lost(&two));
             assert!(choices.allows(&one) && !choices.allows(&two), "{damaged}");
         }
         let root = tempfile::tempdir().unwrap();
-        fs::create_dir(root.path().join(FILE)).unwrap();
-        assert!(!Choices::load(root.path()).allows(&one), "not a file");
+        fs::create_dir(root.path().join(NETWORK)).unwrap();
+        assert!(
+            !Choices::load(root.path(), NETWORK).allows(&one),
+            "not a file"
+        );
     }
 }

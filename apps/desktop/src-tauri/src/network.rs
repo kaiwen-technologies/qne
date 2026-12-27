@@ -137,8 +137,10 @@ pub fn allow_network(
     id: ModuleId,
     allowed: bool,
 ) -> Result<(), String> {
-    (modules.allow_network(&id, allowed, |choices| choices.save(&directory.0)))
-        .map_err(|error| error.to_string())
+    (modules.allow_network(&id, allowed, |choices| {
+        choices.save(&directory.0, crate::choices::NETWORK)
+    }))
+    .map_err(|error| error.to_string())
 }
 
 /// How names lead to servers, and which of those to trust.

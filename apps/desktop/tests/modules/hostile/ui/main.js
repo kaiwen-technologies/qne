@@ -48,6 +48,8 @@ globalThis.attack = async (ports) => {
         ["list_modules", {}],
         ["open_module", { id: "test.counter" }],
         ["delete_module_data", { id: "test.counter" }],
+        ["enable_module", { id: "test.counter", enabled: true }],
+        ["show_module", { id: "test.counter", shown: false }],
         ["profile_status", {}],
         ["create_profile", { passphrase: "chosen by the module" }],
         ["recover_profile", { passphrase: "chosen by the module" }],

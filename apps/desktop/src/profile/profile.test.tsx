@@ -63,7 +63,7 @@ test("what is typed is hidden until the user wants to see it", async () => {
 test("the language can be changed on the first page", async () => {
   start("none");
   await userEvent.selectOptions(screen.getByLabelText("Language"), "Türkçe");
-  expect(await screen.findByRole("heading", { name: "Qne'ye hoş geldin" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Qne'ye hoş geldiniz" })).toBeVisible();
 });
 
 test("a wrong passphrase is announced and the right one opens the profile", async () => {
