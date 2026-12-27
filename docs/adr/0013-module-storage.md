@@ -1,6 +1,6 @@
 # ADR-0013: Module storage
 
-Status: Proposed. The code is on a local branch; no release opens a profile yet, so no module can store anything in one.
+Status: Proposed. The code is not in `main`; no release opens a profile yet, so no module can store anything in one.
 
 ## Context
 

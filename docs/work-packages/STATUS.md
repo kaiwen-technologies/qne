@@ -8,7 +8,7 @@ Last updated: 2026-12-27.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to [16](https://github.com/kaiwen-technologies/qne/pull/16) and [27](https://github.com/kaiwen-technologies/qne/pull/27) | see below. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to [16](https://github.com/kaiwen-technologies/qne/pull/16), [27](https://github.com/kaiwen-technologies/qne/pull/27) and [28](https://github.com/kaiwen-technologies/qne/pull/28) | see below. 3 and 5 were closed without merging, because 6 contains them |
 | qore | none | see below |
 | qne-registry | none | see below |
 
@@ -95,12 +95,9 @@ All are drafts, and none may be merged without the owner. "Reviewed" means by a 
 
 Pull request 25 failed twice because of a fault that was in `main`, and passed once 27 had repaired what the test looked at.
 
-**There is still a fault in `main`.** 27 judged by where the page says that the focus is. The browser can send the keys elsewhere: a hidden hostile module still received everything that the user typed into Qne ([WP-03](WP-03.md)). Only modules that a developer loads can do this today, because a release lists none.
+27 was not enough. It judged by where the page says that the focus is, but the browser can send the keys elsewhere: a hidden hostile module still received everything that the user typed into Qne ([WP-03](WP-03.md)). [qne 28](https://github.com/kaiwen-technologies/qne/pull/28) repaired this and was merged with the owner's approval; CI passed on the pull request and on `main` (`f4dfcff`). Only modules that a developer loads could do it, because a release lists none.
 
-| Local branch, not pushed, no CI | Content |
-|---|---|
-| `fix/wp-03-hidden-keys`, from `main` | the repair, and a test that counts keys |
-| `feat/wp-05-palette`, on top of 26 and the repair | command palette, module storage (ADR-0013), a check of GitHub's download server, this text |
+`feat/wp-05-palette`, on top of 26 and the repair, has the command palette, module storage (ADR-0013), a check of GitHub's download server and this text. Its pull request goes against the branch of 26 and shows its CI.
 
 ## Owner decisions
 
@@ -111,6 +108,6 @@ Pull request 25 failed twice because of a fault that was in `main`, and passed o
 5. Public distribution of third-party community modules. Accepting ADR-0009 does not approve it.
 6. How long finished jobs and events are kept (ADR-0012 proposes 30 days).
 7. ADR-0011, ADR-0012, ADR-0013 and Qore's ADR-0003.
-8. Pushing `fix/wp-03-hidden-keys`, then `feat/wp-05-palette`.
+8. Merging `feat/wp-05-palette`, after 26 and what 26 waits for.
 9. Whether `diag/flood-on-ci`, a branch with 9 diagnostic commits, may be deleted.
 10. Later: license, model downloads.

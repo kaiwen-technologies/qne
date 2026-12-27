@@ -107,4 +107,4 @@ The failure is a fault of the app, not of 25. A module that F6 has hidden, and t
 ## Addendum, 2026-12-27
 
 - That fix became [qne 27](https://github.com/kaiwen-technologies/qne/pull/27). An AI agent reviewed it, CI passed, and it was merged with the owner's approval (`8ae29bc`). Pull request 25 then passed in its third run.
-- The paragraph above judged by where the page says that the focus is. That was not enough: the keys can go to the hidden module all the same. [WP-03](../../work-packages/WP-03.md) has the measurement and the repair, which is not in `main`.
+- The paragraph above judged by where the page says that the focus is. That was not enough: the keys can go to the hidden module all the same. [WP-03](../../work-packages/WP-03.md) has the measurement and the repair, which was merged as [qne 28](https://github.com/kaiwen-technologies/qne/pull/28) (`f4dfcff`).
