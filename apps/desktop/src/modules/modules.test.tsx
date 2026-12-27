@@ -15,6 +15,10 @@ let clock = 1_000_000;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  vi.stubGlobal("open", () => null);
+  Object.assign(document, {
+    featurePolicy: { features: () => ["focus-without-user-activation"] },
+  });
   vi.stubGlobal("navigator", { userActivation: { isActive: false } });
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
@@ -85,7 +89,7 @@ async function open() {
 test("a module opens in a frame with scripts and nothing else, and closing it unloads it", async () => {
   const { frame } = await open();
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
-  expect(frame.getAttribute("allow")).toBeNull();
+  expect(frame).toHaveAttribute("allow", "focus-without-user-activation 'none'");
   expect(frame.src).toBe(URL);
   expect(screen.getByRole("heading", { name: "One" })).toHaveFocus();
   expect(closed()).toEqual([]);
@@ -214,6 +218,7 @@ test("a call that the host refuses to read closes the module", async () => {
 
 test("F6 hides the module without closing it, and it can be shown again", async () => {
   const { frame } = await open();
+  expect(frame).toHaveAttribute("allow", "focus-without-user-activation 'none'");
   act(() => window.dispatchEvent(new Event("qne:leave")));
   expect(screen.getByRole("button", { name: "Back to home" })).toHaveFocus();
   expect(frame).toHaveClass("hidden");
@@ -242,6 +247,17 @@ test("F6 hides the module without closing it, and it can be shown again", async 
   expect(screen.getByRole("heading", { name: "One" })).toHaveFocus();
   expect(screen.getByTitle("One")).toBe(frame);
   expect(frame).not.toHaveClass("hidden");
+});
+
+test("without the browser's protection F6 closes the module, because it could read the keys", async () => {
+  Object.assign(document, { featurePolicy: { features: () => ["fullscreen"] } });
+  const { frame } = await open();
+  act(() => window.dispatchEvent(new Event("qne:leave")));
+  await settle();
+  expect(frame).not.toBeInTheDocument();
+  expect(closed()).toHaveLength(1);
+  expect(screen.getByRole("alert")).toHaveTextContent("when you left it");
+  expect(screen.getByRole("button", { name: "Back to home" })).toHaveFocus();
 });
 
 test("only the opening that overloaded the host is closed", async () => {
