@@ -29,13 +29,15 @@ export function ProfilePage({ status, appearance, onDone }: Props) {
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem>();
+  const [attempt, setAttempt] = useState(0);
   const id = useId();
   useEffect(() => heading.current?.focus(), []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    setProblem(undefined); // So that a repeated problem is announced again.
+    setProblem(undefined);
+    setAttempt(attempt + 1);
     let found: Problem | undefined;
     if (status === "none" && !isLongEnough(passphrase)) found = "too-short";
     else if (status === "none" && passphrase !== repeated) found = "different";
@@ -73,6 +75,7 @@ export function ProfilePage({ status, appearance, onDone }: Props) {
           <input
             ref={field}
             {...input("passphrase", passphrase, setPassphrase)}
+            aria-invalid={problem === "too-short" || problem === "wrong"}
             aria-describedby={`${id}-meaning${status === "none" ? ` ${id}-hint` : ""}`}
           />
           {status === "none" && (
@@ -81,7 +84,10 @@ export function ProfilePage({ status, appearance, onDone }: Props) {
                 {t("profile.hint", { count: MIN_PASSPHRASE })}
               </p>
               <label htmlFor={`${id}-repeated`}>{t("profile.repeat")}</label>
-              <input {...input("repeated", repeated, setRepeated)} />
+              <input
+                {...input("repeated", repeated, setRepeated)}
+                aria-invalid={problem === "different"}
+              />
             </>
           )}
           <label className="flex items-center gap-2">
@@ -94,7 +100,10 @@ export function ProfilePage({ status, appearance, onDone }: Props) {
           </label>
           {status === "none" && <p className="font-semibold">{t("profile.warning")}</p>}
           {problem && (
-            <p role="alert">{t(`profile.problems.${problem}`, { count: MIN_PASSPHRASE })}</p>
+            // A new element each time, so that a repeated problem is announced again.
+            <p key={attempt} role="alert">
+              {t(`profile.problems.${problem}`, { count: MIN_PASSPHRASE })}
+            </p>
           )}
           <button
             type="submit"
@@ -105,7 +114,8 @@ export function ProfilePage({ status, appearance, onDone }: Props) {
           </button>
         </form>
       )}
-      {status !== "none" && (
+      {/* Whoever cannot make a profile, for example on a full disk, is not kept out of Qne. */}
+      {(status !== "none" || problem === "failed") && (
         <div className="grid gap-2 border-border border-t pt-4">
           <p className="text-muted text-sm">{t("profile.withoutMeaning")}</p>
           <button

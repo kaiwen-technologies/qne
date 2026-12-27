@@ -40,7 +40,7 @@
     "status": {
       "damaged": "Damaged",
       "revoked": "Withdrawn for safety reasons",
-      "missing-dependency": "Needs another module",
+      "missing-dependency": "Needs a module that is missing or disabled",
       "disabled": "Disabled"
     },
     "problems": {
@@ -84,7 +84,7 @@
     "disabled": "{{name}} is disabled and does not run. Its data stays.",
     "hide": "Hide",
     "hideLabel": "Hide {{name}}",
-    "hidden": "{{name}} is hidden. It still works, and you find it at the end of the list.",
+    "hidden": "{{name}} is hidden. You find it at the end of the list.",
     "show": "Show",
     "showLabel": "Show {{name}} in the list",
     "shown": "{{name}} is in the list again.",
@@ -166,7 +166,7 @@
   "profile": {
     "none": {
       "title": "Welcome to Qne",
-      "meaning": "Qne keeps your data on this computer, in an encrypted profile. Windows opens it for you, so you do not type anything in daily use. For the day when Windows cannot, for example after a new installation or on another computer, choose a recovery passphrase.",
+      "meaning": "Qne keeps your data on this computer, in an encrypted profile. Windows opens it for you, so you do not type anything in daily use. If Windows can no longer do that, for example after a problem with your Windows account, your recovery passphrase opens the data that is still on this computer. It does not replace a backup, and Qne cannot make one yet.",
       "submit": "Create profile"
     },
     "locked": {
@@ -185,7 +185,7 @@
     "warning": "Write it down and keep it in a safe place. Nobody can reset it, not even the makers of Qne. If both Windows' key and this passphrase are lost, your data is lost.",
     "busy": "One moment…",
     "without": "Continue without your data",
-    "withoutMeaning": "You can use Qne until you close it, but modules cannot read or store anything. Next time Qne asks again.",
+    "withoutMeaning": "You can use Qne until you close it, but modules cannot store anything, and none can be installed or updated. Next time Qne asks again.",
     "problems": {
       "too-short": "The passphrase needs at least {{count}} characters.",
       "different": "The two passphrases are not the same.",

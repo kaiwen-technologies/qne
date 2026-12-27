@@ -22,7 +22,7 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 |---|---|---|
 | WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25, ADR-0011 to ADR-0013 on 2026-12-28 |
 | WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; dependencies checked once by hand; installer, signing and SBOM are not started |
-| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run, but nothing uses them yet. Changing the passphrase, backup and restore are missing |
+| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run, but nothing uses them yet. Changing the passphrase, backup and restore are missing. Backup needs a decision first: a restored database holds module data without the records of which version wrote it, and such data is given to no module |
 | WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011). Real modules wait for the root key |
 | WP-04 | in progress | Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. Not connected to Qne |
 | WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette |
@@ -48,6 +48,19 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-02-profile-setup`, Windows 11, 2026-12-28, no CI:
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; clippy of the workspace, and of the app with `dev-modules` | clean |
+| All Rust tests | 300 passed, 8 ignored |
+| `pnpm check`, `pnpm test` | clean, 78 passed |
+| `packages.mjs` | 11 scenarios passed |
+| `isolation.mjs` | 15 of 16 passed on a busy computer: before `flood` began, the window did not appear in time. It then passed three times alone, and all 16 passed in a second full run. The cause was not found |
+| Release build and `smoke.mjs`, with setup, restart and recovery | passed |
+
+A separate AI agent read the change and found nothing that blocks it. Its findings were fixed; the fixes were not reviewed again. The Rust tests ran before the fixes, which touch only the interface, its texts and a test script.
 
 `feat/wp-05-palette`, all Qne branches together, Windows 11, 2026-12-27, no CI:
 

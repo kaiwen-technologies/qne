@@ -156,7 +156,7 @@ export function Library({
           </button>
         </>
       )}
-      {store && (
+      {store && module.version && (
         <>
           <button
             type="button"

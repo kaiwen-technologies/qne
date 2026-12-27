@@ -155,7 +155,7 @@ const scenarios = {
       await act("Disable Test one", "status", "is disabled");
       await act("Enable Test two", "status", "can run again");
       await until("it needs the other one", () =>
-        shell.evaluate(`document.body.textContent.includes("Needs another module")`),
+        shell.evaluate(`document.body.textContent.includes("Needs a module that is")`),
       );
       await act("Enable Test one", "status", "can run again");
       await act("Disable Test two", "status", "is disabled");

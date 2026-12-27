@@ -53,6 +53,23 @@ test("the first start asks for a passphrase twice before anything else", async (
   expect(calls).toEqual([["create_profile", { passphrase: "0123456789😀x" }]]);
 });
 
+test("a problem is announced again, and nobody is kept out if no profile can be made", async () => {
+  start("none");
+  await submit("Create profile");
+  const first = screen.getByRole("alert");
+  await submit("Create profile");
+  expect(screen.getByRole("alert")).not.toBe(first);
+  expect(passphrase()).toBeInvalid();
+  expect(screen.queryByRole("button", { name: "Continue without your data" })).toBeNull();
+
+  refuse = "failed";
+  await userEvent.type(passphrase(), "0123456789ab");
+  await userEvent.type(screen.getByLabelText("The same passphrase again"), "0123456789ab");
+  await submit("Create profile");
+  await submit("Continue without your data");
+  expect(await screen.findByRole("heading", { name: "Home" })).toBeVisible();
+});
+
 test("what is typed is hidden until the user wants to see it", async () => {
   start("none");
   expect(passphrase()).toHaveAttribute("type", "password");

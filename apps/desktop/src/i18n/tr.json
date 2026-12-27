@@ -40,7 +40,7 @@
     "status": {
       "damaged": "Hasarlı",
       "revoked": "Güvenlik nedeniyle geri çekildi",
-      "missing-dependency": "Başka bir modül gerekiyor",
+      "missing-dependency": "Eksik ya da devre dışı bir modüle ihtiyaç duyuyor",
       "disabled": "Devre dışı"
     },
     "problems": {
@@ -84,7 +84,7 @@
     "disabled": "{{name}} devre dışı, artık çalışmaz. Verileri duruyor.",
     "hide": "Gizle",
     "hideLabel": "{{name}} modülünü gizle",
-    "hidden": "{{name}} gizlendi. Çalışmayı sürdürür; listenin sonunda bulabilirsiniz.",
+    "hidden": "{{name}} gizlendi. Listenin sonunda bulabilirsiniz.",
     "show": "Göster",
     "showLabel": "{{name}} modülünü listede göster",
     "shown": "{{name}} yeniden listede.",
@@ -166,7 +166,7 @@
   "profile": {
     "none": {
       "title": "Qne'ye hoş geldiniz",
-      "meaning": "Qne verilerinizi bu bilgisayarda, şifreli bir profilde saklar. Profili Windows sizin için açar, günlük kullanımda bir şey yazmanız gerekmez. Windows'un açamayacağı bir gün için, örneğin yeniden kurulumdan sonra ya da başka bir bilgisayarda, bir kurtarma parolası seçin.",
+      "meaning": "Qne verilerinizi bu bilgisayarda, şifreli bir profilde saklar. Profili Windows sizin için açar, günlük kullanımda bir şey yazmanız gerekmez. Windows bunu bir gün yapamazsa, örneğin Windows hesabınızda bir sorun çıkarsa, bu bilgisayarda duran verileri kurtarma parolanız açar. Parola yedeğin yerini tutmaz; Qne henüz yedek alamıyor.",
       "submit": "Profili oluştur"
     },
     "locked": {
@@ -185,7 +185,7 @@
     "warning": "Bir yere yazın ve güvenli bir yerde saklayın. Bu parolayı kimse sıfırlayamaz, Qne'yi yapanlar da. Hem Windows'un anahtarı hem bu parola kaybolursa verileriniz de kaybolur.",
     "busy": "Bir saniye…",
     "without": "Verilerim olmadan devam et",
-    "withoutMeaning": "Qne'yi kapatana kadar kullanabilirsiniz, ama modüller hiçbir şey okuyamaz ve saklayamaz. Qne bir sonraki açılışta yeniden sorar.",
+    "withoutMeaning": "Qne'yi kapatana kadar kullanabilirsiniz, ama modüller hiçbir şey saklayamaz, modül kurulamaz ve güncellenemez. Qne bir sonraki açılışta yeniden sorar.",
     "problems": {
       "too-short": "Parola en az {{count}} karakter olmalı.",
       "different": "İki parola aynı değil.",
