@@ -18,8 +18,8 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
   const name = moduleName(module, i18n.language);
 
   useEffect(() => heading.current?.focus(), []);
-  // The host sends this when F6 is pressed. A module could take the focus back as long as its frame
-  // is shown, so the frame is hidden.
+  // The host sends this when F6 is pressed. A module that is shown could take the focus back at any
+  // time, so its frame is hidden.
   useEffect(() => {
     const leave = () => {
       // First hidden, then focused: in between, the module could take the focus again.
@@ -29,17 +29,32 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
     window.addEventListener("qne:leave", leave);
     return () => window.removeEventListener("qne:leave", leave);
   }, []);
-  // A focus request that was already on its way still arrives after the frame is hidden, and then
-  // the focus is on the frame or on nothing. Later, nothing is where a screen reader may be.
+  // A script in a hidden frame can still ask for the focus, and gets it; `inert` does not prevent
+  // that. So the focus goes back to where it was as soon as this window loses it. The timer is for
+  // what the event misses: a request that was on its way when the frame was hidden can leave the
+  // focus on nothing. Later, nothing is where a screen reader may be.
   useEffect(() => {
     if (!hidden) return;
+    let held: HTMLElement | null = back.current;
+    const remember = ({ target }: FocusEvent) => {
+      if (target instanceof HTMLElement && target.tagName !== "IFRAME") held = target;
+    };
+    const restore = () => {
+      if (document.activeElement?.tagName !== "IFRAME") return;
+      (held?.isConnected ? held : back.current)?.focus();
+    };
+    document.addEventListener("focusin", remember);
+    window.addEventListener("blur", restore);
     let checks = 0;
     const timer = setInterval(() => {
-      const holder = document.activeElement;
-      const lost = ++checks <= 20 && holder === document.body;
-      if (lost || holder?.tagName === "IFRAME") back.current?.focus();
+      if (++checks <= 20 && document.activeElement === document.body) back.current?.focus();
+      restore();
     }, 100);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("blur", restore);
+      document.removeEventListener("focusin", remember);
+    };
   }, [hidden]);
   // The frame that had the focus is gone.
   useEffect(() => {
@@ -175,7 +190,6 @@ function ModuleFrame({ id, title, onProblem, hidden }: FrameProps) {
       src={url}
       // Never add anything here: this gives the module an origin of its own (ADR-0007).
       sandbox="allow-scripts"
-      // Not merely invisible: only a frame that is not rendered cannot take the focus.
       className={hidden ? "hidden" : "w-full flex-1"}
     />
   );

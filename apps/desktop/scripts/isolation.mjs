@@ -206,6 +206,17 @@ const scenarios = {
         await until(`F6 leaves the module: ${name}`, back, 3000);
         await sleep(500);
         assert.ok(await back(), `${name}: the focus stays with Qne`);
+        if (name === "refocus") {
+          // Timers of a hidden frame run once a second, so one look would usually miss a loss.
+          const lost = await shell.evaluate(`new Promise((resolve) => {
+            let lost = 0;
+            const timer = setInterval(() => {
+              if (document.activeElement.tagName === "IFRAME") lost++;
+            }, 2);
+            setTimeout(() => { clearInterval(timer); resolve(lost); }, 2500);
+          })`);
+          assert.equal(lost, 0, "a hidden module never has the focus");
+        }
         await click(shell, "Back to home");
         await until("the frame is gone", async () => (await frames(port)).length === 0);
       }
