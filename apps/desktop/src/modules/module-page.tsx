@@ -100,7 +100,7 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
           <button
             ref={retry}
             type="button"
-            className="rounded-md border border-border px-3 py-1.5 hover:bg-surface"
+            className="rounded-md border border-control px-3 py-1.5 hover:bg-surface"
             onClick={() => {
               setProblem(undefined);
               setHidden(false);
@@ -109,10 +109,12 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
           >
             {t("module.retry")}
           </button>
+          {/* It may have stored something since the list was loaded, so this does not depend on it. */}
+          {module.undoable && <p>{t("library.pendingData")}</p>}
           {module.undoable && (
             <button
               type="button"
-              className="rounded-md border border-border px-3 py-1.5 hover:bg-surface"
+              className="rounded-md border border-control px-3 py-1.5 hover:bg-surface"
               onClick={() => undoUpdate(module.id).then(onClose, () => setUndoFailed(true))}
             >
               {t("module.undo")}
@@ -127,7 +129,7 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
               <p>{t("module.hidden")}</p>
               <button
                 type="button"
-                className="rounded-md border border-border px-3 py-1.5 hover:bg-surface"
+                className="rounded-md border border-control px-3 py-1.5 hover:bg-surface"
                 onClick={() => {
                   setHidden(false);
                   // This button disappears; the module is next after the heading.

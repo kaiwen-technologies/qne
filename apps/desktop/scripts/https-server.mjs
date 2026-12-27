@@ -11,15 +11,21 @@ const openssl = [join(git, "mingw64/bin/openssl.exe"), join(git, "usr/bin/openss
 );
 
 /**
- * An HTTPS server on this computer for `host`, and the variable that leads a dev-modules build to it
- * for every name, trusting only its authority. It answers `hi`, but never on the path `/hold`.
+ * An HTTPS server on this computer for `hosts`, and the variable that leads a dev-modules build to it
+ * for every name, trusting only its authority. Without `answer` it answers `hi`, but never on the
+ * path `/hold`.
  */
-export async function serveHttps(host) {
+export async function serveHttps(
+  hosts,
+  answer = (request, response) => {
+    if (request.url !== "/hold") response.end("hi");
+  },
+) {
   const directory = temporaryDirectory("https");
   const file = (name) => join(directory, name);
   writeFileSync(file("none.cnf"), "[req]\ndistinguished_name=dn\n[dn]\n");
   writeFileSync(file("ca.ext"), "basicConstraints=critical,CA:TRUE\n");
-  writeFileSync(file("leaf.ext"), `subjectAltName=DNS:${host}\n`);
+  writeFileSync(file("leaf.ext"), `subjectAltName=${hosts.map((host) => `DNS:${host}`)}\n`);
   const run = (...args) =>
     execFileSync(openssl, args, {
       cwd: directory,
@@ -41,21 +47,22 @@ export async function serveHttps(host) {
     "ca.pem",
   );
   run("x509", "-in", "ca.pem", "-outform", "der", "-out", "ca.der");
-  run("req", "-new", ...key, "-keyout", "leaf.key", "-subj", `/CN=${host}`, "-out", "leaf.csr");
+  run("req", "-new", ...key, "-keyout", "leaf.key", "-subj", `/CN=${hosts[0]}`, "-out", "leaf.csr");
   const issuer = ["-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "2"];
   run("x509", "-req", "-in", "leaf.csr", ...issuer, "-extfile", "leaf.ext", "-out", "leaf.pem");
 
   const requests = [];
   const options = { key: readFileSync(file("leaf.key")), cert: readFileSync(file("leaf.pem")) };
   const server = createServer(options, async (request, response) => {
-    const seen = { method: request.method, path: request.url, body: "", closed: false };
+    const { method, url: path, headers } = request;
+    const seen = { method, path, headers, body: "", closed: false };
     request.socket.on("close", () => {
       seen.closed = true;
     });
     request.on("error", () => {});
     for await (const chunk of request) seen.body += chunk;
     requests.push(seen);
-    if (seen.path !== "/hold") response.end("hi");
+    answer(request, response);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const env = { QNE_DEV_NETWORK: `127.0.0.1:${server.address().port},${file("ca.der")}` };

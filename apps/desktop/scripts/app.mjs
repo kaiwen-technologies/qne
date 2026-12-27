@@ -42,7 +42,18 @@ export async function run(exe, port, env, test) {
   try {
     const shell = await connect(port, "page", "tauri.localhost");
     await until("the page rendered", () => shell.evaluate(HEADING));
-    await test(shell, app);
+    try {
+      await test(shell, app);
+    } catch (error) {
+      const page = await Promise.race([
+        shell.evaluate("document.body.innerText").catch(String),
+        sleep(5000, "no answer"),
+      ]);
+      const open = (await targets(port)).map(({ type, url }) => `${type} ${url}`);
+      throw new Error(`${error.message}\nOpen: ${open.join(", ")}\nThe page said:\n${page}`, {
+        cause: error,
+      });
+    }
   } finally {
     app.kill();
   }

@@ -7,6 +7,12 @@ pub trait Clock {
 
 pub struct SystemClock;
 
+impl<T: Clock + ?Sized> Clock for std::sync::Arc<T> {
+    fn now_ms(&self) -> i64 {
+        (**self).now_ms()
+    }
+}
+
 impl Clock for SystemClock {
     fn now_ms(&self) -> i64 {
         SystemTime::now()

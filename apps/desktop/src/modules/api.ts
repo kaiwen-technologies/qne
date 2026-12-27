@@ -14,9 +14,11 @@ export interface Module {
   /** Whether the user still has to keep or undo an update. */
   undoable: boolean;
   /** The version that can be installed now, and what it asks for that the installed one did not. */
-  offer: { version: string; permissions: Permission[] } | null;
+  offer: { version: string; size: number; permissions: Permission[] } | null;
   /** Whether it may use the network. Null if it does not ask for it or cannot run. */
   network: boolean | null;
+  /** Bytes it has stored, with the copies made before updates. Null if there is nothing. */
+  data: number | null;
 }
 
 /** One finished request. Path, headers and content are never recorded. */
@@ -46,11 +48,22 @@ export interface NetworkAccess {
 export interface Overview {
   /** Whether modules can be installed and removed at all. */
   store: boolean;
+  /** When the module list was made, and whether it is too old to install from. */
+  catalog: { generated: string; expired: boolean } | null;
   modules: Module[];
 }
 
 /** Why a change was refused. */
-export type Refusal = "open" | "required" | "rejected" | "stuck" | "failed";
+export type Refusal =
+  "open" | "required" | "rejected" | "stuck" | "unreachable" | "cancelled" | "failed";
+
+/** A package that is being loaded. */
+export interface Progress {
+  id: string;
+  /** Bytes, including those of earlier attempts. */
+  received: number;
+  total: number;
+}
 
 export const listModules = () => invoke<Overview>("list_modules");
 export const openModule = (id: string) =>
@@ -64,14 +77,20 @@ export const networkAccess = (id: string) => invoke<NetworkAccess | null>("netwo
 export const allowNetwork = (id: string, allowed: boolean) =>
   invoke<void>("allow_network", { id, allowed });
 export const checkUpdates = () => invoke<void>("check_updates");
+export const downloadProgress = () => invoke<Progress | null>("download_progress");
+/** What was loaded stays for the next attempt. */
+export const cancelDownload = () => invoke<void>("cancel_download");
 export const installModule = (id: string, version: string) =>
   invoke<void>("install_module", { id, version });
 export const keepUpdate = (id: string) => invoke<void>("keep_update", { id });
 export const undoUpdate = (id: string) => invoke<void>("undo_update", { id });
 export const uninstallModule = (id: string) => invoke<void>("uninstall_module", { id });
 
+/** For good. Only for a module that is not installed, and only after the user has confirmed it. */
+export const deleteModuleData = (id: string) => invoke<void>("delete_module_data", { id });
+
 export function refusal(error: unknown): Refusal {
-  const known: unknown[] = ["open", "required", "rejected", "stuck"];
+  const known: unknown[] = ["open", "required", "rejected", "stuck", "unreachable", "cancelled"];
   return known.includes(error) ? (error as Refusal) : "failed";
 }
 

@@ -197,3 +197,28 @@ fn the_publisher_timestamp_does_not_decide_when_delivery_is_due() {
         Some(Delivery::Done)
     );
 }
+
+#[test]
+fn a_consumer_gets_events_in_the_order_they_were_published() {
+    let (_dir, database) = database();
+    // Neither the order of the names nor that of the consumers' other events.
+    let names = ["c", "a", "d", "b"];
+    for name in names {
+        database
+            .write(move |tx| publish(tx, &FixedClock(0), &event(name), &["goal", "habit"]))
+            .unwrap();
+        deliver(&database, 0, "goal", Ok(()));
+    }
+    for _ in names {
+        deliver(&database, 0, "habit", Ok(()));
+    }
+    let order: Vec<String> = database
+        .read(|connection| {
+            let mut rows = connection
+                .prepare("SELECT event_id FROM effect WHERE consumer = 'habit' ORDER BY rowid")?;
+            let rows = rows.query_map([], |row| row.get(0))?;
+            Ok::<_, qne_jobs::Error>(rows.collect::<Result<_, _>>()?)
+        })
+        .unwrap();
+    assert_eq!(order, names);
+}

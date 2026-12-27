@@ -317,6 +317,12 @@ fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
 }
 
 impl Migration for Data {
+    fn holds_data(&mut self, _: &ModuleId) -> io::Result<bool> {
+        Ok(false)
+    }
+    fn erase(&mut self, _: &ModuleId) -> io::Result<()> {
+        Ok(())
+    }
     fn list(&mut self, _: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>> {
         let entries = match fs::read_dir(data_dir) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -380,6 +386,12 @@ pub struct Broken {
 }
 
 impl Migration for Broken {
+    fn holds_data(&mut self, _: &ModuleId) -> io::Result<bool> {
+        Ok(false)
+    }
+    fn erase(&mut self, _: &ModuleId) -> io::Result<()> {
+        Ok(())
+    }
     fn list(&mut self, module: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>> {
         if self.list {
             return Err(io::Error::other("cannot list the snapshots"));
@@ -427,6 +439,12 @@ impl External {
 }
 
 impl Migration for External {
+    fn holds_data(&mut self, _: &ModuleId) -> io::Result<bool> {
+        Ok(false)
+    }
+    fn erase(&mut self, _: &ModuleId) -> io::Result<()> {
+        Ok(())
+    }
     fn list(&mut self, _: &ModuleId, _: &Path) -> io::Result<Vec<u64>> {
         if self.list {
             return Err(io::Error::other("cannot list the snapshots"));

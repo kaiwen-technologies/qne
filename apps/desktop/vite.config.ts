@@ -7,5 +7,10 @@ export default defineConfig({
   clearScreen: false,
   server: { host: "127.0.0.1", port: 1420, strictPort: true },
   build: { target: "chrome120" },
-  test: { environment: "jsdom", setupFiles: "src/test-setup.ts" },
+  test: {
+    environment: "jsdom",
+    setupFiles: "src/test-setup.ts",
+    // Otherwise tests get an empty text for the style sheet.
+    css: { include: /styles\.css/ },
+  },
 });

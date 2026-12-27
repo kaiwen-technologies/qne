@@ -1,0 +1,14 @@
+{
+  "name": "@qne/module-sdk",
+  "version": "0.0.0",
+  "description": "Types of the interface that Qne gives to modules",
+  "private": true,
+  "type": "module",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts"
+    }
+  },
+  "files": ["index.d.ts", "README.md"]
+}

@@ -1,0 +1,101 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { type Action, search } from "./actions";
+
+/** Finds an action by typing and runs it. Only mounted while it is open. */
+export function Palette({ actions, onClose }: { actions: Action[]; onClose: () => void }) {
+  const { t } = useTranslation();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState("");
+  // By ID, because modules may be added to the list while it is shown.
+  const [chosen, setChosen] = useState<string>();
+  const id = useId();
+  const found = search(actions, query);
+  const index = Math.max(
+    0,
+    found.findIndex((action) => action.id === chosen),
+  );
+  const current = found[index];
+  const option = (action: Action) => `${id}-${action.id}`;
+
+  // Modal, so the browser focuses the input, keeps the focus inside and gives it back afterwards.
+  useEffect(() => dialog.current?.showModal(), []);
+  useEffect(() => {
+    if (current)
+      document.getElementById(`${id}-${current.id}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [id, current]);
+
+  function run(action: Action) {
+    // First, because it moves the focus back, and the action may move it on.
+    dialog.current?.close();
+    onClose(); // At once: the event of the dialog comes later.
+    action.run();
+  }
+
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes it
+    <dialog
+      ref={dialog}
+      aria-label={t("palette.title")}
+      className="mx-auto mt-24 w-full max-w-lg rounded-lg border border-control bg-background p-0 text-foreground backdrop:bg-black/50"
+      onClose={onClose}
+      onClick={(event) => event.target === dialog.current && dialog.current.close()}
+    >
+      <input
+        type="text"
+        role="combobox"
+        aria-label={t("palette.label")}
+        aria-expanded={found.length > 0}
+        aria-controls={id}
+        aria-autocomplete="list"
+        aria-activedescendant={current && option(current)}
+        placeholder={t("palette.label")}
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={200}
+        className="w-full border-border border-b bg-transparent px-4 py-3 outline-none"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setChosen(undefined);
+        }}
+        onKeyDown={(event) => {
+          // Enter also ends the writing of a character in some languages.
+          if (event.nativeEvent.isComposing) return;
+          const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+          if (step && found.length > 0) {
+            event.preventDefault();
+            setChosen(found[(index + step + found.length) % found.length]?.id);
+          } else if (event.key === "Enter" && current) {
+            event.preventDefault();
+            run(current);
+          }
+        }}
+      />
+      <p role="status" className={found.length ? "sr-only" : "px-4 py-3 text-muted"}>
+        {found.length ? t("palette.count", { count: found.length }) : t("palette.none")}
+      </p>
+      <div
+        id={id}
+        role="listbox"
+        aria-label={t("palette.title")}
+        className="max-h-80 overflow-auto"
+      >
+        {found.map((action) => (
+          // biome-ignore lint/a11y/useKeyWithClickEvents: the keys are handled in the input
+          <div
+            key={action.id}
+            id={option(action)}
+            role="option"
+            tabIndex={-1}
+            aria-selected={action === current}
+            className="cursor-pointer truncate border-transparent border-l-4 px-4 py-2 hover:bg-surface aria-selected:border-foreground aria-selected:bg-surface"
+            onClick={() => run(action)}
+          >
+            {action.title}
+          </div>
+        ))}
+      </div>
+    </dialog>
+  );
+}

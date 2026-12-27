@@ -12,13 +12,16 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Command, Stdio},
+    sync::Arc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use qne_jobs::{
-    Backoff, JobState, Lease, NewJob, SCHEMA, claim, complete, enqueue, get,
+    Backoff, ErrorClass, JobState, Lease, NewJob, SCHEMA, SystemClock, claim, complete, enqueue,
+    get,
     outbox::{deliver_next, publish},
+    worker::{Done, Options, Registry, Workers},
 };
 use qne_storage::{Database, Profile};
 
@@ -210,4 +213,127 @@ fn killed_inside_an_effect_leaves_no_partial_write_and_completes_once() {
 #[test]
 fn killed_after_the_effects_but_before_completion_does_not_repeat_them() {
     crash_and_recover("before-complete", [1, 1, 1]);
+}
+
+const JOBS: usize = 60;
+/// How long a killed process keeps its jobs.
+const SHORT: Duration = Duration::from_millis(300);
+
+/// Every job writes one row and publishes one event, and the consumer writes one row for it.
+fn workers(profile: Profile) -> (Arc<Profile>, Workers) {
+    let profile = Arc::new(profile);
+    let mut registry = Registry::default();
+    registry.job("official.fitness", "import", |attempt| {
+        thread::sleep(Duration::from_millis(5));
+        let key = attempt.job().payload_ref.clone();
+        Ok(Done::with(move |tx| {
+            tx.execute("INSERT INTO effect VALUES ('job', ?1)", [&key])?;
+            publish(tx, &SystemClock, &event(&key), &["timeline"])?;
+            Ok(())
+        }))
+    });
+    registry.consumer("timeline", |delivery, event| {
+        let sql = "INSERT INTO effect VALUES ('timeline', ?1)";
+        delivery
+            .execute(sql, [&event.event_id])
+            .map_err(|_| ErrorClass::Transient)?;
+        Ok(())
+    });
+    let options = Options {
+        lease: SHORT,
+        backoff: Backoff {
+            base: Duration::from_millis(1),
+            cap: Duration::from_millis(5),
+        },
+        ..Options::default()
+    };
+    let workers = Workers::start(profile.clone(), Arc::new(SystemClock), registry, options);
+    (profile, workers.unwrap())
+}
+
+/// Only does something when spawned by the test below.
+#[test]
+#[ignore = "helper process for the crash tests"]
+fn running_workers() {
+    let Ok(dir) = env::var(PROFILE_ENV) else {
+        return;
+    };
+    let _running = workers(open(Path::new(&dir)));
+    park();
+}
+
+/// Killed at whatever point it had reached, several times over.
+#[test]
+fn workers_that_are_killed_again_and_again_do_every_job_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profile");
+    let profile = Profile::create(&path, "test", &[SCHEMA, EFFECTS]).unwrap();
+    let add = |tx: &mut rusqlite::Transaction<'_>| {
+        for i in 0..JOBS {
+            let job = NewJob {
+                job_type: "import".into(),
+                owner_module: "official.fitness".into(),
+                workspace_id: "personal".into(),
+                payload_ref: i.to_string(),
+                idempotency_key: i.to_string(),
+                priority: 0,
+                // A kill uses one up, and this is not about giving up.
+                max_attempts: 100,
+                dependencies: Vec::new(),
+            };
+            enqueue(tx, &SystemClock, &job)?;
+        }
+        Ok::<_, qne_jobs::Error>(())
+    };
+    profile.database().write(add).unwrap();
+    drop(profile);
+
+    let done = |database: &Database| effects(database, "job");
+    let mut seen = vec![0];
+    let partly = |seen: &[i64]| seen.iter().any(|done| (1..JOBS as i64).contains(done));
+    // On a slow computer the first ones die before they have done anything.
+    for round in 0..30 {
+        if round >= 6 && partly(&seen) {
+            break;
+        }
+        let mut child = Command::new(env::current_exe().unwrap())
+            .args(["running_workers", "--exact", "--ignored", "--nocapture"])
+            .env(PROFILE_ENV, &path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert!(lines.any(|line| line.unwrap().ends_with(READY)));
+        thread::sleep(Duration::from_millis(20 + 15 * round));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        seen.push(done(open(&path).database()));
+    }
+    assert!(
+        seen.is_sorted(),
+        "nothing that was done is undone: {seen:?}"
+    );
+    assert!(partly(&seen), "no kill fell into the work: {seen:?}");
+
+    let (profile, workers) = workers(open(&path));
+    let database = profile.database();
+    let end = Instant::now() + Duration::from_secs(60);
+    while effects(database, "timeline") < JOBS as i64 {
+        assert!(Instant::now() < end, "{} jobs done", done(database));
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(workers.stop(Duration::from_secs(10)));
+    // Neither twice nor lost, and nothing is left over.
+    let counts = database.read(|connection| {
+        let count = |sql| connection.query_row(sql, [], |row| row.get::<_, i64>(0));
+        Ok::<_, qne_jobs::Error>([
+            count("SELECT count(*) FROM effect WHERE consumer = 'job'")?,
+            count("SELECT count(DISTINCT event_id) FROM effect WHERE consumer = 'job'")?,
+            count("SELECT count(*) FROM effect WHERE consumer = 'timeline'")?,
+            count("SELECT count(DISTINCT event_id) FROM effect WHERE consumer = 'timeline'")?,
+            count("SELECT count(*) FROM job WHERE state = 'completed'")?,
+        ])
+    });
+    assert_eq!(counts.unwrap(), [JOBS as i64; 5]);
+    println!("done after each kill: {seen:?}");
 }

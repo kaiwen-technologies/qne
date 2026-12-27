@@ -206,8 +206,15 @@ pub struct MigrationStep {
 /// - When `step.from` is `Unknown`, `migrate` establishes the format from the
 ///   data itself or fails; it must not treat the data as new.
 ///
+/// - `holds_data` says whether there is data outside `step.data_dir`, apart from
+///   snapshots. When it does and `step.from` is `Absent`, records were lost, so
+///   `migrate` fails.
+/// - `erase` removes that data for good, and no snapshot. It can be repeated.
+///
 /// A snapshot stays until its version is confirmed or rolled back.
 pub trait Migration {
+    fn holds_data(&mut self, module: &ModuleId) -> io::Result<bool>;
+    fn erase(&mut self, module: &ModuleId) -> io::Result<()>;
     fn list(&mut self, module: &ModuleId, data_dir: &Path) -> io::Result<Vec<u64>>;
     fn preserve(&mut self, step: &MigrationStep) -> io::Result<()>;
     fn migrate(&mut self, step: &MigrationStep) -> io::Result<()>;
@@ -315,7 +322,7 @@ pub enum StoreError {
         leftovers: Vec<u64>,
         /// The hook could not list its snapshots, so there may be more.
         unlisted: bool,
-        /// The data folder could not be removed. Nothing can be installed
+        /// The data itself could not be removed. Nothing can be installed
         /// until it is.
         data_remains: bool,
     },
@@ -782,7 +789,8 @@ impl PackageStore {
             // A removal cut short leaves data that is no longer what the
             // record says. This also keeps a damaged record aside.
             self.forget_data_version(id)?;
-            data_remains = fsutil::remove_dir(&self.data_dir(id)).is_err();
+            data_remains =
+                migration.erase(id).is_err() | fsutil::remove_dir(&self.data_dir(id)).is_err();
             if !data_remains {
                 failpoint("delete.data")?;
                 fsutil::remove_file(&self.module_dir(id).join("retained.json"))?;
@@ -831,7 +839,7 @@ impl PackageStore {
             }),
             // An installed module's data was created after any deletion.
             DeletionState::Unverifiable if !installed => {
-                if !is_empty(&self.data_dir(id))? {
+                if !is_empty(&self.data_dir(id))? || migration.holds_data(id)? {
                     return Err(StoreError::DeletionUnverifiable(id.clone()));
                 }
                 // With no data and no snapshot there is nothing the damaged

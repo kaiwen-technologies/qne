@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod download;
 mod leave_key;
 mod library;
 mod memory_guard;
@@ -11,8 +12,12 @@ mod preferences;
 mod server_trust;
 mod shell_window;
 mod single_instance;
+mod storage;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use tauri::Manager as _;
 
@@ -42,31 +47,56 @@ fn modules() -> std::io::Result<modules::Modules> {
 }
 
 #[cfg(feature = "dev-modules")]
-fn network() -> Result<network::Network, Box<dyn std::error::Error>> {
+fn route() -> Result<network::Route, Box<dyn std::error::Error>> {
     match std::env::var("QNE_DEV_NETWORK") {
-        Ok(target) => network::Network::for_development(&target),
-        Err(_) => Ok(network::Network::default()),
+        Ok(target) => network::Route::for_development(&target),
+        Err(_) => Ok(network::Route::default()),
     }
 }
 
 #[cfg(not(feature = "dev-modules"))]
-fn network() -> Result<network::Network, Box<dyn std::error::Error>> {
-    Ok(network::Network::default())
+fn route() -> Result<network::Route, Box<dyn std::error::Error>> {
+    Ok(network::Route::default())
 }
 
 #[cfg(feature = "dev-modules")]
-fn registry() -> std::io::Result<Option<library::Registry>> {
+fn registry() -> Result<Option<library::Registry>, Box<dyn std::error::Error>> {
     let Some(directory) = std::env::var_os("QNE_DEV_STORE").map(PathBuf::from) else {
         return Ok(None);
     };
     let root = std::fs::read(directory.join("root.dsse.json"))?;
-    Ok(Some(library::Registry { root, directory }))
+    let source = match std::env::var("QNE_DEV_STORE_URL") {
+        Ok(url) => library::Source::Web(url.parse()?),
+        Err(_) => library::Source::Folder(directory),
+    };
+    Ok(Some(library::Registry { root, source }))
 }
 
 /// None until the owner has created the root key (ADR-0003).
 #[cfg(not(feature = "dev-modules"))]
-fn registry() -> std::io::Result<Option<library::Registry>> {
+fn registry() -> Result<Option<library::Registry>, Box<dyn std::error::Error>> {
     Ok(None)
+}
+
+/// An encrypted profile whose recovery passphrase is in QNE_DEV_PROFILE.
+#[cfg(feature = "dev-modules")]
+fn storage(directory: &Path) -> Result<storage::Storage, Box<dyn std::error::Error>> {
+    use qne_storage::{Error, Profile};
+    let Ok(passphrase) = std::env::var("QNE_DEV_PROFILE") else {
+        return Ok(storage::Storage::closed(directory)?);
+    };
+    let schemas = [qne_module_data::SCHEMA];
+    let profile = match Profile::open(directory, &schemas) {
+        Err(Error::NotFound) => Profile::create(directory, &passphrase, &schemas),
+        opened => opened,
+    };
+    Ok(storage::Storage::new(profile?))
+}
+
+/// None until the owner has decided the rule for recovery passphrases (ADR-0004).
+#[cfg(not(feature = "dev-modules"))]
+fn storage(directory: &Path) -> Result<storage::Storage, Box<dyn std::error::Error>> {
+    Ok(storage::Storage::closed(directory)?)
 }
 
 fn main() {
@@ -78,12 +108,15 @@ fn main() {
             module_api::call_module_api,
             network::network_access,
             network::allow_network,
+            download::download_progress,
+            download::cancel_download,
             library::list_modules,
             library::check_updates,
             library::install_module,
             library::keep_update,
             library::undo_update,
             library::uninstall_module,
+            library::delete_module_data,
             preferences::load_preferences,
             preferences::change_preferences
         ])
@@ -99,11 +132,20 @@ fn main() {
             let data = directory.clone();
             let modules = modules()?;
             modules.restore_choices(network_choices::Choices::load(&directory));
-            let library = library::Library::open(registry()?, &directory.join("modules"), &modules);
+            let storage = Arc::new(storage(&directory.join("profile"))?);
+            let library = library::Library::open(
+                registry()?,
+                &directory.join("modules"),
+                &modules,
+                storage.clone(),
+            );
+            app.manage(storage);
             app.manage(preferences::Directory(directory));
             app.manage(modules);
             app.manage(library);
-            app.manage(network()?);
+            let route = route()?;
+            app.manage(download::Downloads::new(route.clone()));
+            app.manage(network::Network::new(route));
             app.manage(memory_guard::Guard::default());
             shell_window::open(app, data)?;
             // Only now, so that a call that came earlier finds a window.

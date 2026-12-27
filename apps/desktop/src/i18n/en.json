@@ -3,7 +3,8 @@
     "title": "Home",
     "emptyTitle": "No modules installed",
     "emptyBody": "Modules you install will appear here.",
-    "listFailed": "The module list could not be loaded."
+    "listFailed": "The module list could not be loaded.",
+    "search": "Search"
   },
   "library": {
     "installed": "Installed modules",
@@ -46,6 +47,8 @@
       "required": "Another installed module needs this one.",
       "rejected": "Nothing was changed: the module or the module list did not pass Qne's safety checks.",
       "stuck": "The new version cannot run, and Qne could not go back to the previous one. Uninstall the module. Its data stays.",
+      "unreachable": "Qne could not load this from the internet. Check your connection and try again. What was already loaded is kept if possible.",
+      "cancelled": "Stopped. What was already loaded is kept for the next attempt.",
       "failed": "This did not work. Try again."
     },
     "network": {
@@ -53,7 +56,25 @@
       "off": "Internet: off",
       "onLabel": "Internet access of {{name}}: on",
       "offLabel": "Internet access of {{name}}: off"
-    }
+    },
+    "loading": "Loading {{id}}: {{received}} of {{total}}",
+    "installing": "Checking and installing {{id}}",
+    "stop": "Stop",
+    "listFrom": "Module list of {{date}}.",
+    "listExpired": "The module list of {{date}} is too old to install from. Check for updates.",
+    "noList": "There is no module list yet. Check for updates to load it from the internet.",
+    "downloadSize": "Download size: {{size}}",
+    "stored": "Stored data: {{size}}",
+    "pendingData": "Undoing also brings its data back to how it was before the update.",
+    "leftData": "Data of uninstalled modules",
+    "leftDataMeaning": "It is kept so that a module finds it again when you install it later.",
+    "delete": "Delete data",
+    "deleteLabel": "Delete the data of {{name}}",
+    "deleteTitle": "Delete the data of {{name}}?",
+    "deleteMeaning": "Everything this module has stored in Qne ({{size}}) is removed, including the copies from before updates. This cannot be undone. Backups that you made stay.",
+    "deleteConfirm": "Delete for good",
+    "deleteCancel": "Cancel",
+    "deleted": "The data of {{name}} was deleted."
   },
   "module": {
     "undo": "Go back to the previous version",
@@ -113,5 +134,19 @@
     "saveFailed": "Your change could not be saved and will be lost when Qne closes.",
     "version": "Version",
     "versionUnavailable": "Unavailable"
+  },
+  "palette": {
+    "title": "Commands",
+    "label": "What do you want to do?",
+    "count_one": "{{count}} result",
+    "count_other": "{{count}} results",
+    "none": "Nothing found.",
+    "home": "Go to the home page",
+    "settings": "Open settings",
+    "theme": "Theme: {{name}}",
+    "language": "Language: {{name}}",
+    "module": "Open {{name}} ({{id}})",
+    "network": "Internet access of {{name}} ({{id}})",
+    "check": "Check for module updates"
   }
 }

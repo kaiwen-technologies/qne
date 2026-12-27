@@ -7,12 +7,11 @@ import { THEMES, type Theme } from "./theme/theme";
 
 interface Props {
   theme: Theme;
-  saveFailed: boolean;
   onChange: (changed: Partial<Preferences>) => void;
   onClose: () => void;
 }
 
-export function Settings({ theme, saveFailed, onChange, onClose }: Props) {
+export function Settings({ theme, onChange, onClose }: Props) {
   const { t, i18n } = useTranslation();
   const heading = useRef<HTMLHeadingElement>(null);
   const [version, setVersion] = useState<string | null>();
@@ -60,11 +59,6 @@ export function Settings({ theme, saveFailed, onChange, onClose }: Props) {
           </option>
         ))}
       </Select>
-      {saveFailed && (
-        <p role="alert" className="py-3">
-          {t("settings.saveFailed")}
-        </p>
-      )}
       {version !== undefined && (
         <p className="flex justify-between py-3">
           <span>{t("settings.version")}</span>
@@ -89,7 +83,7 @@ function Select({ label, value, onChange, children }: SelectProps) {
       <label htmlFor={id}>{label}</label>
       <select
         id={id}
-        className="rounded-md border border-border bg-background px-3 py-1.5"
+        className="rounded-md border border-control bg-background px-3 py-1.5"
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >

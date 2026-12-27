@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "{{id}}",
+  "publisher": "{{publisher}}",
+  "version": "0.1.0",
+  "nameKey": "module.name",
+  "icon": "store/icon.png",
+  "sdkRange": "^{{version}}",
+  "coreRange": "^{{version}}",
+  "platforms": ["windows-x64"],
+  "runtime": { "tier": "isolated", "entrypoint": "ui/index.html" }
+}

@@ -6,9 +6,9 @@ use std::{
 };
 
 use qne_jobs::{
-    Backoff, Clock, Error, ErrorClass, JobId, JobState, Lease, NewJob, SCHEMA, acknowledge_cancel,
-    cancel, checkpoint, claim, complete, enqueue, fail, get, heartbeat, network_restored, pause,
-    recover_expired, resume,
+    Backoff, Clock, Error, ErrorClass, JobId, JobState, Lease, MAX_OPEN_JOBS, NewJob, SCHEMA,
+    acknowledge_cancel, cancel, checkpoint, claim, complete, enqueue, fail, get, heartbeat,
+    network_restored, pause, recover_expired, resume,
 };
 use qne_storage::{Database, DatabaseKey};
 use rusqlite::Transaction;
@@ -380,5 +380,70 @@ fn a_key_whose_job_is_being_cancelled_is_refused_until_it_stops() {
         ));
         acknowledge_cancel(tx, clock, &lease).unwrap();
         assert_ne!(add(tx, clock, job("a")), id);
+    });
+}
+
+#[test]
+fn a_job_cancelled_long_ago_still_cancels_a_new_one_that_depends_on_it() {
+    scenario(|tx, clock| {
+        let first = enqueue(tx, clock, &job("first")).unwrap();
+        let second = enqueue(tx, clock, &depends("second", first)).unwrap();
+        cancel(tx, clock, first).unwrap();
+        // Everything that there was to cancel has been cancelled here.
+        assert!(
+            claim(tx, clock, Backoff::default(), LEASE)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(get(tx, second).unwrap().state, JobState::Cancelled);
+        let third = enqueue(tx, clock, &depends("third", second)).unwrap();
+        let fourth = enqueue(tx, clock, &depends("fourth", third)).unwrap();
+        assert!(
+            claim(tx, clock, Backoff::default(), LEASE)
+                .unwrap()
+                .is_none()
+        );
+        for id in [third, fourth] {
+            assert_eq!(get(tx, id).unwrap().state, JobState::Cancelled);
+        }
+    });
+}
+
+fn depends(key: &str, on: JobId) -> NewJob {
+    NewJob {
+        dependencies: vec![on],
+        ..job(key)
+    }
+}
+
+#[test]
+fn one_module_cannot_fill_the_queue() {
+    scenario(|tx, clock| {
+        let first = enqueue(tx, clock, &job("first")).unwrap();
+        // Copies of it, up to one below the limit; a finished one does not count.
+        tx.execute(
+            "INSERT INTO job (job_type, owner_module, workspace_id, payload_ref, state, priority,
+                 max_attempts, next_attempt_at, idempotency_key, created_at, updated_at)
+             WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             SELECT job_type, owner_module, workspace_id, payload_ref,
+                 iif(i = 1, 'completed', iif(i % 2, 'failed', 'queued')),
+                 0, 3, 0, 'copy ' || i, 0, 0 FROM n, job WHERE job.id = 1",
+            [MAX_OPEN_JOBS - 1],
+        )
+        .unwrap();
+        let last = enqueue(tx, clock, &job("last")).unwrap();
+        assert!(matches!(
+            enqueue(tx, clock, &job("more")),
+            Err(Error::TooMany)
+        ));
+        // One that exists is still found, and other modules are not affected.
+        assert_eq!(enqueue(tx, clock, &job("last")).unwrap(), last);
+        let other = NewJob {
+            owner_module: "official.notes".into(),
+            ..job("more")
+        };
+        enqueue(tx, clock, &other).unwrap();
+        cancel(tx, clock, first).unwrap();
+        enqueue(tx, clock, &job("more")).unwrap();
     });
 }

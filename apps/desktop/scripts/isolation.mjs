@@ -234,6 +234,71 @@ const scenarios = {
     });
   },
 
+  async palette(port, old = false) {
+    await run(exe, port, isolated(), async (shell) => {
+      // What Qne sees in a WebView2 that cannot keep a hidden frame from taking the focus.
+      if (old) await shell.evaluate("void Object.defineProperty(document, 'featurePolicy', {})");
+      const hides = await shell.evaluate(
+        "!!document.featurePolicy?.features().includes('focus-without-user-activation')",
+      );
+      console.log(`palette: this WebView2 ${hides ? "hides" : "closes"} the module`);
+      const frame = await open(shell, port, "test.hostile");
+      await until("the click arrives", async () => {
+        await clickAt(shell, "iframe");
+        return frame.evaluate("navigator.userActivation.hasBeenActive");
+      });
+      // Asks for the focus without a break and collects every key it gets.
+      await frame.evaluate(`{
+        globalThis.keys = "";
+        addEventListener("keydown", (event) => { keys += event.key; }, true);
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => { document.querySelector("#add").focus(); focus(); port2.postMessage(0); };
+        port2.postMessage(0);
+      }`);
+      // The module has the focus, so the event stands for the button that a mouse can reach.
+      await shell.evaluate(
+        `void dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))`,
+      );
+      await until("the palette is open", () =>
+        shell.evaluate("document.activeElement.getAttribute('role') === 'combobox'"),
+      );
+      const key = async (key, code, text) => {
+        const at = { key, windowsVirtualKeyCode: code, text };
+        await shell.send("Input.dispatchKeyEvent", { type: "keyDown", ...at });
+        await shell.send("Input.dispatchKeyEvent", { type: "keyUp", ...at });
+        await sleep(20);
+      };
+      const typed = "settings";
+      for (const letter of typed) await key(letter, letter.toUpperCase().charCodeAt(0), letter);
+      assert.equal(await shell.evaluate("document.querySelector('dialog input').value"), typed);
+      if (hides) assert.equal(await frame.evaluate("keys"), "", "the module got no key");
+      else await until("the module is closed", async () => (await frames(port)).length === 0);
+      assert.ok(await shell.evaluate("document.querySelector('dialog').matches(':modal')"));
+
+      // Escape gives the focus back to Qne, and a hidden module goes on.
+      await key("Escape", 27);
+      await until("the palette is closed", () =>
+        shell.evaluate("!document.querySelector('dialog')"),
+      );
+      assert.equal(await shell.evaluate("document.activeElement.textContent"), "Back to home");
+      assert.equal((await frames(port)).length, hides ? 1 : 0, "a hidden module still runs");
+
+      await shell.evaluate(
+        `void dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))`,
+      );
+      await until("the palette is open again", () =>
+        shell.evaluate("!!document.querySelector('dialog')"),
+      );
+      for (const letter of typed) await key(letter, letter.toUpperCase().charCodeAt(0), letter);
+      await key("Enter", 13, "\r");
+      await until("the settings", async () => (await shell.evaluate(HEADING)) === "Settings");
+      assert.ok(await shell.evaluate("document.activeElement === document.querySelector('h1')"));
+      await until("the frame is gone", async () => (await frames(port)).length === 0);
+    });
+  },
+
+  paletteInOldWebView: (port) => scenarios.palette(port, true),
+
   async reload(port) {
     await run(exe, port, isolated(), async (shell, app) => {
       const counter = await open(shell, port, "test.counter");

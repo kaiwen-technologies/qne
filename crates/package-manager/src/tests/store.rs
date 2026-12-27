@@ -129,6 +129,12 @@ fn rolling_back_a_first_install_removes_it() {
 fn a_reinstall_migrates_from_the_retained_version() {
     struct Spy(Vec<crate::DataVersion>);
     impl crate::Migration for Spy {
+        fn holds_data(&mut self, _: &qne_core::ModuleId) -> std::io::Result<bool> {
+            Ok(false)
+        }
+        fn erase(&mut self, _: &qne_core::ModuleId) -> std::io::Result<()> {
+            Ok(())
+        }
         fn list(
             &mut self,
             _: &qne_core::ModuleId,
@@ -473,4 +479,85 @@ fn damaged_records_are_errors() {
         w.store.active(&id(A)),
         Err(StoreError::Corrupted(_))
     ));
+}
+
+/// Keeps its data and snapshots in memory, as a database would.
+#[derive(Default)]
+struct Database {
+    data: bool,
+    stuck: bool,
+}
+
+impl crate::Migration for Database {
+    fn holds_data(&mut self, _: &qne_core::ModuleId) -> std::io::Result<bool> {
+        Ok(self.data)
+    }
+    fn erase(&mut self, _: &qne_core::ModuleId) -> std::io::Result<()> {
+        if self.stuck {
+            return Err(std::io::Error::other("busy"));
+        }
+        self.data = false;
+        Ok(())
+    }
+    fn list(&mut self, _: &qne_core::ModuleId, _: &Path) -> std::io::Result<Vec<u64>> {
+        Ok(Vec::new())
+    }
+    fn preserve(&mut self, _: &crate::MigrationStep) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn migrate(&mut self, _: &crate::MigrationStep) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn restore(&mut self, _: &crate::MigrationStep) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn discard(&mut self, _: &crate::MigrationStep) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn deleting_is_complete_only_when_data_outside_the_folder_is_gone() {
+    let mut w = World::new();
+    let package = Spec::new("community.one", "1.0.0").package();
+    let module = id("community.one");
+    let offer = w.registry.offer(&package);
+    let mut hook = Database::default();
+    let install = |store: &mut PackageStore, hook: &mut Database| {
+        let (release, trust) = (&offer.release, &offer.trust);
+        store.install(release, trust, &package.bytes[..], now(), hook)
+    };
+    install(&mut w.store, &mut hook).unwrap();
+    w.store.confirm(&module, &mut hook).unwrap();
+    w.store.uninstall(&module, &mut hook).unwrap();
+
+    hook = Database {
+        data: true,
+        stuck: true,
+    };
+    let left = w.store.delete_data(&module, &mut hook);
+    assert!(matches!(
+        left,
+        Err(StoreError::DeletionIncomplete {
+            data_remains: true,
+            ..
+        })
+    ));
+    assert!(install(&mut w.store, &mut hook).is_err());
+
+    // The request goes on by itself.
+    hook.stuck = false;
+    assert!(w.store.recover(&mut hook).unwrap().failed.is_empty());
+    assert!(!hook.data);
+    install(&mut w.store, &mut hook).unwrap();
+    w.store.confirm(&module, &mut hook).unwrap();
+    w.store.uninstall(&module, &mut hook).unwrap();
+
+    // Nobody knows whether the data was to be deleted, so nobody gets it.
+    let record = w.dir.path().join("modules/community.one/deletion.json");
+    fs::write(record, "damaged").unwrap();
+    hook.data = true;
+    let refused = install(&mut w.store, &mut hook);
+    assert!(matches!(refused, Err(StoreError::DeletionUnverifiable(_))));
+    assert!(hook.data);
 }
