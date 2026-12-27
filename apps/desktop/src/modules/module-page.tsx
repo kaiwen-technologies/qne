@@ -5,11 +5,20 @@ import { actedInModule } from "./acted";
 import { callModuleApi, closeModule, type Module, moduleName, openModule, undoUpdate } from "./api";
 import { type Stop, supervise } from "./supervise";
 
+type Problem = Stop | "unavailable" | "left";
+
+const FOCUS_POLICY = "focus-without-user-activation";
+/** Whether this WebView2 can keep a frame from taking the focus by itself. */
+const canHide = () =>
+  (document as { featurePolicy?: { features(): string[] } }).featurePolicy
+    ?.features()
+    .includes(FOCUS_POLICY) ?? false;
+
 /** Shows one module. The header belongs to Qne, so a module cannot hide whose content this is. */
 export function ModulePage({ module, onClose }: { module: Module; onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const [attempt, setAttempt] = useState(0);
-  const [problem, setProblem] = useState<Stop | "unavailable">();
+  const [problem, setProblem] = useState<Problem>();
   const heading = useRef<HTMLHeadingElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
@@ -19,11 +28,14 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
 
   useEffect(() => heading.current?.focus(), []);
   // The host sends this when F6 is pressed. A module that is shown could take the focus back at any
-  // time, so its frame is hidden.
+  // time, and then gets the keys of the user even if this page still seems to have the focus. So its
+  // frame is hidden, and it may take the focus only after input of the user, which a hidden frame
+  // does not get. What counts as input from before is used up here.
   useEffect(() => {
     const leave = () => {
+      window.open("about:blank"); // Uses it up in every frame. The host opens no window.
       // First hidden, then focused: in between, the module could take the focus again.
-      flushSync(() => setHidden(true));
+      flushSync(() => (canHide() ? setHidden(true) : setProblem((before) => before ?? "left")));
       back.current?.focus();
     };
     window.addEventListener("qne:leave", leave);
@@ -58,7 +70,7 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
   }, [hidden]);
   // The frame that had the focus is gone.
   useEffect(() => {
-    if (problem) retry.current?.focus();
+    if (problem && problem !== "left") retry.current?.focus();
   }, [problem]);
 
   return (
@@ -142,7 +154,7 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
 interface FrameProps {
   id: string;
   title: string;
-  onProblem: (problem: Stop | "unavailable") => void;
+  onProblem: (problem: Problem) => void;
   hidden: boolean;
 }
 
@@ -190,6 +202,7 @@ function ModuleFrame({ id, title, onProblem, hidden }: FrameProps) {
       src={url}
       // Never add anything here: this gives the module an origin of its own (ADR-0007).
       sandbox="allow-scripts"
+      allow={`${FOCUS_POLICY} 'none'`}
       className={hidden ? "hidden" : "w-full flex-1"}
     />
   );

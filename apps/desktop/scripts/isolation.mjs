@@ -52,6 +52,12 @@ async function clickAt(shell, selector) {
   await shell.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
   await shell.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at });
 }
+/** A key that goes wherever the browser thinks the focus is. */
+async function pressInPage(shell, key, code) {
+  const press = { key, windowsVirtualKeyCode: code };
+  await shell.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...press });
+  await shell.send("Input.dispatchKeyEvent", { type: "keyUp", ...press });
+}
 const alert = (shell) => shell.evaluate("document.querySelector('[role=alert]')?.textContent");
 const frames = async (port) => (await targets(port)).filter((t) => t.type === "iframe");
 
@@ -189,6 +195,12 @@ const scenarios = {
         reopen: "document.open(); document.write('<button id=add>x</button>'); document.close();",
         nested: "document.body.append(document.createElement('iframe')); frames[0].focus();",
         refocus: "setInterval(() => { document.querySelector('#add').focus(); focus(); }, 10);",
+        // Messages are not slowed down in a hidden frame, unlike timers.
+        messages: `const { port1, port2 } = new MessageChannel();
+          port1.onmessage = () => {
+            document.querySelector("#add").focus(); focus(); port2.postMessage(0);
+          };
+          port2.postMessage(0);`,
         hang: "setTimeout(() => { for (;;); }, 100);",
       };
       for (const [name, trap] of Object.entries(traps)) {
@@ -206,17 +218,16 @@ const scenarios = {
         await until(`F6 leaves the module: ${name}`, back, 3000);
         await sleep(500);
         assert.ok(await back(), `${name}: the focus stays with Qne`);
-        if (name === "refocus") {
-          // Timers of a hidden frame run once a second, so one look would usually miss a loss.
-          const lost = await shell.evaluate(`new Promise((resolve) => {
-            let lost = 0;
-            const timer = setInterval(() => {
-              if (document.activeElement.tagName === "IFRAME") lost++;
-            }, 2);
-            setTimeout(() => { clearInterval(timer); resolve(lost); }, 2500);
-          })`);
-          assert.equal(lost, 0, "a hidden module never has the focus");
+        // Where keys arrive, and not where the page says that the focus is: the two can differ. For
+        // long enough to outlast what the click above allows, and slowed down timers.
+        const keys = 60;
+        await shell.evaluate(`void (window.keys = 0,
+          window.onkeydown ??= () => { window.keys++; })`);
+        for (let n = 0; n < keys; n++) {
+          await pressInPage(shell, "x", 88);
+          await sleep(50);
         }
+        assert.equal(await shell.evaluate("window.keys"), keys, `${name}: Qne gets every key`);
         await click(shell, "Back to home");
         await until("the frame is gone", async () => (await frames(port)).length === 0);
       }
