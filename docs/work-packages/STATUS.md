@@ -47,6 +47,18 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
+`feat/wp-05-palette`, all Qne branches together, Windows 11, 2026-12-27, no CI:
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; clippy of the workspace, and of the app with `dev-modules` | clean |
+| All Rust tests, from a clean state | 298 passed, 8 ignored. One of those, a download of a few hundred bytes from GitHub, passed by name |
+| `pnpm check`, `pnpm test` | clean, 69 passed |
+| `isolation.mjs`, `packages.mjs` | 15 and 11 scenarios passed. After the last fix only `attacks` and `storage` ran again |
+| Release build and `smoke.mjs` | passed |
+
+An earlier run that day did not count: a target folder shared between worktrees had left an old `qne-core` in use. Clean the packages of Qne before relying on a shared one.
+
 CI on Windows for the code of pull request 15 (`c5fb20e`), 2026-12-24: format, lints, 225 Rust tests, 37 frontend tests, 14 isolation and 6 package scenarios, and the smoke test passed. Four Rust tests did not run: two crash-test child processes, a fixture generator, and one that reaches example.com and passed by hand at `7b28165`.
 
 Before the merges, all five Qne branches merged locally (`feat/wp-00-integration`, `29c279f`), Windows 11, 2026-12-24:
