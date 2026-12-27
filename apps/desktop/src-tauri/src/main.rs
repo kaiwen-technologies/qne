@@ -83,7 +83,7 @@ fn registry() -> Result<Option<library::Registry>, Box<dyn std::error::Error>> {
 fn storage(directory: &Path) -> Result<storage::Storage, Box<dyn std::error::Error>> {
     use qne_storage::{Error, Profile};
     let Ok(passphrase) = std::env::var("QNE_DEV_PROFILE") else {
-        return Ok(storage::Storage::default());
+        return Ok(storage::Storage::closed(directory)?);
     };
     let schemas = [qne_module_data::SCHEMA];
     let profile = match Profile::open(directory, &schemas) {
@@ -95,8 +95,8 @@ fn storage(directory: &Path) -> Result<storage::Storage, Box<dyn std::error::Err
 
 /// None until the owner has decided the rule for recovery passphrases (ADR-0004).
 #[cfg(not(feature = "dev-modules"))]
-fn storage(_: &Path) -> Result<storage::Storage, Box<dyn std::error::Error>> {
-    Ok(storage::Storage::default())
+fn storage(directory: &Path) -> Result<storage::Storage, Box<dyn std::error::Error>> {
+    Ok(storage::Storage::closed(directory)?)
 }
 
 fn main() {

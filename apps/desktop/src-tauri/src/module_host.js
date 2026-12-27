@@ -45,6 +45,7 @@ if (location.hostname.startsWith("qne-module.")) {
   /** All of these changes, or none. `undefined` removes a key. */
   const store = async (changes) => {
     const texts = Object.entries(changes).map(([key, value]) => {
+      if (!key.isWellFormed()) throw failure("invalid"); // two could become the same
       if (value === undefined) return [key, null];
       const text = JSON.stringify(value);
       if (text === undefined) throw failure("invalid"); // a function, for example
@@ -120,7 +121,7 @@ if (location.hostname.startsWith("qne-module.")) {
     /** JSON values under names, kept when the module is closed, updated or uninstalled. */
     storage: Object.freeze({
       async get(key) {
-        const value = await call("storage.get", { key: String(key) });
+        const value = await call("storage.get", { key: String(key).toWellFormed() });
         return value === null ? undefined : JSON.parse(value);
       },
       set: (key, value) => store({ [key]: value }),
@@ -128,7 +129,7 @@ if (location.hostname.startsWith("qne-module.")) {
       write: (changes) => store(changes),
       async *entries(prefix = "") {
         for (let after = null, more = true; more; ) {
-          const page = await call("storage.page", { prefix: String(prefix), after });
+          const page = await call("storage.page", { prefix: String(prefix).toWellFormed(), after });
           for (const [key, value] of page.items) yield [key, JSON.parse(value)];
           after = page.items.at(-1)?.[0];
           more = page.more;

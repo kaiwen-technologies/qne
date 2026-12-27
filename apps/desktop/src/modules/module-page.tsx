@@ -109,6 +109,8 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
           >
             {t("module.retry")}
           </button>
+          {/* It may have stored something since the list was loaded, so this does not depend on it. */}
+          {module.undoable && <p>{t("library.pendingData")}</p>}
           {module.undoable && (
             <button
               type="button"

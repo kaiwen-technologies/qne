@@ -600,6 +600,15 @@ const scenarios = {
 
     registry.add(KEEPER, "1.1.0", { manifest: { permissions } });
     registry.publish();
+    // With the profile closed nobody knows what the module has stored, so nothing changes it.
+    await run(exe, port + 60, env, async (shell) => {
+      const { act, openAndRead, leave } = drive(shell, port + 60);
+      await act("Check for updates", "status", "up to date");
+      await act("Update Test keeper to 1.1.0", "alert", "");
+      assert.equal(await openAndRead("Test keeper", KEEPER), "1.0.0");
+      assert.equal(await call(port + 60, KEEPER, "qne.storage.get('note')"), "unavailable");
+      await leave();
+    });
     await run(exe, port + 20, profile, async (shell) => {
       const { has, press, act, openAndRead, leave } = drive(shell, port + 20);
       const read = () =>

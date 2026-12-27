@@ -36,7 +36,8 @@ export function App({ initial }: { initial: Preferences }) {
       // Filling in a form automatically sends events without a key.
       if (event.key?.toLowerCase() !== "k" || !ctrlKey || altKey || shiftKey || metaKey) return;
       event.preventDefault();
-      if (!repeat) search();
+      // Not over a question that waits for an answer.
+      if (!repeat && !document.querySelector("dialog[open]")) search();
     };
     window.addEventListener("keydown", open);
     return () => window.removeEventListener("keydown", open);

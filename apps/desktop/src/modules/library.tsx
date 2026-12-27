@@ -180,12 +180,10 @@ export function Library({
             )}
             {module.undoable && (
               <>
+                {module.data !== null && <span>{t("library.pendingData")}</span>}
                 {module.status === "ready" && (
                   <>
-                    <span>
-                      {t("library.pending")}
-                      {module.data !== null && ` ${t("library.pendingData")}`}
-                    </span>
+                    <span>{t("library.pending")}</span>
                     <button
                       type="button"
                       className={BUTTON}

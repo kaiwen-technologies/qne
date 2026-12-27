@@ -19,10 +19,10 @@ Option 3, in `crates/module-data`.
 1. **Interface:** `qne.storage` with `get`, `set`, `remove`, `write` and `entries` (`packages/module-sdk`), permission `storage.module`. `write` makes several changes in one transaction. Values are JSON; the host does not read them.
 2. **Whose data it is** comes from the opening that a message arrived on, like every other call (ADR-0008).
 3. **Limits:** 100,000 values and 64 MB for each module, keys of 200 ASCII characters. One call has at most 64 K characters, and one page of `entries` 512 KB. A module over its limit can still remove and shrink.
-4. **Without an open profile** every call fails with `unavailable`. Nothing is stored without encryption instead.
-5. **Updates:** the host copies the module's data before an update and puts the copy back if the update is undone. It never converts data; the new version does that when it runs. Undoing loses what was stored since the update, and the app says so next to the button.
+4. **Without an open profile** every call fails with `unavailable`. Nothing is stored without encryption instead. If a profile exists but is not open, no module can be installed, updated, undone or deleted either, because nobody knows what it has stored. Without this, undoing an update could delete data. Uninstalling still works, because it keeps the data.
+5. **Updates:** the host copies the module's data before an update and puts the copy back if the update is undone. It never converts data; the new version does that when it runs. Undoing loses what was stored since the update, and the app says so where it offers to undo.
 6. **Closing:** what a module sent before it was closed is still stored, for up to five seconds. Before a version changes, the host waits for such calls and refuses later ones, so an old version never writes into the data of a new one.
-7. **Deleting** is offered only for modules that are not installed, after a question that names the size and says that it cannot be undone. It removes the snapshots too. The hook of ADR-0006 gained `holds_data` and `erase`, because the data is no longer in a folder that the store can remove itself. A deletion that was interrupted goes on at the next start.
+7. **Deleting** is offered only for modules that are not installed, after a question that names the size and says that it cannot be undone. It removes the snapshots too. The hook of ADR-0006 gained `holds_data` and `erase`, because the data is no longer in a folder that the store can remove itself. A deletion that was interrupted goes on at the next start with the profile open.
 8. **Data that no record accounts for** is given to nobody: installing over it is refused.
 
 ## Consequences

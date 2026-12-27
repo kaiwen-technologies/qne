@@ -210,6 +210,8 @@ test("stored values are JSON, and a change of several keys is one call", async (
   answer({ id: 1, result: null });
   expect(await written).toBeUndefined();
   await expect(qne.storage.set("a", () => {})).rejects.toMatchObject({ code: "invalid" });
+  // Half a character would make the message unreadable, and that closes the module.
+  await expect(qne.storage.set("\ud83d", 1)).rejects.toMatchObject({ code: "invalid" });
   expect(sent).toHaveLength(1);
 
   const got = [qne.storage.get("c"), qne.storage.get("d")];

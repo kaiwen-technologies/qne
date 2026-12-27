@@ -534,6 +534,8 @@ test("data of a removed module is deleted only after the user has confirmed it",
   const dialog = screen.getByRole("dialog", { name: "Delete the data of test.one?" });
   expect(dialog).toHaveAccessibleDescription(/2 KB.*cannot be undone/);
   expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  expect(screen.queryByRole("combobox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await settle();
   expect(screen.queryByRole("dialog")).toBeNull();

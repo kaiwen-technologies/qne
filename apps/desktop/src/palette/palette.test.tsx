@@ -13,6 +13,10 @@ let refuse: boolean;
 beforeEach(async () => {
   calls = [];
   refuse = false;
+  vi.stubGlobal("open", () => null);
+  Object.assign(document, {
+    featurePolicy: { features: () => ["focus-without-user-activation"] },
+  });
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener() {},

@@ -46,8 +46,25 @@ pub struct Write {
 }
 
 #[derive(Default)]
+enum State {
+    /// There is no profile, so no module has stored anything.
+    #[default]
+    None,
+    /// There is one that is not open. What modules have stored in it is unknown.
+    Locked,
+    #[cfg_attr(
+        not(feature = "dev-modules"),
+        allow(
+            dead_code,
+            reason = "no release opens a profile before the passphrase rule"
+        )
+    )]
+    Open(Profile),
+}
+
+#[derive(Default)]
 pub struct Storage {
-    profile: Option<Profile>,
+    state: State,
     /// Held for reading by every call of a module while it runs.
     calls: RwLock<()>,
 }
@@ -55,17 +72,45 @@ pub struct Storage {
 impl Storage {
     #[cfg_attr(
         not(feature = "dev-modules"),
-        expect(dead_code, reason = "there is no profile before the passphrase rule")
+        allow(
+            dead_code,
+            reason = "no release opens a profile before the passphrase rule"
+        )
     )]
     pub fn new(profile: Profile) -> Self {
         Self {
-            profile: Some(profile),
+            state: State::Open(profile),
             calls: RwLock::default(),
         }
     }
 
+    /// Without opening the profile that may be in this directory.
+    pub fn closed(directory: &Path) -> io::Result<Self> {
+        let state = if is_empty(directory)? {
+            State::None
+        } else {
+            State::Locked
+        };
+        Ok(Self {
+            state,
+            ..Self::default()
+        })
+    }
+
     fn database(&self) -> Option<&Database> {
-        self.profile.as_ref().map(Profile::database)
+        match &self.state {
+            State::Open(profile) => Some(profile.database()),
+            State::None | State::Locked => None,
+        }
+    }
+
+    /// None if there certainly is no data. While a profile is locked, nobody may act as if there
+    /// were none: undoing an update would then delete what the profile holds.
+    fn known(&self) -> io::Result<Option<&Database>> {
+        match &self.state {
+            State::Locked => Err(io::Error::other("the profile is locked")),
+            State::None | State::Open(_) => Ok(self.database()),
+        }
     }
 
     /// Answers a call of the module of this opening. Blocks.
@@ -151,7 +196,7 @@ impl ModuleData {
         step: &MigrationStep,
         change: fn(&rusqlite::Transaction<'_>, &ModuleId, u64) -> Result<(), Error>,
     ) -> io::Result<()> {
-        let Some(database) = self.storage.database() else {
+        let Some(database) = self.storage.known()? else {
             return Ok(());
         };
         let (module, number) = (step.module.clone(), step.snapshot);
@@ -180,7 +225,7 @@ fn refuse_files(step: &MigrationStep) -> io::Result<()> {
 
 impl Migration for ModuleData {
     fn holds_data(&mut self, module: &ModuleId) -> io::Result<bool> {
-        let Some(database) = self.storage.database() else {
+        let Some(database) = self.storage.known()? else {
             return Ok(false);
         };
         let usage = database.read(|connection| qne_module_data::usage(connection, module));
@@ -188,7 +233,7 @@ impl Migration for ModuleData {
     }
 
     fn erase(&mut self, module: &ModuleId) -> io::Result<()> {
-        let Some(database) = self.storage.database() else {
+        let Some(database) = self.storage.known()? else {
             return Ok(());
         };
         let module = module.clone();
@@ -208,7 +253,7 @@ impl Migration for ModuleData {
                 }
             }
         }
-        if let Some(database) = self.storage.database() {
+        if let Some(database) = self.storage.known()? {
             let kept = database.read(|connection| qne_module_data::snapshots(connection, module));
             found.extend(kept.map_err(io::Error::other)?);
         }
@@ -219,7 +264,7 @@ impl Migration for ModuleData {
 
     fn preserve(&mut self, step: &MigrationStep) -> io::Result<()> {
         refuse_files(step)?;
-        if self.storage.profile.is_some() {
+        if self.storage.known()?.is_some() {
             return self.write(step, qne_module_data::preserve);
         }
         fs::create_dir_all(self.markers.join(step.module.as_str()))?;
@@ -234,7 +279,7 @@ impl Migration for ModuleData {
     }
 
     fn restore(&mut self, step: &MigrationStep) -> io::Result<()> {
-        if let Some(database) = self.storage.database() {
+        if let Some(database) = self.storage.known()? {
             let (module, number) = (step.module.clone(), step.snapshot);
             let restored = database
                 .write(move |transaction| qne_module_data::restore(transaction, &module, number));
@@ -410,6 +455,34 @@ mod tests {
         storage.run(&modules, instance, set("a", "1")).unwrap();
         hook.restore(&before).unwrap();
         assert!(hook.holds_data(&module(ID)).unwrap());
+    }
+
+    #[test]
+    fn while_the_profile_is_locked_no_data_is_taken_for_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let markers = root.path().join("snapshots");
+        let empty = Storage::closed(&root.path().join("profile")).unwrap();
+        assert!(
+            !ModuleData::new(Arc::new(empty), markers.clone())
+                .holds_data(&module(ID))
+                .unwrap()
+        );
+
+        drop(storage(root.path()));
+        let locked = Arc::new(Storage::closed(&root.path().join("profile")).unwrap());
+        let (_files, modules) = crate::modules::tests::with_storage(&[ID]);
+        let instance = modules.open(&module(ID)).unwrap().instance;
+        assert_eq!(locked.run(&modules, instance, get("a")), Err("unavailable"));
+        let mut hook = ModuleData::new(locked, markers.clone());
+        let step = step(root.path(), 1, DataVersion::Absent);
+        assert!(hook.holds_data(&step.module).is_err());
+        assert!(hook.erase(&step.module).is_err());
+        assert!(hook.list(&step.module, &step.data_dir).is_err());
+        assert!(hook.preserve(&step).is_err());
+        assert!(hook.migrate(&step).is_err());
+        assert!(hook.restore(&step).is_err());
+        assert!(hook.discard(&step).is_err());
+        assert!(!markers.exists());
     }
 
     #[test]

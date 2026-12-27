@@ -75,7 +75,8 @@ export interface Qne {
     get(key: string): Promise<unknown>;
     set(key: string, value: unknown): Promise<void>;
     remove(key: string): Promise<void>;
-    /** Makes all changes or none. `undefined` removes a key. One call can have 64 K characters. */
+    /** Makes all changes or none. `undefined` removes a key. One call can have 64 K characters,
+     * and the quotation marks and backslashes in the JSON of a value count twice. */
     write(changes: Record<string, unknown>): Promise<void>;
     /** What is stored under keys that start with `prefix`, ordered by key. */
     entries(prefix?: string): AsyncGenerator<[key: string, value: unknown], void, undefined>;

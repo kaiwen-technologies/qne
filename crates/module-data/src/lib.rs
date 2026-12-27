@@ -57,7 +57,7 @@ pub struct Page {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
-    Storage(#[from] qne_storage::Error),
+    Storage(qne_storage::Error),
     #[error(transparent)]
     Sqlite(rusqlite::Error),
     #[error("keys have 1 to {MAX_KEY_LENGTH} letters, digits or . _ : / -")]
@@ -65,6 +65,16 @@ pub enum Error {
     /// Of the module, or of the disk.
     #[error("there is no room for this")]
     Full,
+}
+
+/// Where an error of the commit arrives.
+impl From<qne_storage::Error> for Error {
+    fn from(error: qne_storage::Error) -> Self {
+        match error {
+            qne_storage::Error::Sqlite(error) => error.into(),
+            error => Self::Storage(error),
+        }
+    }
 }
 
 impl From<rusqlite::Error> for Error {
@@ -109,14 +119,24 @@ pub fn page(
     if !is_key_text(prefix) || !after.is_none_or(is_key_text) {
         return Err(Error::InvalidKey);
     }
-    let mut statement = connection.prepare_cached(
-        "SELECT key, value FROM module_item
-         WHERE module = ?1 AND key >= ?2 AND key < ?3 AND key > ?4 ORDER BY key",
-    )?;
-    // Greater than every character of a key. `after` is empty for the first page, and no key is.
+    // One lower bound, because SQLite would look for only one of two and read all rows up to the
+    // other. No key is empty, and a key after `prefix` that equals it is found by `>=`.
+    let (sql, start) = match after {
+        Some(after) if after >= prefix => (
+            "SELECT key, value FROM module_item
+             WHERE module = ?1 AND key > ?2 AND key < ?3 ORDER BY key",
+            after,
+        ),
+        _ => (
+            "SELECT key, value FROM module_item
+             WHERE module = ?1 AND key >= ?2 AND key < ?3 ORDER BY key",
+            prefix,
+        ),
+    };
+    let mut statement = connection.prepare_cached(sql)?;
+    // Greater than every character of a key.
     let end = format!("{prefix}\u{7f}");
-    let after = after.unwrap_or_default();
-    let mut rows = statement.query([module.as_str(), prefix, &end, after])?;
+    let mut rows = statement.query([module.as_str(), start, &end])?;
     let mut items = Vec::new();
     let mut bytes = 0;
     while let Some(row) = rows.next()? {
