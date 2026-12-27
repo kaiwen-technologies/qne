@@ -88,7 +88,8 @@
     "problems": {
       "unavailable": "Bu modül açılamadı.",
       "unresponsive": "Bu modül yanıt vermediği için Qne tarafından kapatıldı.",
-      "misbehaved": "Bu modül açıkken Qne aşırı yüklendi veya kabul etmediği bir ileti aldı, bu yüzden modül kapatıldı."
+      "misbehaved": "Bu modül açıkken Qne aşırı yüklendi veya kabul etmediği bir ileti aldı, bu yüzden modül kapatıldı.",
+      "left": "Yüklü WebView2 sürümü, gizlenen bir modülün yazdıklarınızı almasını engelleyemiyor. Bu yüzden Qne, siz modülden çıkınca onu kapattı."
     }
   },
   "network": {

@@ -88,7 +88,8 @@
     "problems": {
       "unavailable": "This module could not be opened.",
       "unresponsive": "This module stopped responding, so Qne closed it.",
-      "misbehaved": "Qne was overloaded or received something it does not accept while this module was open, so it closed the module."
+      "misbehaved": "Qne was overloaded or received something it does not accept while this module was open, so it closed the module.",
+      "left": "Qne closed the module when you left it, because the installed version of WebView2 cannot keep a hidden module from receiving what you type."
     }
   },
   "network": {
