@@ -234,8 +234,14 @@ const scenarios = {
     });
   },
 
-  async palette(port) {
+  async palette(port, old = false) {
     await run(exe, port, isolated(), async (shell) => {
+      // What Qne sees in a WebView2 that cannot keep a hidden frame from taking the focus.
+      if (old) await shell.evaluate("void Object.defineProperty(document, 'featurePolicy', {})");
+      const hides = await shell.evaluate(
+        "!!document.featurePolicy?.features().includes('focus-without-user-activation')",
+      );
+      console.log(`palette: this WebView2 ${hides ? "hides" : "closes"} the module`);
       const frame = await open(shell, port, "test.hostile");
       await until("the click arrives", async () => {
         await clickAt(shell, "iframe");
@@ -265,16 +271,17 @@ const scenarios = {
       const typed = "settings";
       for (const letter of typed) await key(letter, letter.toUpperCase().charCodeAt(0), letter);
       assert.equal(await shell.evaluate("document.querySelector('dialog input').value"), typed);
-      assert.equal(await frame.evaluate("keys"), "", "the module got no key");
+      if (hides) assert.equal(await frame.evaluate("keys"), "", "the module got no key");
+      else await until("the module is closed", async () => (await frames(port)).length === 0);
       assert.ok(await shell.evaluate("document.querySelector('dialog').matches(':modal')"));
 
-      // Escape gives the focus back to Qne, and the module goes on hidden.
+      // Escape gives the focus back to Qne, and a hidden module goes on.
       await key("Escape", 27);
       await until("the palette is closed", () =>
         shell.evaluate("!document.querySelector('dialog')"),
       );
       assert.equal(await shell.evaluate("document.activeElement.textContent"), "Back to home");
-      assert.equal((await frames(port)).length, 1, "the module still runs");
+      assert.equal((await frames(port)).length, hides ? 1 : 0, "a hidden module still runs");
 
       await shell.evaluate(
         `void dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))`,
@@ -289,6 +296,8 @@ const scenarios = {
       await until("the frame is gone", async () => (await frames(port)).length === 0);
     });
   },
+
+  paletteInOldWebView: (port) => scenarios.palette(port, true),
 
   async reload(port) {
     await run(exe, port, isolated(), async (shell, app) => {
