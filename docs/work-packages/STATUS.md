@@ -22,9 +22,9 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 
 | WP | State | Notes |
 |---|---|---|
-| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25, ADR-0011 to ADR-0013 on 2026-12-28 |
+| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25, ADR-0011 to ADR-0014 on 2026-12-28 |
 | WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; dependencies checked once by hand; installer, signing and SBOM are not started |
-| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run, but nothing uses them yet. Backup and restore work with plain pages, and wait for the owner to accept [ADR-0014](../adr/0014-backups.md). Changing the passphrase is missing |
+| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run, but nothing uses them yet. Backup and restore work with plain pages ([ADR-0014](../adr/0014-backups.md)). Changing the passphrase is missing |
 | WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011). Real modules wait for the root key |
 | WP-04 | in progress | Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. Not connected to Qne |
 | WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette |
@@ -109,7 +109,7 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 
 ## Local branches
 
-`feat/wp-02-backup` has backup and restore and this text. It is neither pushed nor merged. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
+`feat/wp-02-backup` has backup and restore and this text. It is in a pull request. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
 
 ## Owner decisions
 
@@ -118,5 +118,4 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 3. The root signing key ceremony, before the app can install real modules.
 4. Public distribution of third-party community modules. Accepting ADR-0009 does not approve it.
 5. Whether `diag/flood-on-ci`, a branch with 9 diagnostic commits, may be deleted.
-6. ADR-0014, which says how backups work.
-7. Later: license, model downloads.
+6. Later: license, model downloads.

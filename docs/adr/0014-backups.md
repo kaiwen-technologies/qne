@@ -1,6 +1,6 @@
 # ADR-0014: Backups that carry the origin of module data
 
-Status: Proposed. Date: 2026-12-28.
+Status: Accepted by the owner on 2026-12-28.
 
 ## Context
 
