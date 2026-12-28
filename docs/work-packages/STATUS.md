@@ -2,17 +2,19 @@
 
 The single source of truth for progress. States: not started, in progress, blocked, evidence recorded, closed. Only the owner closes a work package or gate.
 
-Last updated: 2026-12-28.
+Last updated: 2026-12-29.
 
 ## Pull requests
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 33 | none. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 34 | none. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 5 | none |
 | qne-registry | 1 to 4 | none |
 
 The owner approved these merges on 2026-12-28. The code of each `main` was the same as what CI had tested on the last pull request.
+
+Pull request 34 was merged as `68a9395`, and CI on `main` passed ([run 52392741248](https://github.com/kaiwen-technologies/qne/actions/runs/52392741248)).
 
 Pull request 33 was merged as `7fe1816`, and CI on `main` passed ([run 52356941532](https://github.com/kaiwen-technologies/qne/actions/runs/52356941532)).
 
@@ -27,10 +29,10 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 | WP | State | Notes |
 |---|---|---|
 | WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25, ADR-0011 to ADR-0015 on 2026-12-28. ADR-0016 is an engineering decision that gives no new rights |
-| WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; dependencies checked once by hand; installer, signing and SBOM are not started |
+| WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; dependencies checked once by hand; an installer (ADR-0017, local branch), which CI has not tested yet; updating Qne itself is proposed (ADR-0018); signing and SBOM are not started |
 | WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run what modules ask for (WP-03). Backup and restore work with plain pages ([ADR-0014](../adr/0014-backups.md)). The passphrase can be changed by whoever knows the current one |
 | WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011). Notifications and requests in the background work, with a plain page (ADR-0015). Real modules wait for the root key |
-| WP-04 | in progress | [WP-04](WP-04.md). Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. The command palette offers what Qore understands (ADR-0016, local branch). Modules cannot offer commands |
+| WP-04 | in progress | [WP-04](WP-04.md). Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. The command palette offers what Qore understands (ADR-0016). Modules cannot offer commands |
 | WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette |
 | WP-06 | blocked | Real models need the owner's download approval. Model-free interfaces are not started |
 | WP-07 to WP-09 | not started | |
@@ -158,7 +160,7 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 
 ## Local branches
 
-`feat/wp-04-qore` has ADR-0016, Qore in the command palette, and this text. It is neither pushed nor merged. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
+`feat/wp-01-installer` has ADR-0017, the installer, the proposal ADR-0018, and this text. It is neither pushed nor merged. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
 
 ## Owner decisions
 
@@ -169,4 +171,6 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 5. Whether somebody who has forgotten the passphrase may set another one while Windows still opens the profile. Now the app asks for the current one (ADR-0004).
 6. Whether `diag/flood-on-ci`, a branch with 9 diagnostic commits, may be deleted.
 7. Whether modules may offer commands, and what may run without a question. It needs a decision record before any code.
-8. Later: license, model downloads.
+8. ADR-0018: how Qne updates itself, with a second root key.
+9. Whether to buy a certificate for signing the installer.
+10. Later: license, model downloads.
