@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backup;
 mod choices;
 mod download;
 mod leave_key;
@@ -116,7 +117,10 @@ fn main() {
             preferences::change_preferences,
             storage::profile_status,
             storage::create_profile,
-            storage::recover_profile
+            storage::recover_profile,
+            backup::back_up,
+            backup::pick_backup,
+            backup::restore_backup
         ])
         .register_asynchronous_uri_scheme_protocol(modules::SCHEME, modules::serve)
         .setup(|app| {
@@ -140,6 +144,7 @@ fn main() {
             );
             app.manage(storage);
             app.manage(preferences::Directory(directory));
+            app.manage(backup::Picked::default());
             app.manage(modules);
             app.manage(library);
             let route = route()?;

@@ -203,6 +203,11 @@ impl Modules {
         self.lock().closed.retain(|(_, closed, _)| closed != id);
     }
 
+    /// Before all data is replaced.
+    pub fn forget_all_closed(&self) {
+        self.lock().closed.clear();
+    }
+
     pub fn newest(&self) -> Option<u64> {
         self.lock().modules.keys().next_back().copied()
     }

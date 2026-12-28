@@ -340,3 +340,38 @@ fn a_full_disk_changes_nothing_and_says_so() {
     assert_eq!(data.get("test.one", "a").as_deref(), Some("1"));
     assert_eq!(data.usage("test.one").items, 1);
 }
+
+#[test]
+fn a_backup_says_what_wrote_the_data_and_holds_no_snapshots() {
+    let data = Data::new();
+    data.write("test.one", &[("a", Some("1"))]).unwrap();
+    data.write("test.two", &[("a", Some("2"))]).unwrap();
+    data.change(|tx| qne_module_data::preserve(tx, &id("test.one"), 1));
+    let describe = |made, version: &str| {
+        let origin = qne_module_data::Origin {
+            publisher: "someone".into(),
+            version: version.into(),
+            data_schema: 2,
+        };
+        // One module has no data, so the backup need not name it.
+        let origins = [
+            (id("test.one"), origin.clone()),
+            (id("test.none"), origin.clone()),
+        ];
+        data.change(move |tx| qne_module_data::describe(tx, made, &origins.into()));
+        origin
+    };
+    let described = || data.database.read(qne_module_data::description).unwrap();
+    assert_eq!(described(), None);
+    for (made, version) in [(5, "1.0.0"), (6, "1.1.0")] {
+        let origin = describe(made, version);
+        let backup = described().unwrap();
+        assert_eq!(backup.made, made);
+        let expected = [(id("test.one"), Some(origin)), (id("test.two"), None)];
+        assert_eq!(backup.modules, expected.into());
+    }
+    assert!(data.snapshots("test.one").is_empty());
+    data.change(qne_module_data::forget_description);
+    assert_eq!(described(), None);
+    assert_eq!(data.get("test.one", "a").as_deref(), Some("1"));
+}

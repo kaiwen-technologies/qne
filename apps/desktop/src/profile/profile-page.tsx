@@ -9,6 +9,7 @@ import {
   profileRefusal,
   recoverProfile,
 } from "./api";
+import { RestoreBackup } from "./backup";
 
 interface Props {
   status: Exclude<ProfileStatus, "open">;
@@ -114,6 +115,7 @@ export function ProfilePage({ status, appearance, onDone }: Props) {
           </button>
         </form>
       )}
+      <RestoreBackup replaces={status !== "none"} onDone={onDone} />
       {/* Whoever cannot make a profile, for example on a full disk, is not kept out of Qne. */}
       {(status !== "none" || problem === "failed") && (
         <div className="grid gap-2 border-border border-t pt-4">

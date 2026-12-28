@@ -1,5 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "../app";
@@ -9,20 +9,26 @@ import { type ProfileStatus, profileStatus } from "./api";
 
 let calls: [string, unknown][];
 let refuse: string | undefined;
+let wait: Promise<void> | undefined;
 
 beforeEach(async () => {
   calls = [];
   refuse = undefined;
+  wait = undefined;
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener() {},
     removeEventListener() {},
   }));
-  mockIPC((command, args) => {
+  mockIPC(async (command, args) => {
     if (command === "list_modules") return { store: false, catalog: null, modules: [] };
-    if (!command.endsWith("_profile")) return;
+    if (command === "app_info") return { version: "0.0.0" };
+    if (command === "pick_backup") return "Qne backup 1";
+    if (!/_profile$|back_?up/.test(command)) return;
     calls.push([command, args]);
+    await wait;
     if (refuse) throw refuse;
+    if (command === "back_up") return "D:/Qne backup 2";
   });
   await act(() => i18n.changeLanguage("en"));
 });
@@ -106,4 +112,47 @@ test("a status that cannot be read is not taken for a missing profile", async ()
   mockIPC(() => Promise.reject(new Error("no")));
   vi.spyOn(console, "error").mockImplementationOnce(() => {});
   expect(await profileStatus()).toBe("unusable");
+});
+
+test("a backup can be restored instead of making a profile", async () => {
+  start("none");
+  await submit("Choose a backup…");
+  expect(await screen.findByText("Chosen: Qne backup 1")).toBeVisible();
+  expect(screen.queryByText(/is replaced by/)).toBeNull();
+  await userEvent.type(screen.getByLabelText("Recovery passphrase of this backup"), "words");
+  refuse = "wrong";
+  await submit("Restore");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was changed");
+  refuse = undefined;
+  await submit("Restore");
+  expect(await screen.findByRole("heading", { name: "Home" })).toBeVisible();
+  expect(calls.at(-1)).toEqual(["restore_backup", { passphrase: "words" }]);
+});
+
+test("the settings make a backup, and say what restoring one replaces", async () => {
+  start("open");
+  await submit("Settings");
+  await submit("Back up now…");
+  expect(await screen.findByText("The backup is complete: D:/Qne backup 2")).toBeVisible();
+  refuse = "full";
+  await submit("Back up now…");
+  expect(await screen.findByRole("alert")).toHaveTextContent("not enough room");
+  refuse = undefined;
+  let finish = () => {};
+  wait = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await submit("Back up now…");
+  const busy = screen.getByRole<HTMLDialogElement>("dialog", { name: "One moment…" });
+  busy.close();
+  expect(busy.open).toBe(true);
+  finish();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  wait = undefined;
+  await submit("Choose a backup…");
+  expect(await screen.findByText(/is replaced by what is in the backup/)).toBeVisible();
+  const replace = screen.getByRole("button", { name: "Replace my data" });
+  expect(replace).toHaveAccessibleDescription(/is replaced by/);
+  await submit("Replace my data");
+  expect(await screen.findByRole("heading", { name: "Home" })).toBeVisible();
 });

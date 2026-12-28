@@ -28,7 +28,7 @@ use std::{
     time::Duration,
 };
 
-use rusqlite::OpenFlags;
+use rusqlite::{Connection, OpenFlags, Transaction};
 
 use crate::{
     Database, DatabaseKey, Error, Schema,
@@ -62,8 +62,17 @@ const PROFILE_SCHEMA: Schema = Schema {
          ) STRICT;"],
 };
 
+/// Whether this folder looks like a finished backup. Only restoring it proves that it is one.
+pub fn is_backup(folder: &Path) -> bool {
+    [DATABASE, RECOVERY]
+        .iter()
+        .all(|name| folder.join(name).is_file())
+}
+
 pub struct Profile {
     database: Database,
+    /// For the copies in backups.
+    key: DatabaseKey,
     generation: PathBuf,
     // Declared last so the database closes before the lock is released.
     _lock: File,
@@ -90,6 +99,7 @@ impl Profile {
         let database = Database::open(&generation.join(DATABASE), &key, &with_profile(schemas))?;
         Ok(Self {
             database,
+            key,
             generation,
             _lock: lock,
         })
@@ -129,6 +139,7 @@ impl Profile {
         remove_unfinished(dir, &generation);
         Ok(Self {
             database,
+            key,
             generation,
             _lock: lock,
         })
@@ -145,6 +156,7 @@ impl Profile {
         remove_unfinished(dir, &generation);
         Ok(Self {
             database,
+            key,
             generation,
             _lock: lock,
         })
@@ -173,10 +185,48 @@ impl Profile {
     /// an unfinished backup. Fails with [`Error::RecoveryDamaged`], writing nothing, if the
     /// envelope is damaged: such a backup could not be restored.
     pub fn backup(&self, destination: &Path) -> Result<(), Error> {
+        self.backup_with(destination, |_| Ok(()))
+    }
+
+    /// [`Profile::backup`], after a change to the copy only, which is then verified. If anything
+    /// fails, the new directory is removed.
+    pub fn backup_with<E: From<Error>>(
+        &self,
+        destination: &Path,
+        change: impl FnOnce(&Transaction<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
         let envelope = self.intact_envelope()?.ok_or(Error::RecoveryDamaged)?;
-        fs::create_dir(destination)?;
-        self.database.snapshot(&destination.join(DATABASE))?;
-        write_durably(&destination.join(RECOVERY), &envelope)
+        fs::create_dir(destination).map_err(Error::from)?;
+        let written = self.write_backup(destination, &envelope, change);
+        if written.is_err() {
+            let _ = fs::remove_dir_all(destination);
+        }
+        written
+    }
+
+    fn write_backup<E: From<Error>>(
+        &self,
+        destination: &Path,
+        envelope: &[u8],
+        change: impl FnOnce(&Transaction<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let database = destination.join(DATABASE);
+        self.database.snapshot(&database)?;
+        let mut connection = connect(&database, &self.key, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        // Without a log beside it, the file is all there is to the backup.
+        connection
+            .query_row("PRAGMA journal_mode = DELETE", [], |_| Ok(()))
+            .map_err(Error::from)?;
+        let transaction = connection.transaction().map_err(Error::from)?;
+        change(&transaction)?;
+        transaction.commit().map_err(Error::from)?;
+        verify(&connection)?;
+        connection
+            .close()
+            .map_err(|(_, error)| Error::from(error))?;
+        let file = File::options().write(true).open(&database);
+        file.and_then(|file| file.sync_all()).map_err(Error::from)?;
+        Ok(write_durably(&destination.join(RECOVERY), envelope)?)
     }
 
     fn intact_envelope(&self) -> Result<Option<Vec<u8>>, Error> {
@@ -215,15 +265,17 @@ impl Profile {
         let (key, envelope) = open_envelope(backup, passphrase)?;
         let staged = StagedRestore {
             staging: Staging::new(dir)?,
+            key,
             _lock: lock,
         };
+        let key = &staged.key;
         let generation = &staged.staging.path;
         let database = generation.join(DATABASE);
         fs::copy(backup.join(DATABASE), &database)?;
         write_durably(&generation.join(RECOVERY), &envelope)?;
         reach("copied");
         {
-            let connection = connect(&database, &key, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let connection = connect(&database, key, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             check_versions(&connection, &with_profile(schemas))?;
             verify(&connection)?;
         }
@@ -237,11 +289,23 @@ impl Profile {
 /// A verified restore that is not yet live. Dropping it discards the staged copy.
 pub struct StagedRestore {
     staging: Staging,
+    key: DatabaseKey,
     // Declared last so the staged copy is removed while the lock is held.
     _lock: File,
 }
 
 impl StagedRestore {
+    /// Looks into the restored database before it is live. It may have an older schema than this
+    /// build, because it is migrated only when it is opened.
+    pub fn read<T, E: From<Error>>(
+        &self,
+        operation: impl FnOnce(&Connection) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let database = self.staging.path.join(DATABASE);
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE;
+        operation(&connect(&database, &self.key, flags)?)
+    }
+
     /// Makes the restored data live. The replaced generation stays on disk.
     ///
     /// On [`Error::PublicationPending`] the restored data takes effect at the next open. On any

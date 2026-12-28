@@ -56,7 +56,7 @@ Not decided: how to change the passphrase, and what replaces a profile whose pas
 ## Consequences and limits
 
 - Creating a profile requires a recovery passphrase. Without it and without DPAPI the data cannot be recovered.
-- Changing the passphrase and rotating the database key are not implemented. A backup opens with the passphrase in force when it was made.
+- Changing the passphrase and rotating the database key are not implemented. A backup opens with the passphrase in force when it was made. [ADR-0014](0014-backups.md) says what the app adds to it.
 - Encryption covers the database and its WAL. Media files are not covered by this work.
 - Page-level authentication detects altered pages, not replacement of the whole database by an older valid copy.
 - Keys and Argon2 memory are zeroed in Rust, but the `PRAGMA key` text is copied by `rusqlite`, SQLCipher's memory wiping is left off, and pages can be swapped to disk.

@@ -8,11 +8,13 @@ Last updated: 2026-12-28.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 29 | none. 3 and 5 were closed without merging, because 6 contains them |
-| qore | 1 to 4 | none |
+| qne | 1, 2, 4, 6 to 30 | none. 3 and 5 were closed without merging, because 6 contains them |
+| qore | 1 to 5 | none |
 | qne-registry | 1 to 4 | none |
 
 The owner approved these merges on 2026-12-28. The code of each `main` was the same as what CI had tested on the last pull request.
+
+After the merge of pull request 30, CI on `main` (`0808cf1`, [run 52190824339](https://github.com/kaiwen-technologies/qne/actions/runs/52190824339)) failed in `packages.mjs`: four of 11 windows did not show their page within 20 seconds. The same code had passed on the pull request. The script started all its windows at once; on a busy computer here eleven first starts took 7 to 15 seconds each. `feat/wp-02-backup` starts them in a queue, as `isolation.mjs` does. Whether that is enough only CI can show; the exact cause on its machine was not seen.
 
 The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/qne/actions?query=branch%3Amain). Nothing is released.
 
@@ -20,9 +22,9 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 
 | WP | State | Notes |
 |---|---|---|
-| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25, ADR-0011 to ADR-0013 on 2026-12-28 |
+| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25, ADR-0011 to ADR-0014 on 2026-12-28 |
 | WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; dependencies checked once by hand; installer, signing and SBOM are not started |
-| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run, but nothing uses them yet. Changing the passphrase, backup and restore are missing. Backup needs a decision first: a restored database holds module data without the records of which version wrote it, and such data is given to no module |
+| WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run, but nothing uses them yet. Backup and restore work with plain pages ([ADR-0014](../adr/0014-backups.md)). Changing the passphrase is missing |
 | WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011). Real modules wait for the root key |
 | WP-04 | in progress | Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. Not connected to Qne |
 | WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette |
@@ -48,6 +50,25 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-02-backup`, Windows 11, 2026-12-28, no CI:
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all --check`; clippy of the workspace, and of the app with `dev-modules` | clean |
+| All Rust tests | 307 passed, 8 ignored. The crates `storage`, `jobs`, `core` and `module-cli` ran before the review fixes, which do not touch them |
+| `pnpm check`, `pnpm test` | clean, 80 passed |
+| `packages.mjs` | 12 scenarios passed |
+| `isolation.mjs` | 16 of 16 before the review fixes. After them, no full run was free of failures: 15 of 16 twice, each time with another failure, described below |
+| Release build and `smoke.mjs`, with setup, restart and recovery | passed |
+| Known vulnerabilities of all locked packages (osv.dev) | none |
+
+The two failures in `isolation.mjs`, on a computer that other programs used too:
+
+- `hung`: the process of a module that hangs ended 5.1 seconds after Qne closed it; the limit is 5. In eleven later runs it took 0.03 to 2.4 seconds. The limit was not changed.
+- `shellInsideModule`: Qne had closed the module, as it should, but the test then got no answer from the frame that was going away. It passed eight times alone.
+
+One further run of `hung` never saw its window. The debugging port of an app that was stopped is usually free after 0.2 seconds, but once it took 6.5. The scripts now wait for it. Whether this explains the earlier failure of `flood` is not known.
 
 `feat/wp-02-profile-setup`, Windows 11, 2026-12-28, no CI:
 
@@ -88,7 +109,7 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 
 ## Local branches
 
-`feat/wp-02-profile-setup` has the profile setup and this text. It is neither pushed nor merged. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
+`feat/wp-02-backup` has backup and restore and this text. It is in a pull request. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
 
 ## Owner decisions
 

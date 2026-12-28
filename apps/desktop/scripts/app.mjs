@@ -30,6 +30,8 @@ export async function until(what, test, ms = 20_000) {
 
 /** Runs `test` against the app, with its own WebView data, and stops the app afterwards. */
 export async function run(exe, port, env, test) {
+  // The WebView of an app that was stopped a moment ago can keep it for some seconds.
+  await until("the port is free", async () => (await targets(port)).length === 0);
   const app = spawn(exe, [], {
     stdio: "ignore",
     env: {

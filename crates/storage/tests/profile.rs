@@ -462,3 +462,35 @@ fn only_leftovers_are_removed_and_a_leftover_in_use_does_not_stop_opening() {
     assert!(!leftover.exists());
     assert!(superseded.exists() && unrelated.exists() && live.exists());
 }
+
+#[test]
+fn a_change_for_the_backup_reaches_only_the_copy_and_a_failed_one_leaves_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    let profile = Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap();
+    let table = "CREATE TABLE only_in_backup (x INTEGER) STRICT";
+    let exists = "SELECT count(*) FROM sqlite_schema WHERE name = 'only_in_backup'";
+    let backup = root.path().join("backup");
+
+    let failed = profile.backup_with(&backup, |tx| {
+        tx.execute_batch(table)?;
+        Err(Error::NotFound)
+    });
+    assert!(matches!(failed, Err(Error::NotFound)));
+    assert!(!backup.exists());
+
+    profile
+        .backup_with(&backup, |tx| Ok::<_, Error>(tx.execute_batch(table)?))
+        .unwrap();
+    assert!(qne_storage::is_backup(&backup));
+    assert_eq!(
+        fs::read_dir(&backup).unwrap().count(),
+        2,
+        "no log beside it"
+    );
+    let count = |c: &rusqlite::Connection| Ok::<i64, Error>(c.query_row(exists, [], |r| r.get(0))?);
+    assert_eq!(profile.database().read(count).unwrap(), 0);
+    drop(profile);
+    let staged = Profile::stage_restore(&dir, &backup, PASSPHRASE, &[SCHEMA]).unwrap();
+    assert_eq!(staged.read(count).unwrap(), 1);
+}
