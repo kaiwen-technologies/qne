@@ -694,6 +694,103 @@ const scenarios = {
     });
   },
 
+  /** What a module asked for happens after it was closed, and the rest when Qne starts again. */
+  async background(port) {
+    const host = "qne-test.invalid";
+    const { requests, env: network } = await serveHttps([host]);
+    const { registry, env } = prepare();
+    const LATER = "test.later";
+    const permissions = [
+      { capability: "notifications.show", reasonKey: "module.name" },
+      { capability: "jobs.enqueue", reasonKey: "module.name" },
+      { capability: "storage.module", reasonKey: "module.name" },
+      { capability: "network.fetch", reasonKey: "module.name", hosts: [host] },
+    ];
+    registry.add(LATER, "1.0.0", { manifest: { permissions } });
+    registry.publish();
+    const call = async (port, id, expression) => {
+      const frame = await connect(port, "iframe", `qne-module.${id}.i`);
+      return frame.evaluate(`${expression}.then((r) => r ?? "done", (error) => error.code)`);
+    };
+    const contains = (shell, text) =>
+      shell.evaluate(`document.body.textContent.includes(${JSON.stringify(text)})`);
+
+    await run(exe, port, { ...env, ...network }, async (shell) => {
+      const { has, press, act, openAndRead, leave } = drive(shell, port);
+      for (const id of [LATER, ONE]) await act(`Install ${id}`, "status", "was installed");
+      await openAndRead("Test one", ONE);
+      for (const refused of [
+        "qne.notifications.show({ title: 'a' })",
+        "qne.notifications.cancel('a')",
+        `qne.jobs.fetch("https://${host}/", { key: "a" })`,
+      ])
+        assert.equal(await call(port, ONE, refused), "denied");
+      await leave();
+
+      await openAndRead("Test later", LATER);
+      const ask = (expression) => call(port, LATER, expression);
+      const later = (seconds) => `at: Date.now() + ${seconds * 1000}`;
+      assert.equal(await ask("qne.notifications.show({ title: '<i>Now</i>' })"), "done");
+      for (const [key, seconds] of [
+        ["soon", 6],
+        ["cancelled", 6],
+        ["tomorrow", 24 * 60 * 60],
+      ]) {
+        const show = `qne.notifications.show({ title: "It is ${key}", key: "${key}", ${later(seconds)} })`;
+        assert.equal(await ask(show), "done");
+      }
+      assert.equal(await ask("qne.notifications.cancel('cancelled')"), "done");
+      const load = `qne.jobs.fetch("https://${host}/later", { key: "answer", ${later(6)} })`;
+      assert.equal(await ask(load), "done");
+      assert.equal(await ask("qne.jobs.state('answer')"), "waiting");
+      const elsewhere = "qne.jobs.fetch('https://example.com/', { key: 'a' })";
+      assert.equal(await ask(elsewhere), "denied");
+      await leave();
+      assert.ok(await has("Notifications, 1 unread"), "the home page knows it already");
+      assert.equal(requests.length, 0, "it is not time yet");
+
+      // Nobody touches anything, and the module is closed.
+      await until("the second one comes", () => has("Notifications, 2 unread"));
+      await until("the request comes", () => requests.length === 1);
+      assert.deepEqual([requests[0].method, requests[0].path], ["GET", "/later"]);
+      assert.equal(await shell.evaluate("navigator.userActivation.hasBeenActive"), false);
+      await press("Notifications, 2 unread");
+      await until("both are listed", () => contains(shell, "It is soon"));
+      assert.ok(await contains(shell, "<i>Now</i>"), "as text");
+      assert.ok(await contains(shell, "Test later · test.later"), "the host says from whom");
+      assert.ok(!(await contains(shell, "It is cancelled")));
+      await press("Open Test later: It is soon");
+      const stored = "qne.storage.get('answer').then((a) => a.status + a.body)";
+      await until(
+        "the answer is stored",
+        async () => (await call(port, LATER, stored)) === "200hi",
+      );
+      assert.equal(await call(port, LATER, "qne.jobs.state('answer')"), "done", "nothing waits");
+      const missed = `qne.notifications.show({ title: "It was missed", ${later(1.5)} })`;
+      assert.equal(await call(port, LATER, missed), "done");
+    });
+
+    await sleep(65_000); // Later than a minute counts as missed.
+    await run(exe, port + 20, { ...env, ...network }, async (shell) => {
+      const { has, press, act } = drive(shell, port + 20);
+      await press("Notifications, 1 unread");
+      await until("it is listed", () => contains(shell, "It was missed"));
+      assert.ok(await contains(shell, "· missed"));
+      await press("Remove It was missed");
+      await until("it is gone", async () => !(await contains(shell, "It was missed")));
+      await press("Back to home");
+      await act("Uninstall Test later", "status", "Its data was kept");
+      await press("Notifications");
+      await until("they are kept as well", () => contains(shell, "It is soon"));
+      await press("Back to home");
+      await press(`Delete the data of ${LATER}`);
+      await act("Delete for good", "status", "was deleted");
+      await press("Notifications");
+      await until("all are gone", () => contains(shell, "There are no notifications."));
+      assert.ok(await has("Back to home"));
+    });
+  },
+
   /** Back up, change, restore; then on a new computer, and data that is newer than a module. */
   async backup(port) {
     const { registry, env: first } = prepare();

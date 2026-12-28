@@ -161,7 +161,8 @@
     "language": "Dil: {{name}}",
     "module": "{{name}} modülünü aç ({{id}})",
     "network": "{{name}} modülünün internet erişimi ({{id}})",
-    "check": "Modül güncellemelerini denetle"
+    "check": "Modül güncellemelerini denetle",
+    "notifications": "Bildirimlere git"
   },
   "profile": {
     "none": {
@@ -238,5 +239,23 @@
       "restart": "Qne işi bitiremedi. Qne'yi kapatıp yeniden başlatın ve parolayı bir kez daha değiştirin. Şu anda ya eski ya da yeni parola geçerli; bu işlem başarılı olana kadar ikisini de saklayın.",
       "failed": "Bu işe yaramadı. Eski parola hâlâ geçerli."
     }
+  },
+  "notifications": {
+    "title": "Bildirimler",
+    "unread": "Bildirimler, {{count}} okunmamış",
+    "back": "Ana ekrana dön",
+    "empty": "Bildirim yok.",
+    "kept": "Bunları modüller yazdı. 30 gün sonra silinirler.",
+    "missed": "kaçırıldı",
+    "open": "Modülü aç",
+    "openLabel": "{{name}} modülünü aç: {{title}}",
+    "remove": "Kaldır",
+    "removeLabel": "Kaldır: {{title}}",
+    "removeAll": "Tümünü kaldır",
+    "loadFailed": "Bildirimler yüklenemedi.",
+    "changeFailed": "Bu işlem olmadı. Yeniden deneyin.",
+    "windows": "Qne dışında",
+    "windowsMeaning": "Windows, hangi modülde yeni bir şey olduğunu gösterir. Modülün yazdıkları yalnızca burada seçerseniz gösterilir, çünkü ekranınızı başkaları görebilir.",
+    "showText": "Windows, {{name}} ({{id}}) modülünün yazdıklarını göstersin"
   }
 }

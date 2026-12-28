@@ -2,22 +2,22 @@
 //! profile nothing is stored, rather than somewhere without encryption.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io, mem,
     path::{Path, PathBuf},
-    sync::{Arc, PoisonError, RwLock},
+    sync::{Arc, PoisonError, RwLock, RwLockReadGuard, TryLockError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use qne_core::ModuleId;
+use qne_core::{ModuleId, manifest::Capability};
 use qne_jobs::{
     SystemClock,
     worker::{Options, Registry, Workers},
 };
 use qne_module_data::{Backup, Error, Limits, Origin};
 use qne_package_manager::{DataVersion, Migration, MigrationStep};
-use qne_storage::{Profile, Schema};
+use qne_storage::{Database, Profile, Schema};
 use serde_json::{Value, json};
 use tauri::State as Managed;
 
@@ -88,8 +88,9 @@ pub struct Write {
 
 /// Decided by the owner (ADR-0004). Counted as Unicode characters.
 const MIN_PASSPHRASE: usize = 12;
-/// How long finished jobs and events are kept. Decided by the owner (ADR-0012).
-const KEEP_FINISHED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long finished jobs, events and shown notifications are kept. Decided by the owner (ADR-0012,
+/// ADR-0015).
+pub const KEEP_FINISHED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// For jobs that are running when Qne closes. They start again next time.
 const GRACE: Duration = Duration::from_secs(2);
 
@@ -145,10 +146,18 @@ pub struct Storage {
     state: RwLock<State>,
     /// Held for reading by every call of a module while it runs.
     calls: RwLock<()>,
+    /// What the workers can run. Without it, jobs wait.
+    registry: Option<Box<MakeRegistry>>,
 }
 
-fn schemas() -> [Schema; 2] {
-    [qne_module_data::SCHEMA, qne_jobs::SCHEMA]
+type MakeRegistry = dyn Fn() -> Registry + Send + Sync;
+
+fn schemas() -> [Schema; 3] {
+    [
+        qne_module_data::SCHEMA,
+        qne_jobs::SCHEMA,
+        qne_background::SCHEMA,
+    ]
 }
 
 fn replace(
@@ -165,7 +174,7 @@ fn replace(
         error => error.into(),
     })?;
     // Fails for a copy without these tables, which is no backup that Qne made.
-    let described = staged.read(qne_module_data::description);
+    let described = staged.read(description);
     let described = described.map_err(|error| {
         eprintln!("backup: {error}");
         backup::Error::NoBackup
@@ -185,7 +194,7 @@ fn long_enough(passphrase: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn opened(profile: Profile) -> Result<State, qne_storage::Error> {
+fn opened(profile: Profile, registry: Registry) -> Result<State, qne_storage::Error> {
     // Without this, losing Windows' key would lose the data. If it
     // fails, for example on a full disk, the data can still be used, and the next start tries again.
     let repaired = profile.recovery_intact().and_then(|intact| {
@@ -198,13 +207,25 @@ fn opened(profile: Profile) -> Result<State, qne_storage::Error> {
     if let Err(error) = repaired {
         eprintln!("profile: the recovery file could not be checked or written: {error}");
     }
+    let purged = loop {
+        let database = profile.database();
+        match database.write(|tx| qne_background::purge(tx, &SystemClock, KEEP_FINISHED)) {
+            Ok(0) => break Ok(()),
+            Ok(_) => {}
+            Err(error) => break Err(error),
+        }
+    };
+    if let Err(error) = purged {
+        eprintln!("profile: old notifications could not be removed: {error}");
+    }
     let profile = Arc::new(profile);
     let options = Options {
+        // One more than the requests that run at once, so that a module does not miss its own
+        // reminders.
+        per_module: 3,
         keep: Some(KEEP_FINISHED),
         ..Options::default()
     };
-    // Nothing can be run yet. Jobs of a type that nobody knows wait.
-    let registry = Registry::default();
     let workers = Workers::start(profile.clone(), Arc::new(SystemClock), registry, options);
     let workers = workers.map_err(|error| match error {
         qne_jobs::Error::Storage(error) => error,
@@ -213,8 +234,9 @@ fn opened(profile: Profile) -> Result<State, qne_storage::Error> {
     Ok(State::Open { profile, workers })
 }
 
-fn load(directory: &Path) -> State {
-    match Profile::open(directory, &schemas()).and_then(opened) {
+fn load(directory: &Path, registry: Registry) -> State {
+    let profile = Profile::open(directory, &schemas());
+    match profile.and_then(|profile| opened(profile, registry)) {
         Ok(state) => state,
         Err(qne_storage::Error::NotFound) => State::None,
         Err(qne_storage::Error::OsKeyUnavailable) => State::Locked,
@@ -227,12 +249,80 @@ fn load(directory: &Path) -> State {
 
 impl Storage {
     /// Opens the profile in this directory with the key that Windows keeps, if there is one.
+    #[cfg(test)]
     pub fn open(directory: PathBuf) -> Self {
+        Self::with_work(directory, Registry::default)
+    }
+
+    /// The same, and runs these jobs whenever a profile is open.
+    pub fn with_work(
+        directory: PathBuf,
+        registry: impl Fn() -> Registry + Send + Sync + 'static,
+    ) -> Self {
         Self {
-            state: RwLock::new(load(&directory)),
+            state: RwLock::new(load(&directory, registry())),
             directory,
             calls: RwLock::default(),
+            registry: Some(Box::new(registry)),
         }
+    }
+
+    fn registry(&self) -> Registry {
+        self.registry
+            .as_ref()
+            .map_or_else(Registry::default, |make| make())
+    }
+
+    /// After jobs were added, or a module may run again.
+    pub fn wake(&self) {
+        // Not waited for: whoever replaces the state starts new workers.
+        if let Ok(state) = self.state.try_read()
+            && let State::Open { workers, .. } = &*state
+        {
+            workers.wake();
+        }
+    }
+
+    /// What a call of a module holds while it changes data. None while the profile is about to be
+    /// closed or replaced, or a module is about to change.
+    pub fn try_call(&self) -> Option<RwLockReadGuard<'_, ()>> {
+        match self.calls.try_read() {
+            Ok(call) => Some(call),
+            Err(TryLockError::Poisoned(call)) => Some(call.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// Runs what the module of this opening asked for, if it has these permissions, and wakes the
+    /// workers. Blocks.
+    pub fn work<T>(
+        &self,
+        modules: &Modules,
+        instance: u64,
+        needs: &[Capability],
+        operation: impl FnOnce(&Database, ModuleId) -> Result<T, qne_background::Error>,
+    ) -> Result<T, &'static str> {
+        let _running = self.calls.read().unwrap_or_else(PoisonError::into_inner);
+        let module = modules.may(instance, needs).ok_or("denied")?;
+        let result = self.with_database(|database| operation(database, module));
+        self.wake();
+        result
+    }
+
+    /// For the interface, which may see the work of all modules.
+    pub fn with_database<T>(
+        &self,
+        operation: impl FnOnce(&Database) -> Result<T, qne_background::Error>,
+    ) -> Result<T, &'static str> {
+        let profile = self.profile().ok_or("unavailable")?;
+        operation(profile.database()).map_err(|error| match error {
+            qne_background::Error::Full => "full",
+            qne_background::Error::Invalid => "invalid",
+            error => {
+                eprintln!("background: {error}");
+                "failed"
+            }
+        })
     }
 
     pub fn status(&self) -> Status {
@@ -293,7 +383,7 @@ impl Storage {
             (State::None, Status::None) | (State::Locked, Status::Locked) => {}
             _ => return Err(Refusal::Failed),
         }
-        *state = opened(open()?)?;
+        *state = opened(open()?, self.registry())?;
         Ok(())
     }
 
@@ -340,7 +430,7 @@ impl Storage {
             eprintln!("backup: a job did not end in time");
         }
         let restored = replace(&self.directory, backup, passphrase, check);
-        *state = load(&self.directory);
+        *state = load(&self.directory, self.registry());
         restored?;
         match &*state {
             State::Open { .. } => Ok(()),
@@ -351,7 +441,7 @@ impl Storage {
     /// What the profile holds, if it was restored and the modules do not know it yet.
     pub fn restored(&self) -> Result<Option<Backup>, Error> {
         match self.profile() {
-            Some(profile) => profile.database().read(qne_module_data::description),
+            Some(profile) => profile.database().read(description),
             None => Ok(None),
         }
     }
@@ -424,7 +514,14 @@ impl Storage {
         let Some(profile) = self.profile() else {
             return BTreeMap::new();
         };
-        (profile.database().read(qne_module_data::stored)).unwrap_or_else(|error| {
+        let read = |connection: &_| {
+            let mut sizes = qne_module_data::stored(connection)?;
+            for module in with_work(connection)? {
+                sizes.entry(module).or_insert(0);
+            }
+            Ok::<_, Error>(sizes)
+        };
+        (profile.database().read(read)).unwrap_or_else(|error| {
             eprintln!("storage: {error}");
             BTreeMap::new()
         })
@@ -463,6 +560,20 @@ impl ModuleData {
         Ok(is_empty(data_dir)? && !self.holds_data(module)?)
     }
 
+    fn change(
+        &self,
+        module: &ModuleId,
+        change: fn(&rusqlite::Transaction<'_>, &ModuleId) -> Result<(), Box<Failed>>,
+    ) -> io::Result<()> {
+        let Some(profile) = self.storage.known()? else {
+            return Ok(());
+        };
+        let module = module.clone();
+        (profile.database())
+            .write(move |transaction| change(transaction, &module).map_err(Changed))
+            .map_err(|Changed(error)| io::Error::other(error))
+    }
+
     fn marker(&self, step: &MigrationStep) -> PathBuf {
         let folder = self.markers.join(step.module.as_str());
         folder.join(step.snapshot.to_string())
@@ -480,6 +591,30 @@ impl ModuleData {
         (profile.database())
             .write(move |transaction| change(transaction, &module, number))
             .map_err(io::Error::other)
+    }
+}
+
+/// Modules whose notifications or requests are in the profile. That counts as data, so that it stays
+/// when the module is uninstalled and the user can delete it.
+fn with_work(connection: &rusqlite::Connection) -> Result<BTreeSet<ModuleId>, Error> {
+    qne_background::modules(connection).map_err(|error| match error {
+        qne_background::Error::Sqlite(error) => Error::Sqlite(error),
+        error => Error::Storage(qne_storage::Error::Io(io::Error::other(error))),
+    })
+}
+
+fn description(connection: &rusqlite::Connection) -> Result<Option<Backup>, Error> {
+    qne_module_data::description(connection, with_work(connection)?)
+}
+
+type Failed = dyn std::error::Error + Send + Sync;
+
+/// Any error of a change that concerns several tables.
+struct Changed(Box<Failed>);
+
+impl From<qne_storage::Error> for Changed {
+    fn from(error: qne_storage::Error) -> Self {
+        Self(error.into())
     }
 }
 
@@ -505,19 +640,18 @@ impl Migration for ModuleData {
         let Some(profile) = self.storage.known()? else {
             return Ok(false);
         };
-        let usage =
-            (profile.database()).read(|connection| qne_module_data::usage(connection, module));
-        Ok(usage.map_err(io::Error::other)?.items > 0)
+        let holds = (profile.database()).read(|connection| {
+            let items = qne_module_data::usage(connection, module)?.items;
+            Ok::<_, Error>(items > 0 || with_work(connection)?.contains(module))
+        });
+        holds.map_err(io::Error::other)
     }
 
     fn erase(&mut self, module: &ModuleId) -> io::Result<()> {
-        let Some(profile) = self.storage.known()? else {
-            return Ok(());
-        };
-        let module = module.clone();
-        (profile.database())
-            .write(move |transaction| qne_module_data::erase(transaction, &module))
-            .map_err(io::Error::other)
+        self.change(module, |tx, module| {
+            qne_module_data::erase(tx, module)?;
+            Ok(qne_background::erase(tx, module)?)
+        })
     }
 
     fn list(&mut self, module: &ModuleId, _: &Path) -> io::Result<Vec<u64>> {
@@ -568,7 +702,9 @@ impl Migration for ModuleData {
         }
         if self.marker(step).try_exists()? {
             refuse_files(step)?;
-            self.erase(&step.module)?;
+            self.change(&step.module, |tx, module| {
+                Ok(qne_module_data::erase(tx, module)?)
+            })?;
         }
         Ok(())
     }
@@ -853,6 +989,52 @@ mod tests {
         assert_eq!(storage.run(&modules, first, set("a", "2")), Err("denied"));
         let second = modules.open(&module(ID)).unwrap().instance;
         assert_eq!(storage.run(&modules, second, get("a")), Ok(json!("1")));
+    }
+
+    #[test]
+    fn work_counts_as_data_and_only_deleting_that_removes_it() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = storage(root.path());
+        let note = qne_background::NewNotification {
+            key: None,
+            title: "a".into(),
+            body: String::new(),
+            at: Some(i64::MAX),
+        };
+        (storage.profile().unwrap().database())
+            .write(move |tx| qne_background::notify(tx, &SystemClock, &module(ID), &note))
+            .unwrap();
+        let mut hook = ModuleData::new(storage.clone(), root.path().join("snapshots"));
+        let holds = |hook: &mut ModuleData| hook.holds_data(&module(ID)).unwrap();
+        assert!(holds(&mut hook));
+        assert_eq!(storage.sizes(), [(module(ID), 0)].into());
+
+        // An update that is undone to a time before there was a profile.
+        let update = step(root.path(), 1, DataVersion::Absent);
+        fs::create_dir_all(hook.markers.join(ID)).unwrap();
+        fs::write(hook.marker(&update), "").unwrap();
+        hook.restore(&update).unwrap();
+        assert!(holds(&mut hook));
+
+        // A backup says whose it is.
+        let origin = Origin {
+            publisher: "someone".into(),
+            version: "1.0.0".into(),
+            data_schema: 1,
+        };
+        let copy = root.path().join("copy");
+        let origins = [(module(ID), origin.clone())].into();
+        storage.back_up(&copy, &origins).unwrap();
+        let mut found = None;
+        let look = |backup: &Backup| {
+            found = Some(backup.modules.clone());
+            Ok(())
+        };
+        storage.restore(&copy, PASSPHRASE, look).unwrap();
+        assert_eq!(found.unwrap(), [(module(ID), Some(origin))].into());
+
+        hook.erase(&module(ID)).unwrap();
+        assert!(!holds(&mut hook) && storage.sizes().is_empty());
     }
 
     #[test]

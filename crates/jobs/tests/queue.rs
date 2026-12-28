@@ -7,8 +7,8 @@ use std::{
 
 use qne_jobs::{
     Backoff, Clock, Error, ErrorClass, JobId, JobState, Lease, MAX_OPEN_JOBS, NewJob, SCHEMA,
-    acknowledge_cancel, cancel, checkpoint, claim, complete, enqueue, fail, get, heartbeat,
-    network_restored, pause, recover_expired, resume,
+    acknowledge_cancel, cancel, checkpoint, claim, complete, enqueue, enqueue_at, fail, get,
+    heartbeat, network_restored, pause, recover_expired, remove_module, resume,
 };
 use qne_storage::{Database, DatabaseKey};
 use rusqlite::Transaction;
@@ -445,5 +445,50 @@ fn one_module_cannot_fill_the_queue() {
         enqueue(tx, clock, &other).unwrap();
         cancel(tx, clock, first).unwrap();
         enqueue(tx, clock, &job("more")).unwrap();
+    });
+}
+
+#[test]
+fn a_job_for_later_waits_and_a_known_key_keeps_its_time() {
+    scenario(|tx, clock| {
+        let start = clock.now_ms();
+        let id = enqueue_at(tx, clock, &job("a"), start + 1000).unwrap();
+        assert_eq!(enqueue_at(tx, clock, &job("a"), start).unwrap(), id);
+        assert!(next(tx, clock).is_none());
+        clock.advance(Duration::from_millis(999));
+        assert!(next(tx, clock).is_none());
+        clock.advance(Duration::from_millis(1));
+        assert_eq!(next(tx, clock).unwrap().job(), id);
+        // A time that has passed is now.
+        enqueue_at(tx, clock, &job("b"), 0).unwrap();
+        assert!(next(tx, clock).is_some());
+    });
+}
+
+#[test]
+fn removing_a_module_takes_all_its_jobs_and_nothing_else() {
+    scenario(|tx, clock| {
+        let of = |module: &str, key: &str, dependencies| NewJob {
+            owner_module: module.into(),
+            dependencies,
+            ..job(key)
+        };
+        let running = add(tx, clock, of("test.gone", "a", vec![]));
+        let lease = next(tx, clock).unwrap();
+        let done = add(tx, clock, of("test.gone", "b", vec![]));
+        let other = next(tx, clock).unwrap();
+        assert_eq!(other.job(), done);
+        complete(tx, clock, &other).unwrap();
+        let waited = add(tx, clock, of("test.stays", "a", vec![running]));
+        let needed = add(tx, clock, of("test.stays", "b", vec![done]));
+
+        remove_module(tx, "test.gone").unwrap();
+        for id in [running, done] {
+            assert!(matches!(get(tx, id), Err(Error::NotFound)));
+        }
+        assert!(matches!(complete(tx, clock, &lease), Err(Error::LeaseLost)));
+        // Nothing would ever finish what it waited for.
+        assert_eq!(state(tx, waited), JobState::Cancelled);
+        assert_eq!(next(tx, clock).unwrap().job(), needed);
     });
 }

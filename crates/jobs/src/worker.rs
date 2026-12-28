@@ -125,10 +125,50 @@ type SharedClock = Arc<dyn Clock + Send + Sync>;
 pub struct Registry {
     kinds: Vec<Kind>,
     handlers: Vec<Arc<Handler>>,
+    open: Vec<Open>,
     consumers: Vec<(Arc<str>, Arc<Consumer>)>,
 }
 
+/// One job type of modules that come and go.
+struct Open {
+    job_type: String,
+    at_once: usize,
+    modules: Box<dyn Fn() -> Vec<String> + Send + Sync>,
+    handler: Arc<Handler>,
+}
+
 impl Registry {
+    /// Runs the jobs of this type for whichever modules `modules` names at the moment. Those of the
+    /// others wait. Call [`Workers::wake`] when it would name more. It must not use the database.
+    ///
+    /// No more than `at_once` run together, so that slow ones leave threads for other types.
+    pub fn jobs_of(
+        &mut self,
+        job_type: &str,
+        at_once: usize,
+        modules: impl Fn() -> Vec<String> + Send + Sync + 'static,
+        handler: impl Fn(&Attempt) -> Result<Done, Failure> + Send + Sync + 'static,
+    ) {
+        self.open.push(Open {
+            job_type: job_type.into(),
+            at_once,
+            modules: Box::new(modules),
+            handler: Arc::new(handler),
+        });
+    }
+
+    fn kinds(&self, running: &[String]) -> Vec<Kind> {
+        let count = |open: &Open| running.iter().filter(|t| **t == open.job_type).count();
+        let free = self.open.iter().filter(|open| count(open) < open.at_once);
+        let open = free.flat_map(|open| {
+            (open.modules)().into_iter().map(|owner_module| Kind {
+                owner_module,
+                job_type: open.job_type.clone(),
+            })
+        });
+        self.kinds.iter().cloned().chain(open).collect()
+    }
+
     /// Runs the jobs of this type that this module enqueued. The first handler counts.
     pub fn job(
         &mut self,
@@ -156,7 +196,11 @@ impl Registry {
     fn handler(&self, job: &JobRecord) -> Option<&Arc<Handler>> {
         let found = (self.kinds.iter())
             .position(|k| k.owner_module == job.owner_module && k.job_type == job.job_type);
-        self.handlers.get(found?)
+        let open = || self.open.iter().find(|open| open.job_type == job.job_type);
+        found.map_or_else(
+            || open().map(|open| &open.handler),
+            |at| self.handlers.get(at),
+        )
     }
 }
 
@@ -422,10 +466,9 @@ impl Shared {
             match self.claim() {
                 Ok(Some(attempt)) => self.run(&attempt),
                 Ok(None) => {
-                    let next = self
-                        .store
-                        .database()
-                        .read(|connection| queue::next_due(connection, &self.registry.kinds, now));
+                    let kinds = self.kinds();
+                    let database = self.store.database();
+                    let next = database.read(|connection| queue::next_due(connection, &kinds, now));
                     self.work.wait(seen, self.idle(next));
                 }
                 Err(error) => self.work.wait(seen, self.refused(&error)),
@@ -433,8 +476,16 @@ impl Shared {
         }
     }
 
+    /// What can be started now.
+    fn kinds(&self) -> Vec<Kind> {
+        let running: Vec<_> = (lock(&self.running).iter())
+            .map(|attempt| attempt.job.job_type.clone())
+            .collect();
+        self.registry.kinds(&running)
+    }
+
     fn claim(self: &Arc<Self>) -> Result<Option<Arc<Attempt>>, Error> {
-        let (kinds, clock) = (self.registry.kinds.clone(), Arc::clone(&self.clock));
+        let clock = Arc::clone(&self.clock);
         let Options {
             per_module,
             lease,
@@ -442,6 +493,7 @@ impl Shared {
             ..
         } = self.options;
         let _claiming = lock(&self.claiming);
+        let kinds = self.kinds();
         // One that lost its lease is due again, but not before its handler here has ended.
         let here: Vec<_> = lock(&self.running).iter().map(|a| a.lease.job()).collect();
         let claimed = self.store.database().write(move |tx| {

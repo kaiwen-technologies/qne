@@ -1,7 +1,7 @@
 //! What a backup says about the data in it (ADR-0014). Which version wrote the data of a module is
 //! recorded outside the database, so a backup has to carry it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use qne_core::ModuleId;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
@@ -20,7 +20,7 @@ pub struct Origin {
 pub struct Backup {
     /// Milliseconds since 1970.
     pub made: i64,
-    /// Every module with data. None if nobody knows what wrote it.
+    /// Every module with data, and `others`. None if nobody knows what wrote it.
     pub modules: BTreeMap<ModuleId, Option<Origin>>,
 }
 
@@ -53,8 +53,12 @@ pub fn describe(
     Ok(())
 }
 
-/// None if this is neither a backup nor restored from one a moment ago.
-pub fn description(connection: &Connection) -> Result<Option<Backup>, Error> {
+/// None if this is neither a backup nor restored from one a moment ago. `others` have something
+/// elsewhere in the profile.
+pub fn description(
+    connection: &Connection,
+    others: BTreeSet<ModuleId>,
+) -> Result<Option<Backup>, Error> {
     let made = connection
         .query_row("SELECT made FROM module_backup", [], |row| row.get(0))
         .optional()?;
@@ -64,7 +68,8 @@ pub fn description(connection: &Connection) -> Result<Option<Backup>, Error> {
     let sql = "SELECT publisher, version, data_schema FROM module_origin WHERE module = ?1";
     let mut statement = connection.prepare(sql)?;
     let mut modules = BTreeMap::new();
-    for module in stored(connection)?.into_keys() {
+    let stored = stored(connection)?.into_keys();
+    for module in stored.chain(others).collect::<BTreeSet<_>>() {
         let origin = statement
             .query_row([module.as_str()], |row| {
                 Ok(Origin {

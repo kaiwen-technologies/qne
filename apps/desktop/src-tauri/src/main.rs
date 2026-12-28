@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod background;
 mod backup;
 mod choices;
 mod download;
@@ -14,6 +15,7 @@ mod server_trust;
 mod shell_window;
 mod single_instance;
 mod storage;
+mod toast;
 
 use std::{
     path::{Path, PathBuf},
@@ -119,6 +121,11 @@ fn main() {
             storage::create_profile,
             storage::recover_profile,
             storage::change_passphrase,
+            background::list_notifications,
+            background::read_notifications,
+            background::remove_notifications,
+            background::show_notification_text,
+            background::wait_for_notifications,
             backup::back_up,
             backup::pick_backup,
             backup::restore_backup
@@ -135,7 +142,10 @@ fn main() {
             let data = directory.clone();
             let modules = modules()?;
             modules.restore_choices(choices::Choices::load(&directory, choices::NETWORK));
-            let storage = Arc::new(storage::Storage::open(directory.join("profile")));
+            let storage = Arc::new(storage::Storage::with_work(directory.join("profile"), {
+                let app = app.handle().clone();
+                move || background::registry(app.clone())
+            }));
             prepare(&storage);
             let library = library::Library::open(
                 registry()?,
@@ -143,7 +153,18 @@ fn main() {
                 &modules,
                 storage.clone(),
             );
-            app.manage(storage);
+            // Windows remembers every program that sends one, so tests send none.
+            let toast = if std::env::var_os("QNE_DATA_DIR").is_none() {
+                Some(toast::sender(app.handle().clone()))
+            } else {
+                None
+            };
+            app.manage(background::Notices::new(&directory, move |message| {
+                if let Some(send) = &toast {
+                    send(message);
+                }
+            }));
+            app.manage(storage.clone());
             app.manage(preferences::Directory(directory));
             app.manage(backup::Picked::default());
             app.manage(modules);
@@ -152,6 +173,8 @@ fn main() {
             app.manage(download::Downloads::new(route.clone()));
             app.manage(network::Network::new(route));
             app.manage(memory_guard::Guard::default());
+            // Now jobs find the modules and the network.
+            storage.wake();
             shell_window::open(app, data)?;
             // Only now, so that a call that came earlier finds a window.
             claim.hold(app.handle().clone());

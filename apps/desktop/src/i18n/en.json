@@ -161,7 +161,8 @@
     "language": "Language: {{name}}",
     "module": "Open {{name}} ({{id}})",
     "network": "Internet access of {{name}} ({{id}})",
-    "check": "Check for module updates"
+    "check": "Check for module updates",
+    "notifications": "Go to notifications"
   },
   "profile": {
     "none": {
@@ -238,5 +239,23 @@
       "restart": "Qne could not finish. Close Qne, start it again, and change the passphrase once more. Either the old or the new one counts now, so keep both until that has worked.",
       "failed": "This did not work. The old passphrase still counts."
     }
+  },
+  "notifications": {
+    "title": "Notifications",
+    "unread": "Notifications, {{count}} unread",
+    "back": "Back to home",
+    "empty": "There are no notifications.",
+    "kept": "Modules wrote these. They are removed after 30 days.",
+    "missed": "missed",
+    "open": "Open module",
+    "openLabel": "Open {{name}}: {{title}}",
+    "remove": "Remove",
+    "removeLabel": "Remove {{title}}",
+    "removeAll": "Remove all",
+    "loadFailed": "The notifications could not be loaded.",
+    "changeFailed": "This did not work. Try again.",
+    "windows": "Outside Qne",
+    "windowsMeaning": "Windows shows which module has something new. What the module writes is shown only if you choose it here, because others may see your screen.",
+    "showText": "Let Windows show the text of {{name}} ({{id}})"
   }
 }

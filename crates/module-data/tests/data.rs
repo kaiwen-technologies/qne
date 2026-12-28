@@ -361,7 +361,11 @@ fn a_backup_says_what_wrote_the_data_and_holds_no_snapshots() {
         data.change(move |tx| qne_module_data::describe(tx, made, &origins.into()));
         origin
     };
-    let described = || data.database.read(qne_module_data::description).unwrap();
+    let described = || {
+        data.database
+            .read(|c| qne_module_data::description(c, [].into()))
+            .unwrap()
+    };
     assert_eq!(described(), None);
     for (made, version) in [(5, "1.0.0"), (6, "1.1.0")] {
         let origin = describe(made, version);

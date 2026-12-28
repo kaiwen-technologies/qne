@@ -2818,6 +2818,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "qne-background"
+version = "0.0.0"
+dependencies = [
+ "qne-core",
+ "qne-jobs",
+ "qne-storage",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "qne-core"
 version = "0.0.0"
 dependencies = [
@@ -2832,6 +2846,7 @@ dependencies = [
 name = "qne-desktop"
 version = "0.0.0"
 dependencies = [
+ "qne-background",
  "qne-core",
  "qne-jobs",
  "qne-module-data",

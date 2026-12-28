@@ -1,4 +1,5 @@
-// Types of `window.qne`, which Qne puts into every module (ADR-0008, ADR-0009, ADR-0013). There is no code
+// Types of `window.qne`, which Qne puts into every module (ADR-0008, ADR-0009, ADR-0013,
+// ADR-0015). There is no code
 // here: Qne brings its own, so a module never carries an old version of it.
 //
 // The version of this package is the version that `sdkRange` in a module's manifest refers to.
@@ -46,6 +47,27 @@ export interface QneRequest {
   body?: string;
 }
 
+export interface QneNotification {
+  /** 1 to 100 characters of plain text. */
+  title: string;
+  /** Up to 500 characters of plain text. */
+  body?: string;
+  /** A date or milliseconds since 1970. Now if it is left out or has passed. */
+  at?: Date | number;
+  /** A name of your own, to replace or cancel it before it is shown. The same characters as in
+   * the keys of `storage`. */
+  key?: string;
+}
+
+/** What `jobs.fetch` stores. */
+export interface QneFetched {
+  readonly status: number;
+  readonly headers: readonly (readonly [name: string, value: string])[];
+  readonly body: string;
+  /** When it was loaded, in milliseconds since 1970. */
+  readonly at: number;
+}
+
 export interface Qne {
   /** Settles once Qne is connected. Calls may be made before that; they wait. */
   readonly ready: Promise<QneContext>;
@@ -80,6 +102,37 @@ export interface Qne {
     write(changes: Record<string, unknown>): Promise<void>;
     /** What is stored under keys that start with `prefix`, ordered by key. */
     entries(prefix?: string): AsyncGenerator<[key: string, value: unknown], void, undefined>;
+  };
+  /** Needs `notifications.show` in the manifest. */
+  readonly notifications: {
+    /**
+     * Shows a notification in Qne, now or at a time, also when the module is closed by then. Windows
+     * shows only the module's name unless the user allows the text. While Qne is closed nothing is
+     * shown; the notification is then listed as missed.
+     *
+     * A module can have 1,000 scheduled ones (`full`). Qne keeps those that were shown for 30 days, and
+     * 5,000 of a module at most.
+     */
+    show(notification: QneNotification): Promise<void>;
+    /** Only before it is shown. It is no error if there is none. */
+    cancel(key: string): Promise<void>;
+  };
+  /** Needs `jobs.enqueue`, `network.fetch` and `storage.module` in the manifest. */
+  readonly jobs: {
+    /**
+     * Qne makes a `GET` request, also when the module is closed by then, and stores a `QneFetched`
+     * under `key` in `storage`. It replaces an earlier request for the same key that has not ended.
+     *
+     * Without a connection, or if the server answers 429 or 5xx, it is tried again for some hours
+     * while Qne runs. It can happen more than once. A module can have 100 of them.
+     */
+    fetch(
+      url: string | URL,
+      options: { key: string; headers?: HeadersInit; at?: Date | number },
+    ): Promise<void>;
+    /** `undefined` once the answer is stored, or if there was no such request. */
+    state(key: string): Promise<"waiting" | "failed" | undefined>;
+    cancel(key: string): Promise<void>;
   };
   readonly clipboard: {
     /**

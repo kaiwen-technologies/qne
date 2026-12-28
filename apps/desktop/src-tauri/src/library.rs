@@ -23,6 +23,7 @@ use reqwest::Url;
 use tauri::State;
 
 use crate::{
+    background::Notices,
     backup::states,
     choices::{Choices, ENABLED},
     download::{Downloads, Failure, Small},
@@ -227,10 +228,13 @@ pub fn uninstall_module(
 pub fn delete_module_data(
     library: State<'_, Library>,
     modules: State<'_, Modules>,
+    notices: State<'_, Notices>,
     id: ModuleId,
 ) -> Result<(), Error> {
     library.change(&modules, Some(&id), |store| {
-        Ok(store.packages.delete_data(&id, &mut store.data)?)
+        store.packages.delete_data(&id, &mut store.data)?;
+        // The next module with this name may be from somebody else.
+        notices.show_text(&id, false).map_err(failed)
     })
 }
 
@@ -290,6 +294,7 @@ impl Library {
                 eprintln!("modules: what was interrupted could not be finished");
             }
             store.publish(modules);
+            store.data.storage().wake();
         }
         Ok(())
     }
@@ -421,6 +426,8 @@ impl Library {
         }
         let result = store.adopt_restored().and_then(|()| action(store));
         store.publish(modules);
+        // Work that waited for a module to run again.
+        store.data.storage().wake();
         result
     }
 

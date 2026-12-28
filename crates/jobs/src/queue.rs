@@ -10,6 +10,19 @@ use crate::{Backoff, Clock, Error, ErrorClass, clock::millis};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct JobId(i64);
 
+/// For tables that refer to a job.
+impl rusqlite::ToSql for JobId {
+    fn to_sql(&self, assign: rusqlite::types::Assign<'_>) -> rusqlite::Result<()> {
+        self.0.to_sql(assign)
+    }
+}
+
+impl rusqlite::types::FromSql for JobId {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        i64::column_result(value).map(Self)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobState {
     Queued,
@@ -77,6 +90,57 @@ pub const MAX_OPEN_JOBS: u32 = 10_000;
 /// [`MAX_OPEN_JOBS`] it fails with [`Error::TooMany`].
 pub fn enqueue(tx: &Transaction<'_>, clock: &impl Clock, job: &NewJob) -> Result<JobId, Error> {
     enqueue_within(tx, clock, job)
+}
+
+/// [`enqueue`] for a job that must not start before `at`, in milliseconds since 1970. If its key
+/// is taken, the job that has it keeps its time.
+pub fn enqueue_at(
+    tx: &Transaction<'_>,
+    clock: &impl Clock,
+    job: &NewJob,
+    at: i64,
+) -> Result<JobId, Error> {
+    let last: i64 = tx.query_row("SELECT ifnull(max(id), 0) FROM job", [], |row| row.get(0))?;
+    let id = enqueue_within(tx, clock, job)?;
+    if id.0 > last {
+        tx.execute(
+            "UPDATE job SET next_attempt_at = max(next_attempt_at, ?2) WHERE id = ?1",
+            [id.0, at],
+        )?;
+    }
+    Ok(id)
+}
+
+/// Removes every job of a module, whatever state it is in. One that is running loses its lease, so
+/// it cannot write any more.
+pub fn remove_module(tx: &Transaction<'_>, owner_module: &str) -> Result<(), Error> {
+    remove_where(tx, "owner_module = ?1", &owner_module)
+}
+
+/// The same for one job. Use this instead of [`cancel`] where nobody will ask what became of it.
+pub fn remove(tx: &Transaction<'_>, id: JobId) -> Result<(), Error> {
+    remove_where(tx, "id = ?1", &id)
+}
+
+fn remove_where(
+    tx: &Transaction<'_>,
+    which: &str,
+    value: &dyn rusqlite::ToSql,
+) -> Result<(), Error> {
+    let gone = format!("SELECT id FROM job WHERE {which}");
+    // Others that waited for one of these would otherwise wait for ever.
+    let cancel = format!(
+        "UPDATE job SET state = 'cancelled', error_class = 'dependency_cancelled'
+         WHERE state NOT IN ('running', 'completed', 'cancelled')
+             AND id IN (SELECT job_id FROM job_dependency d JOIN job p ON p.id = d.depends_on
+                 WHERE p.state <> 'completed' AND p.id IN ({gone}))"
+    );
+    tx.execute(&cancel, [value])?;
+    let dependencies =
+        format!("DELETE FROM job_dependency WHERE job_id IN ({gone}) OR depends_on IN ({gone})");
+    tx.execute(&dependencies, [value])?;
+    tx.execute(&format!("DELETE FROM job WHERE {which}"), [value])?;
+    Ok(())
 }
 
 /// `tx` has to be inside a transaction; a savepoint counts.
@@ -352,6 +416,7 @@ pub fn fail(
     backoff: Backoff,
     retry_after: Option<Duration>,
 ) -> Result<JobState, Error> {
+    check(tx, clock, lease)?; // The job may have been removed.
     let (attempt, max_attempts, cancel_requested): (u32, u32, bool) = tx.query_row(
         "SELECT attempt, max_attempts, cancel_requested FROM job WHERE id = ?1",
         [lease.job.0],
