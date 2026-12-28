@@ -96,7 +96,8 @@ fn is_key_text(text: &str) -> bool {
         && (text.bytes()).all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
 }
 
-fn check_key(key: &str) -> Result<(), Error> {
+/// Whether a module may use this as a key.
+pub fn check_key(key: &str) -> Result<(), Error> {
     if !key.is_empty() && is_key_text(key) {
         Ok(())
     } else {

@@ -965,3 +965,38 @@ fn a_full_queue_neither_loses_work_nor_repeats_it_for_ever() {
         assert!(error.contains("too many jobs"), "{error}");
     }
 }
+
+#[test]
+fn modules_that_come_and_go_run_only_while_they_are_named() {
+    let setup = real();
+    let named = Arc::new(Mutex::new(Vec::<String>::new()));
+    let modules = Arc::clone(&named);
+    let (handler, starts, finish) = held();
+    let mut registry = Registry::default();
+    let current = move || modules.lock().unwrap().clone();
+    registry.jobs_of("load", 1, current, handler);
+    registry.job(MODULE, "other", |_| Ok(Done::default()));
+    let first = setup.add("test.one", "load", "a");
+    let second = setup.add("test.two", "load", "a");
+    let workers = setup.start(registry, options());
+    // Something else ran, so the others had their chance.
+    let other = setup.add(MODULE, "other", "a");
+    workers.wake();
+    setup.reaches(other, JobState::Completed);
+    assert!(starts.try_recv().is_err());
+
+    *named.lock().unwrap() = vec!["test.two".into()];
+    workers.wake();
+    assert_eq!(starts.recv_timeout(LONG).unwrap().id, second);
+    // Only one at once, but other types go on.
+    *named.lock().unwrap() = vec!["test.one".into(), "test.two".into()];
+    let other = setup.add(MODULE, "other", "b");
+    workers.wake();
+    setup.reaches(other, JobState::Completed);
+    assert!(starts.try_recv().is_err());
+    finish.send(Ok(Done::default())).unwrap();
+    assert_eq!(starts.recv_timeout(LONG).unwrap().id, first);
+    finish.send(Ok(Done::default())).unwrap();
+    setup.reaches(first, JobState::Completed);
+    assert!(workers.stop(LONG));
+}
