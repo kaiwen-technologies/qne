@@ -1,16 +1,33 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Action, search } from "./actions";
+import { useUnderstood } from "./understand";
 
 /** Finds an action by typing and runs it. Only mounted while it is open. */
 export function Palette({ actions, onClose }: { actions: Action[]; onClose: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   // By ID, because modules may be added to the list while it is shown.
   const [chosen, setChosen] = useState<string>();
   const id = useId();
-  const found = search(actions, query);
+  const understood = useUnderstood(query, i18n.resolvedLanguage ?? "en");
+  const matching = search(actions, query);
+  // After the others, so that an answer never changes what Enter does.
+  const suggested = (understood?.actions ?? []).flatMap((id) => {
+    const action = actions.find((action) => action.id === id);
+    return action && !matching.includes(action) ? [action] : [];
+  });
+  const found = [...matching, ...suggested];
+  const status = found.length
+    ? { text: t("palette.count", { count: found.length }), visible: false }
+    : understood && {
+        text: t(understood.negated ? "palette.negated" : "palette.none"),
+        visible: true,
+      };
+  // Until Qore has answered, the last one stays: a screen reader would read every change.
+  const [said, setSaid] = useState(status);
+  if (status && status.text !== said?.text) setSaid(status);
   const index = Math.max(
     0,
     found.findIndex((action) => action.id === chosen),
@@ -72,8 +89,8 @@ export function Palette({ actions, onClose }: { actions: Action[]; onClose: () =
           }
         }}
       />
-      <p role="status" className={found.length ? "sr-only" : "px-4 py-3 text-muted"}>
-        {found.length ? t("palette.count", { count: found.length }) : t("palette.none")}
+      <p role="status" className={said?.visible ? "px-4 py-3 text-muted" : "sr-only"}>
+        {said?.text}
       </p>
       <div
         id={id}

@@ -155,6 +155,7 @@
     "count_one": "{{count}} result",
     "count_other": "{{count}} results",
     "none": "Nothing found.",
+    "negated": "That asks for something not to be done. Nothing was done.",
     "home": "Go to the home page",
     "settings": "Open settings",
     "theme": "Theme: {{name}}",

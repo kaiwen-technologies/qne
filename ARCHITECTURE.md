@@ -11,7 +11,7 @@ Baseline: master specification sections 4, 22-23, 35, 41-42, 50-51, 56-58. This 
                                  crates/core (contracts, no I/O)
 ```
 
-Dependencies point downward only. Qore is consumed through its published contracts by a host adapter; Qore never depends on Qne.
+Dependencies point downward only. The desktop app asks Qore what a typed command means ([ADR-0016](docs/adr/0016-qore-in-the-command-palette.md)); Qore never depends on Qne.
 
 ## Trust zones
 

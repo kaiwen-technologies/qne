@@ -21,3 +21,4 @@ Status: **Proposed** (needs evidence or approval), **Accepted** (reversible engi
 | [0013](0013-module-storage.md) | Module storage | Accepted |
 | [0014](0014-backups.md) | Backups that carry the origin of module data | Accepted |
 | [0015](0015-background-work-and-notifications.md) | Background work and notifications of modules | Accepted |
+| [0016](0016-qore-in-the-command-palette.md) | Qore in the command palette | Accepted |

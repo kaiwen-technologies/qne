@@ -242,6 +242,14 @@ impl Modules {
         })
     }
 
+    /// Every module that can run, with its names and whether it asks for the network.
+    pub fn named(&self) -> Vec<(ModuleId, BTreeMap<String, String>, bool)> {
+        let packages = self.packages();
+        (packages.iter())
+            .map(|(id, package)| (id.clone(), package.names.clone(), package.hosts().is_some()))
+            .collect()
+    }
+
     /// What to call a module, in this language if it has a name in it.
     pub fn name(&self, id: &ModuleId, language: &str) -> String {
         let packages = self.packages();

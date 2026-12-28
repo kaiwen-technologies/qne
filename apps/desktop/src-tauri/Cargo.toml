@@ -18,6 +18,7 @@ qne-jobs.workspace = true
 qne-module-data.workspace = true
 qne-package-manager.workspace = true
 qne-storage.workspace = true
+qore-core.workspace = true
 # Not Windows' own TLS (ADR-0009).
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rfd = { version = "0.18", default-features = false }

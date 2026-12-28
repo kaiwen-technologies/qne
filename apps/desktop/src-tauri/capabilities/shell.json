@@ -31,6 +31,7 @@
     "allow-remove-notifications",
     "allow-show-notification-text",
     "allow-wait-for-notifications",
+    "allow-understand-command",
     "allow-back-up",
     "allow-pick-backup",
     "allow-restore-backup"

@@ -9,10 +9,12 @@ import { type Action, search } from "./actions";
 
 let calls: [string, unknown][];
 let refuse: boolean;
+let understand: (text: string) => unknown;
 
 beforeEach(async () => {
   calls = [];
   refuse = false;
+  understand = () => ({ actions: [], negated: false });
   vi.stubGlobal("open", () => null);
   Object.assign(document, {
     featurePolicy: { features: () => ["focus-without-user-activation"] },
@@ -26,6 +28,7 @@ beforeEach(async () => {
   mockIPC((command, args) => {
     calls.push([command, args]);
     if (command === "app_info") return { version: "1.2.3" };
+    if (command === "understand_command") return understand((args as { text: string }).text);
     if (command === "network_access") return null;
     if (command === "open_module") return { instance: 1, url: "http://localhost/" };
     if (command === "change_preferences" && refuse) throw "failed";
@@ -129,9 +132,7 @@ test("a shown module is hidden before the user types, and stays open", async () 
 test("nothing found is said, and Enter does nothing then", async () => {
   const input = await open();
   await userEvent.type(input, "qqq");
-  expect(within(screen.getByRole("dialog")).getByRole("status")).toHaveTextContent(
-    "Nothing found.",
-  );
+  expect(await screen.findByText("Nothing found.")).toBeVisible();
   await userEvent.keyboard("{Enter}");
   expect(screen.getByRole("dialog")).toBeVisible();
 });
@@ -141,4 +142,56 @@ test("a choice that could not be saved is announced on every page", async () => 
   const input = await open();
   await userEvent.type(input, "dark{Enter}");
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be saved");
+});
+
+test("what Qore understands is offered, and runs only when it is picked", async () => {
+  // The module `test.two` cannot be opened, and `gone` is not there any more.
+  const ids = ["settings.theme:dark", "module.open:test.two", "module.open:gone"];
+  understand = () => ({ actions: ids, negated: false });
+  const input = await open();
+  await userEvent.type(input, "make it dark for me");
+  expect(options()).toEqual([]);
+  expect(await screen.findByRole("option")).toHaveTextContent("Theme: Dark");
+  expect(calls).toContainEqual([
+    "understand_command",
+    { text: "make it dark for me", language: "en" },
+  ]);
+  expect(calls.some(([command]) => command === "change_preferences")).toBe(false);
+  await userEvent.keyboard("{Enter}");
+  expect(calls).toContainEqual(["change_preferences", { change: { theme: "dark" } }]);
+});
+
+test("a late answer changes neither what Enter does nor the answer to a newer text", async () => {
+  const answers = new Map<string, (answer: unknown) => void>();
+  understand = (text) => new Promise((resolve) => answers.set(text, resolve));
+  const input = await open();
+  await userEvent.type(input, "settings");
+  await waitFor(() => expect(answers.has("settings")).toBe(true));
+  const actions = ["navigation.home", "navigation.settings"];
+  await act(async () => answers.get("settings")?.({ actions, negated: false }));
+  expect(options()).toEqual(["Open settings", "Go to the home page"]);
+  expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Open settings");
+
+  await userEvent.type(input, " x");
+  await waitFor(() => expect(answers.has("settings x")).toBe(true));
+  // Nothing is announced before there is an answer.
+  expect(within(screen.getByRole("dialog")).getByRole("status")).toHaveTextContent("1 result");
+  await userEvent.type(input, "y");
+  await act(async () => answers.get("settings x")?.({ actions, negated: false }));
+  expect(options()).toEqual([]);
+});
+
+test("a command not to do something is answered, and without Qore the search goes on", async () => {
+  understand = () => ({ actions: [], negated: true });
+  const input = await open();
+  await userEvent.type(input, "do not open the settings");
+  expect(await screen.findByText(/Nothing was done/)).toBeVisible();
+  understand = () => {
+    throw "failed";
+  };
+  await userEvent.clear(input);
+  await userEvent.type(input, "dark");
+  expect(options()).toEqual(["Theme: Dark"]);
+  await userEvent.type(input, " qqq");
+  expect(await screen.findByText("Nothing found.")).toBeVisible();
 });

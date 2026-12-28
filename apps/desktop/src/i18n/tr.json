@@ -155,6 +155,7 @@
     "count_one": "{{count}} sonuç",
     "count_other": "{{count}} sonuç",
     "none": "Sonuç yok.",
+    "negated": "Bu cümle bir şeyin yapılmamasını istiyor. Hiçbir şey yapılmadı.",
     "home": "Ana ekrana git",
     "settings": "Ayarları aç",
     "theme": "Tema: {{name}}",

@@ -55,6 +55,7 @@ globalThis.attack = async (ports) => {
         ["remove_notifications", { id: 1, earlier: true }],
         ["show_notification_text", { id: "test.hostile", shown: true }],
         ["wait_for_notifications", { seen: 0 }],
+        ["understand_command", { text: "open settings", language: "en" }],
         ["back_up", { title: "x" }],
         ["pick_backup", { title: "x" }],
         ["restore_backup", { passphrase: "x" }],
