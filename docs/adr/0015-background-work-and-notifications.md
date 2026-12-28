@@ -1,6 +1,6 @@
 # ADR-0015: Background work and notifications of modules
 
-Status: Proposed. Nothing of it is implemented.
+Status: Accepted by the owner on 2026-12-28, including the removal after 30 days.
 
 ## Context
 
@@ -27,7 +27,7 @@ Option 3.
 7. **Limits for each module:** 1,000 scheduled notifications, 100 characters for a title and 500 for a text, and at most five messages to Windows in a minute. More are still listed in Qne. These numbers are estimates.
 8. **After a restore** (ADR-0014) scheduled notifications stay. Those that are already due count as missed. A fetch runs again, which is harmless for a `GET`. A later kind of job with an effect outside has to be cancelled by a restore.
 9. **Removing a module** keeps its jobs and notifications with its data, and they wait. Removing it with its data deletes them too.
-10. **Notifications are removed after 30 days,** counted from when they were shown, like finished jobs. This deletes data, so it needs the owner's agreement.
+10. **Notifications are removed after 30 days,** counted from when they were shown, like finished jobs.
 
 ## Consequences
 
