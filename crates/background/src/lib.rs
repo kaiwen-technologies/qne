@@ -6,7 +6,10 @@
 //!
 //! Functions that change something expect to run inside [`qne_storage::Database::write`].
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use qne_core::ModuleId;
 use qne_jobs::{Clock, JobId, JobState, NewJob};
@@ -102,7 +105,7 @@ pub fn notify(
         return Err(Error::Invalid);
     }
     if let Some(key) = &new.key {
-        cancel_notification(tx, clock, module, key)?;
+        cancel_notification(tx, module, key)?;
     }
     let id = module.as_str();
     let count = |state: &str| -> rusqlite::Result<i64> {
@@ -131,14 +134,13 @@ pub fn notify(
 /// Removes a scheduled notification, if there is one. One that was shown stays.
 pub fn cancel_notification(
     tx: &Transaction<'_>,
-    clock: &impl Clock,
     module: &ModuleId,
     key: &str,
 ) -> Result<(), Error> {
     let sql = "DELETE FROM notification WHERE module = ?1 AND key = ?2 AND shown IS NULL
          RETURNING job";
     let job = (tx.query_row(sql, [module.as_str(), key], |row| row.get(0))).optional()?;
-    cancel(tx, clock, job)
+    remove(tx, job)
 }
 
 /// Marks a scheduled notification as shown and returns it. None if it was cancelled or this has
@@ -234,7 +236,7 @@ pub fn fetch(
     module: &ModuleId,
     new: &NewFetch,
 ) -> Result<(), Error> {
-    cancel_fetch(tx, clock, module, &new.key)?;
+    cancel_fetch(tx, module, &new.key)?;
     let id = module.as_str();
     let sql = "SELECT count(*) FROM fetch WHERE module = ?1";
     if tx.query_row(sql, [id], |row| row.get::<_, i64>(0))? >= MAX_FETCHES {
@@ -252,15 +254,10 @@ pub fn fetch(
     Ok(())
 }
 
-pub fn cancel_fetch(
-    tx: &Transaction<'_>,
-    clock: &impl Clock,
-    module: &ModuleId,
-    key: &str,
-) -> Result<(), Error> {
+pub fn cancel_fetch(tx: &Transaction<'_>, module: &ModuleId, key: &str) -> Result<(), Error> {
     let sql = "DELETE FROM fetch WHERE module = ?1 AND key = ?2 RETURNING job";
     let job = (tx.query_row(sql, [module.as_str(), key], |row| row.get(0))).optional()?;
-    cancel(tx, clock, job)
+    remove(tx, job)
 }
 
 /// None if it was cancelled, replaced, or has ended.
@@ -303,6 +300,18 @@ pub fn fetch_failed(
     }
 }
 
+/// The modules that asked for something that is still to happen, or have notifications.
+pub fn modules(connection: &Connection) -> Result<BTreeSet<ModuleId>, Error> {
+    let sql = "SELECT module FROM notification UNION SELECT module FROM fetch";
+    let mut statement = connection.prepare(sql)?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let found = rows.collect::<Result<Vec<_>, _>>()?;
+    // Only IDs were ever written here.
+    Ok((found.into_iter())
+        .filter_map(|id| ModuleId::try_from(id).ok())
+        .collect())
+}
+
 /// Removes everything that a module asked for and all its notifications.
 pub fn erase(tx: &Transaction<'_>, module: &ModuleId) -> Result<(), Error> {
     let id = module.as_str();
@@ -339,12 +348,7 @@ fn enqueue(
     }
 }
 
-fn cancel(tx: &Transaction<'_>, clock: &impl Clock, job: Option<JobId>) -> Result<(), Error> {
-    match job.map(|job| qne_jobs::cancel(tx, clock, job)) {
-        // It has just ended.
-        None | Some(Ok(()) | Err(qne_jobs::Error::NotFound | qne_jobs::Error::InvalidState)) => {
-            Ok(())
-        }
-        Some(Err(error)) => Err(error.into()),
-    }
+/// Without a trace, or a module could fill the profile with jobs that it replaced.
+fn remove(tx: &Transaction<'_>, job: Option<JobId>) -> Result<(), Error> {
+    Ok(job.map_or(Ok(()), |job| qne_jobs::remove(tx, job))?)
 }

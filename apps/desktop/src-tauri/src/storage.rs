@@ -2,7 +2,7 @@
 //! profile nothing is stored, rather than somewhere without encryption.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io, mem,
     path::{Path, PathBuf},
@@ -174,7 +174,7 @@ fn replace(
         error => error.into(),
     })?;
     // Fails for a copy without these tables, which is no backup that Qne made.
-    let described = staged.read(qne_module_data::description);
+    let described = staged.read(description);
     let described = described.map_err(|error| {
         eprintln!("backup: {error}");
         backup::Error::NoBackup
@@ -441,7 +441,7 @@ impl Storage {
     /// What the profile holds, if it was restored and the modules do not know it yet.
     pub fn restored(&self) -> Result<Option<Backup>, Error> {
         match self.profile() {
-            Some(profile) => profile.database().read(qne_module_data::description),
+            Some(profile) => profile.database().read(description),
             None => Ok(None),
         }
     }
@@ -514,7 +514,14 @@ impl Storage {
         let Some(profile) = self.profile() else {
             return BTreeMap::new();
         };
-        (profile.database().read(qne_module_data::stored)).unwrap_or_else(|error| {
+        let read = |connection: &_| {
+            let mut sizes = qne_module_data::stored(connection)?;
+            for module in with_work(connection)? {
+                sizes.entry(module).or_insert(0);
+            }
+            Ok::<_, Error>(sizes)
+        };
+        (profile.database().read(read)).unwrap_or_else(|error| {
             eprintln!("storage: {error}");
             BTreeMap::new()
         })
@@ -553,14 +560,6 @@ impl ModuleData {
         Ok(is_empty(data_dir)? && !self.holds_data(module)?)
     }
 
-    /// After a module was removed that leaves no data: nobody could delete the rest later.
-    pub fn forget_work_without_data(&mut self, module: &ModuleId) -> io::Result<()> {
-        if self.holds_data(module)? || !self.list(module, Path::new(""))?.is_empty() {
-            return Ok(());
-        }
-        self.change(module, |tx, module| Ok(qne_background::erase(tx, module)?))
-    }
-
     fn change(
         &self,
         module: &ModuleId,
@@ -593,6 +592,19 @@ impl ModuleData {
             .write(move |transaction| change(transaction, &module, number))
             .map_err(io::Error::other)
     }
+}
+
+/// Modules whose notifications or requests are in the profile. That counts as data, so that it stays
+/// when the module is uninstalled and the user can delete it.
+fn with_work(connection: &rusqlite::Connection) -> Result<BTreeSet<ModuleId>, Error> {
+    qne_background::modules(connection).map_err(|error| match error {
+        qne_background::Error::Sqlite(error) => Error::Sqlite(error),
+        error => Error::Storage(qne_storage::Error::Io(io::Error::other(error))),
+    })
+}
+
+fn description(connection: &rusqlite::Connection) -> Result<Option<Backup>, Error> {
+    qne_module_data::description(connection, with_work(connection)?)
 }
 
 type Failed = dyn std::error::Error + Send + Sync;
@@ -628,9 +640,11 @@ impl Migration for ModuleData {
         let Some(profile) = self.storage.known()? else {
             return Ok(false);
         };
-        let usage =
-            (profile.database()).read(|connection| qne_module_data::usage(connection, module));
-        Ok(usage.map_err(io::Error::other)?.items > 0)
+        let holds = (profile.database()).read(|connection| {
+            let items = qne_module_data::usage(connection, module)?.items;
+            Ok::<_, Error>(items > 0 || with_work(connection)?.contains(module))
+        });
+        holds.map_err(io::Error::other)
     }
 
     fn erase(&mut self, module: &ModuleId) -> io::Result<()> {
@@ -975,6 +989,52 @@ mod tests {
         assert_eq!(storage.run(&modules, first, set("a", "2")), Err("denied"));
         let second = modules.open(&module(ID)).unwrap().instance;
         assert_eq!(storage.run(&modules, second, get("a")), Ok(json!("1")));
+    }
+
+    #[test]
+    fn work_counts_as_data_and_only_deleting_that_removes_it() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = storage(root.path());
+        let note = qne_background::NewNotification {
+            key: None,
+            title: "a".into(),
+            body: String::new(),
+            at: Some(i64::MAX),
+        };
+        (storage.profile().unwrap().database())
+            .write(move |tx| qne_background::notify(tx, &SystemClock, &module(ID), &note))
+            .unwrap();
+        let mut hook = ModuleData::new(storage.clone(), root.path().join("snapshots"));
+        let holds = |hook: &mut ModuleData| hook.holds_data(&module(ID)).unwrap();
+        assert!(holds(&mut hook));
+        assert_eq!(storage.sizes(), [(module(ID), 0)].into());
+
+        // An update that is undone to a time before there was a profile.
+        let update = step(root.path(), 1, DataVersion::Absent);
+        fs::create_dir_all(hook.markers.join(ID)).unwrap();
+        fs::write(hook.marker(&update), "").unwrap();
+        hook.restore(&update).unwrap();
+        assert!(holds(&mut hook));
+
+        // A backup says whose it is.
+        let origin = Origin {
+            publisher: "someone".into(),
+            version: "1.0.0".into(),
+            data_schema: 1,
+        };
+        let copy = root.path().join("copy");
+        let origins = [(module(ID), origin.clone())].into();
+        storage.back_up(&copy, &origins).unwrap();
+        let mut found = None;
+        let look = |backup: &Backup| {
+            found = Some(backup.modules.clone());
+            Ok(())
+        };
+        storage.restore(&copy, PASSPHRASE, look).unwrap();
+        assert_eq!(found.unwrap(), [(module(ID), Some(origin))].into());
+
+        hook.erase(&module(ID)).unwrap();
+        assert!(!holds(&mut hook) && storage.sizes().is_empty());
     }
 
     #[test]

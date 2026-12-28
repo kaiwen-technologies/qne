@@ -252,7 +252,10 @@ impl Modules {
 
     /// Before its version changes: an earlier opening must not write into the data of the new one.
     pub fn forget_closed(&self, id: &ModuleId) {
-        self.lock().closed.retain(|(_, closed, _)| closed != id);
+        let mut open = self.lock();
+        open.closed.retain(|(_, closed, _)| closed != id);
+        // Nor may an answer to a request that Qne made for that version.
+        open.background.remove(id);
     }
 
     /// Before all data is replaced.

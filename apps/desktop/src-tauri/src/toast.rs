@@ -91,7 +91,13 @@ mod tests {
     #[test]
     fn text_of_a_module_is_never_markup() {
         let toast = Toast::new("<b>&", "a\0b\n</text><image src=\"x\"/>");
-        let xml = toast.document().unwrap().GetXml().unwrap().to_string();
+        let xml = toast
+            .document()
+            .unwrap()
+            .GetXml()
+            .unwrap()
+            .to_string()
+            .replace('\r', "");
         assert!(xml.contains("&lt;b&gt;&amp;"), "{xml}");
         assert!(xml.contains("a b\n&lt;/text&gt;&lt;image"), "{xml}");
         assert!(!xml.contains("<image"), "{xml}");

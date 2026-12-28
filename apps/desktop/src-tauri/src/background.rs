@@ -16,7 +16,7 @@ use std::{
 use qne_background::{FETCH, NOTIFY, NewFetch, NewNotification, Notification};
 use qne_core::{ModuleId, manifest::Capability};
 use qne_jobs::{
-    ErrorClass, SystemClock,
+    Backoff, ErrorClass, SystemClock,
     worker::{Attempt, Done, Failure, Registry},
 };
 use serde_json::{Value, json};
@@ -119,7 +119,7 @@ pub fn run(
             check_key(&key)?;
             storage.work(modules, instance, MAY_NOTIFY, |database, module| {
                 database
-                    .write(move |tx| qne_background::cancel_notification(tx, &clock, &module, &key))
+                    .write(move |tx| qne_background::cancel_notification(tx, &module, &key))
                     .map(|()| Value::Null)
             })
         }
@@ -162,7 +162,7 @@ pub fn run(
             check_key(&key)?;
             storage.work(modules, instance, MAY_FETCH, |database, module| {
                 database
-                    .write(move |tx| qne_background::cancel_fetch(tx, &clock, &module, &key))
+                    .write(move |tx| qne_background::cancel_fetch(tx, &module, &key))
                     .map(|()| Value::Null)
             })
         }
@@ -229,8 +229,10 @@ fn notify(host: &impl Host, attempt: &Attempt) -> Result<Done, Failure> {
     if let Some(shown) = attempt.write(move |tx| qne_background::show(tx, &SystemClock, id))? {
         host.with(|modules, _, _, notices| notices.announce(modules, &shown));
     }
-    Ok(Done::with(|tx| {
-        qne_background::purge(tx, &SystemClock, KEEP_FINISHED).map(|_| ())
+    let job = attempt.job().id;
+    Ok(Done::with(move |tx| {
+        qne_background::purge(tx, &SystemClock, KEEP_FINISHED)?;
+        qne_jobs::remove(tx, job)
     }))
 }
 
@@ -265,13 +267,16 @@ fn fetch(
             .find(|(name, _)| name == "retry-after")
             .and_then(|(_, value)| value.parse::<u64>().ok());
         return Err(asked.map_or(ErrorClass::Transient.into(), |seconds| {
-            Failure::RetryAfter(Duration::from_secs(seconds.clamp(1, MAX_RETRY_AFTER)))
+            // Never sooner than otherwise, or the attempts would soon be used up.
+            let usual = Backoff::default().delay(attempt.job().attempt);
+            Failure::RetryAfter(usual.max(Duration::from_secs(seconds.min(MAX_RETRY_AFTER))))
         }));
     }
     // Whoever is about to change the module's data waits for this, or makes it end here. Not
     // waited for, because closing waits for this job.
     let _call = storage.try_call().ok_or(ErrorClass::Transient)?;
-    if modules.background_network(&module).is_none() {
+    // An answer that came before the module changed belongs to the version that asked.
+    if grant.ended.is_cancelled() {
         return Err(ErrorClass::Transient.into());
     }
     let at = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -304,7 +309,12 @@ fn fetch(
     match written {
         // Loading it again would not make room.
         Err(_) if full.load(Ordering::SeqCst) => Err(ErrorClass::Permanent.into()),
-        result => Ok(result.map(|()| Done::default())?),
+        result => {
+            result?;
+            // Nobody asks for it, and a module can make many.
+            let job = attempt.job().id;
+            Ok(Done::with(move |tx| qne_jobs::remove(tx, job)))
+        }
     }
 }
 
@@ -379,7 +389,7 @@ impl Notices {
         }
     }
 
-    fn show_text(&self, id: &ModuleId, shown: bool) -> std::io::Result<()> {
+    pub fn show_text(&self, id: &ModuleId, shown: bool) -> std::io::Result<()> {
         let mut texts = lock(&self.texts);
         let mut changed = texts.clone();
         if shown {
@@ -734,6 +744,49 @@ mod tests {
         server.answers.send(OK.to_vec()).unwrap();
         server.request();
         until(|| host.stored().is_some());
+    }
+
+    /// What the library does around every change of a module, without the change itself.
+    #[test]
+    fn a_change_of_the_module_ends_its_request_and_the_next_version_asks_again() {
+        let (server, host) = online();
+        let parts = host.parts();
+        let id: ModuleId = ID.parse().unwrap();
+        host.call(load(URL)).unwrap();
+        server.request();
+        let grant = parts.modules.background_network(&id).unwrap();
+        let package = parts.modules.packages().remove(&id).unwrap();
+        parts.modules.forget_closed(&id);
+        parts.storage.settle();
+        assert!(grant.ended.is_cancelled());
+        assert_eq!(server.seen.recv_timeout(LONG).unwrap(), Seen::Closed);
+        // While it is away, disabled or uninstalled, nothing happens.
+        thread::sleep(Duration::from_secs(3));
+        assert!(server.seen.try_recv().is_err());
+        parts.modules.packages().insert(id, package);
+        parts.storage.wake();
+        server.answers.send(OK.to_vec()).unwrap();
+        server.request();
+        until(|| host.stored().is_some());
+    }
+
+    #[test]
+    fn a_notification_waits_while_its_module_may_not_run() {
+        let host = start(&all(), Network::default());
+        let parts = host.parts();
+        let id: ModuleId = ID.parse().unwrap();
+        let mut later = note("later");
+        if let Call::Notify(notify) = &mut later {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            notify.at = Some(now.as_millis() as i64 + 500);
+        }
+        host.call(later).unwrap();
+        let package = parts.modules.packages().remove(&id).unwrap();
+        thread::sleep(Duration::from_secs(2));
+        assert!(host.listed().is_empty());
+        parts.modules.packages().insert(id, package);
+        parts.storage.wake();
+        until(|| host.listed().len() == 1);
     }
 
     #[test]

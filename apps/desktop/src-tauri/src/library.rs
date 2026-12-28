@@ -23,6 +23,7 @@ use reqwest::Url;
 use tauri::State;
 
 use crate::{
+    background::Notices,
     backup::states,
     choices::{Choices, ENABLED},
     download::{Downloads, Failure, Small},
@@ -218,12 +219,7 @@ pub fn uninstall_module(
         // First, because a refusal must not take the user's way back.
         store.packages.ensure_unused(&id)?;
         store.confirm(&id)?;
-        store.packages.uninstall(&id, &mut store.data)?;
-        // The module is gone, so this is no reason to say that it failed.
-        if let Err(error) = store.data.forget_work_without_data(&id) {
-            eprintln!("modules: work of {id} could not be removed: {error}");
-        }
-        Ok(())
+        Ok(store.packages.uninstall(&id, &mut store.data)?)
     })
 }
 
@@ -232,10 +228,13 @@ pub fn uninstall_module(
 pub fn delete_module_data(
     library: State<'_, Library>,
     modules: State<'_, Modules>,
+    notices: State<'_, Notices>,
     id: ModuleId,
 ) -> Result<(), Error> {
     library.change(&modules, Some(&id), |store| {
-        Ok(store.packages.delete_data(&id, &mut store.data)?)
+        store.packages.delete_data(&id, &mut store.data)?;
+        // The next module with this name may be from somebody else.
+        notices.show_text(&id, false).map_err(failed)
     })
 }
 

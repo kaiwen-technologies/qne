@@ -12,7 +12,7 @@ use std::{
 use qne_background::{
     Error, FETCH, MAX_FETCHES, MAX_SCHEDULED, NOTIFY, NewFetch, NewNotification, Notification,
     SCHEMA, cancel_fetch, cancel_notification, erase, fetch, fetch_failed, finish_fetch, get_fetch,
-    mark_read, notify, purge, remove_shown, show, shown, unread,
+    mark_read, modules, notify, purge, remove_shown, show, shown, unread,
 };
 use qne_core::ModuleId;
 use qne_jobs::{Clock, ErrorClass, JobRecord, Lease};
@@ -119,10 +119,10 @@ fn a_notification_waits_for_its_time_and_can_be_replaced_or_cancelled() {
             notify(tx, time, &one, &note(Some("a"), "first", Some(100)))?;
             notify(tx, time, &one, &note(Some("a"), "replaced", Some(200)))?;
             notify(tx, time, &one, &note(Some("b"), "cancelled", Some(200)))?;
-            cancel_notification(tx, time, &one, "b")?;
-            cancel_notification(tx, time, &one, "never there")?;
+            cancel_notification(tx, &one, "b")?;
+            cancel_notification(tx, &one, "never there")?;
             // Another module cannot touch it.
-            cancel_notification(tx, time, &module("test.two"), "a")?;
+            cancel_notification(tx, &module("test.two"), "a")?;
             notify(tx, time, &one, &note(None, "now", None))
         })
         .unwrap();
@@ -140,7 +140,7 @@ fn a_notification_waits_for_its_time_and_can_be_replaced_or_cancelled() {
         .write(|tx, time| {
             let one = module("test.one");
             notify(tx, time, &one, &note(Some("a"), "again", Some(300)))?;
-            cancel_notification(tx, time, &one, "a")
+            cancel_notification(tx, &one, "a")
         })
         .unwrap();
     assert_eq!(setup.titles(), ["replaced", "now"]);
@@ -280,7 +280,7 @@ fn a_request_is_known_until_it_ends_and_one_that_failed_can_be_repeated() {
             qne_jobs::fail(tx, time, &lease, ErrorClass::Permanent, backoff, None)
         })
     };
-    fail(old).unwrap();
+    assert!(matches!(fail(old), Err(qne_jobs::Error::LeaseLost)));
     fail(lease).unwrap();
     assert_eq!(state(), Some(true));
     ask("third");
@@ -296,7 +296,7 @@ fn a_request_is_known_until_it_ends_and_one_that_failed_can_be_repeated() {
     assert_eq!(state(), None);
     ask("fourth");
     setup
-        .write(|tx, time| cancel_fetch(tx, time, &module("test.one"), "k"))
+        .write(|tx, _| cancel_fetch(tx, &module("test.one"), "k"))
         .unwrap();
     assert_eq!(state(), None);
     assert!(setup.claim().is_none());
@@ -324,4 +324,26 @@ fn erasing_a_module_leaves_the_others() {
             .unwrap();
     }
     assert_eq!(owners, ["test.two"; 3]);
+}
+
+#[test]
+fn replacing_and_cancelling_leave_no_jobs_behind() {
+    let setup = setup();
+    setup
+        .write(|tx, time| {
+            let one = module("test.one");
+            for _ in 0..50 {
+                notify(tx, time, &one, &note(Some("a"), "a", Some(9)))?;
+                fetch(tx, time, &one, &request("k", "u"))?;
+            }
+            let jobs = || tx.query_row("SELECT count(*) FROM job", [], |row| row.get::<_, i64>(0));
+            assert_eq!(jobs()?, 2);
+            assert_eq!(modules(tx)?, [one.clone()].into());
+            cancel_notification(tx, &one, "a")?;
+            cancel_fetch(tx, &one, "k")?;
+            assert_eq!(jobs()?, 0);
+            assert!(modules(tx)?.is_empty());
+            Ok::<_, Error>(())
+        })
+        .unwrap();
 }

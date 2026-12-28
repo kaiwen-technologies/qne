@@ -114,21 +114,32 @@ pub fn enqueue_at(
 /// Removes every job of a module, whatever state it is in. One that is running loses its lease, so
 /// it cannot write any more.
 pub fn remove_module(tx: &Transaction<'_>, owner_module: &str) -> Result<(), Error> {
-    // Jobs of others that waited for one of these would otherwise wait for ever.
-    tx.execute(
+    remove_where(tx, "owner_module = ?1", &owner_module)
+}
+
+/// The same for one job. Use this instead of [`cancel`] where nobody will ask what became of it.
+pub fn remove(tx: &Transaction<'_>, id: JobId) -> Result<(), Error> {
+    remove_where(tx, "id = ?1", &id)
+}
+
+fn remove_where(
+    tx: &Transaction<'_>,
+    which: &str,
+    value: &dyn rusqlite::ToSql,
+) -> Result<(), Error> {
+    let gone = format!("SELECT id FROM job WHERE {which}");
+    // Others that waited for one of these would otherwise wait for ever.
+    let cancel = format!(
         "UPDATE job SET state = 'cancelled', error_class = 'dependency_cancelled'
-         WHERE owner_module <> ?1 AND state NOT IN ('running', 'completed', 'cancelled')
+         WHERE state NOT IN ('running', 'completed', 'cancelled')
              AND id IN (SELECT job_id FROM job_dependency d JOIN job p ON p.id = d.depends_on
-                 WHERE p.owner_module = ?1 AND p.state <> 'completed')",
-        [owner_module],
-    )?;
-    tx.execute(
-        "DELETE FROM job_dependency
-         WHERE job_id IN (SELECT id FROM job WHERE owner_module = ?1)
-             OR depends_on IN (SELECT id FROM job WHERE owner_module = ?1)",
-        [owner_module],
-    )?;
-    tx.execute("DELETE FROM job WHERE owner_module = ?1", [owner_module])?;
+                 WHERE p.state <> 'completed' AND p.id IN ({gone}))"
+    );
+    tx.execute(&cancel, [value])?;
+    let dependencies =
+        format!("DELETE FROM job_dependency WHERE job_id IN ({gone}) OR depends_on IN ({gone})");
+    tx.execute(&dependencies, [value])?;
+    tx.execute(&format!("DELETE FROM job WHERE {which}"), [value])?;
     Ok(())
 }
 
@@ -405,6 +416,7 @@ pub fn fail(
     backoff: Backoff,
     retry_after: Option<Duration>,
 ) -> Result<JobState, Error> {
+    check(tx, clock, lease)?; // The job may have been removed.
     let (attempt, max_attempts, cancel_requested): (u32, u32, bool) = tx.query_row(
         "SELECT attempt, max_attempts, cancel_requested FROM job WHERE id = ?1",
         [lease.job.0],

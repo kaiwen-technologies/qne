@@ -21,7 +21,7 @@ pub use purge::purge;
 pub use queue::{JobId, JobRecord, JobState, Lease, MAX_OPEN_JOBS, NewJob, claim, enqueue, get};
 pub use queue::{acknowledge_cancel, cancel, checkpoint, complete, fail, heartbeat};
 pub use queue::{
-    enqueue_at, network_restored, pause, recover_expired, release, remove_module, resume,
+    enqueue_at, network_restored, pause, recover_expired, release, remove, remove_module, resume,
 };
 pub use retry::{Backoff, ErrorClass};
 
