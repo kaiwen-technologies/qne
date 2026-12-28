@@ -60,6 +60,8 @@ const MAX_MODULE: usize = 1 << 30;
 const MAX_SILENT: u32 = 16;
 /// WebView2 normally ends the process of a closed module within this time.
 const GRACE: Duration = Duration::from_secs(2);
+/// How long a process keeps its normal priority. Some that lost it while they started hung.
+const START: Duration = Duration::from_secs(1);
 
 /// The processes that WebView2 reports. Holding a handle keeps Windows from giving a process's
 /// number to another program.
@@ -103,12 +105,9 @@ impl Processes {
             }
         }
         // Without an open module it is a spare one, which the next module may get.
-        for (process, owner) in self.renderers.values_mut() {
+        for (_, owner) in self.renderers.values_mut() {
             if owner.is_none() && newest.is_some() {
                 *owner = newest;
-                if let Err(error) = process.yield_to_qne() {
-                    eprintln!("a module keeps its normal priority: {error}");
-                }
             }
         }
     }
@@ -219,6 +218,7 @@ pub fn watch<R: Runtime>(window: &WebviewWindow<R>, instance: u64) -> bool {
         let (mut since, mut before) = (Instant::now(), browser.private_memory());
         let answered = Arc::new(AtomicBool::new(true));
         let mut silent = 0;
+        let mut yielded: Vec<Process> = Vec::new();
         while app.state::<Modules>().is_current(instance) {
             silent += 1;
             // The question takes the same way as the user's input, and waits behind the same queue.
@@ -229,6 +229,19 @@ pub fn watch<R: Runtime>(window: &WebviewWindow<R>, instance: u64) -> bool {
             ask(&shell, Arc::clone(&answered));
             let used = browser.private_memory();
             let modules = processes(&app);
+            for process in modules.iter().filter(|m| m.seen.elapsed() >= START) {
+                // Tried once for each process.
+                if yielded
+                    .iter()
+                    .any(|y| Arc::ptr_eq(&y.handle, &process.handle))
+                {
+                    continue;
+                }
+                yielded.push(process.clone());
+                if let Err(error) = process.yield_to_qne() {
+                    eprintln!("a module keeps its normal priority: {error}");
+                }
+            }
             // Without a process to end, closing the module would change nothing.
             if !modules.is_empty()
                 && (silent >= MAX_SILENT
@@ -276,7 +289,10 @@ fn ask<R: Runtime>(shell: &WebviewWindow<R>, answered: Arc<AtomicBool>) {
 }
 
 #[derive(Clone)]
-struct Process(Arc<OwnedHandle>);
+struct Process {
+    handle: Arc<OwnedHandle>,
+    seen: Instant,
+}
 
 impl Process {
     fn open(id: u32) -> Option<Self> {
@@ -287,11 +303,14 @@ impl Process {
         // SAFETY: the new handle is owned by nothing else.
         let handle =
             unsafe { OwnedHandle::from_raw_handle(OpenProcess(rights, false, id).ok()?.0) };
-        Some(Self(Arc::new(handle)))
+        Some(Self {
+            handle: Arc::new(handle),
+            seen: Instant::now(),
+        })
     }
 
     fn handle(&self) -> HANDLE {
-        HANDLE(self.0.as_raw_handle())
+        HANDLE(self.handle.as_raw_handle())
     }
 
     /// Lets Qne and WebView2 go first when the processor is busy. A job object, because the browser
