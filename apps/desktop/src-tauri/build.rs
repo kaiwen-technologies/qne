@@ -29,6 +29,7 @@ fn main() {
         "remove_notifications",
         "show_notification_text",
         "wait_for_notifications",
+        "understand_command",
         "back_up",
         "pick_backup",
         "restore_backup",

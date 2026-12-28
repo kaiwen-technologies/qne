@@ -291,6 +291,26 @@ const scenarios = {
         shell.evaluate("!!document.querySelector('dialog')"),
       );
       for (const letter of typed) await key(letter, letter.toUpperCase().charCodeAt(0), letter);
+      // Not in any title, so only Qore finds it, and only because nothing says not to.
+      const options = `[...document.querySelectorAll("dialog [role=option]")].map((o) => o.textContent)`;
+      await shell.evaluate("document.querySelector('dialog input').select()");
+      await shell.send("Input.insertText", { text: "please show me my preferences" });
+      await until("Qore's answer", async () =>
+        (await shell.evaluate(options)).includes("Open settings"),
+      );
+      await shell.evaluate("document.querySelector('dialog input').select()");
+      await shell.send("Input.insertText", { text: "do not show my preferences" });
+      await until("Qore's refusal", () =>
+        shell.evaluate(
+          `document.querySelector("dialog [role=status]").textContent.includes("not to be")`,
+        ),
+      );
+      assert.deepEqual(await shell.evaluate(options), []);
+      await shell.evaluate("document.querySelector('dialog input').select()");
+      await shell.send("Input.insertText", { text: "please show me my preferences" });
+      await until("Qore's answer again", async () =>
+        (await shell.evaluate(options)).includes("Open settings"),
+      );
       await key("Enter", 13, "\r");
       await until("the settings", async () => (await shell.evaluate(HEADING)) === "Settings");
       assert.ok(await shell.evaluate("document.activeElement === document.querySelector('h1')"));

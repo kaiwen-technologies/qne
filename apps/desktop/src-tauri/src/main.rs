@@ -3,6 +3,7 @@
 mod background;
 mod backup;
 mod choices;
+mod commands;
 mod download;
 mod leave_key;
 mod library;
@@ -126,6 +127,7 @@ fn main() {
             background::remove_notifications,
             background::show_notification_text,
             background::wait_for_notifications,
+            commands::understand_command,
             backup::back_up,
             backup::pick_backup,
             backup::restore_backup

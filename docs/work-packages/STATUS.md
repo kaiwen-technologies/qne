@@ -8,11 +8,13 @@ Last updated: 2026-12-28.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 32 | none. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 33 | none. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 5 | none |
 | qne-registry | 1 to 4 | none |
 
 The owner approved these merges on 2026-12-28. The code of each `main` was the same as what CI had tested on the last pull request.
+
+Pull request 33 was merged as `7fe1816`, and CI on `main` passed ([run 52356941532](https://github.com/kaiwen-technologies/qne/actions/runs/52356941532)).
 
 Pull request 32 was merged as `39d3254`, and CI on `main` passed ([run 52229947550](https://github.com/kaiwen-technologies/qne/actions/runs/52229947550)).
 
@@ -24,11 +26,11 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 
 | WP | State | Notes |
 |---|---|---|
-| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25, ADR-0011 to ADR-0015 on 2026-12-28 |
+| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25, ADR-0011 to ADR-0015 on 2026-12-28. ADR-0016 is an engineering decision that gives no new rights |
 | WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; dependencies checked once by hand; installer, signing and SBOM are not started |
 | WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run what modules ask for (WP-03). Backup and restore work with plain pages ([ADR-0014](../adr/0014-backups.md)). The passphrase can be changed by whoever knows the current one |
-| WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011). Notifications and requests in the background work, with a plain page (ADR-0015, local branch). Real modules wait for the root key |
-| WP-04 | in progress | Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. Not connected to Qne |
+| WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011). Notifications and requests in the background work, with a plain page (ADR-0015). Real modules wait for the root key |
+| WP-04 | in progress | [WP-04](WP-04.md). Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. The command palette offers what Qore understands (ADR-0016, local branch). Modules cannot offer commands |
 | WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette |
 | WP-06 | blocked | Real models need the owner's download approval. Model-free interfaces are not started |
 | WP-07 to WP-09 | not started | |
@@ -52,6 +54,22 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-04-qore`, Windows 11, 2026-12-28, no CI:
+
+| Check | Result |
+|---|---|
+| `biome`, `tsc`, frontend tests | clean; 89 passed |
+| `clippy` with and without `dev-modules` | clean |
+| Rust tests of all crates except `qne-package-manager`, which did not change and did not run | 213 passed, 8 ignored |
+| `isolation.mjs` | 15 of 16, then 16 of 16 twice |
+| `packages.mjs` | 12 of 13, then 13 of 13 |
+| `smoke.mjs` with the release build | passed |
+| Known vulnerabilities of all locked packages (osv.dev) | none. Qore itself is not in that database |
+
+In the first run of `isolation.mjs` the browser did not answer a key press within 15 seconds in the scenario `palette`, where a module asks for the focus without a break. It then passed six times alone and 16 times side by side. The cause was not found. In `packages.mjs` the scenario `background` looked for the name of a module before it was loaded, a fault of the test; it waits now.
+
+A separate AI agent read the change. It found that a module could take the place of Qne's commands by its name. This and its smaller findings were fixed and tested; the fixes were not reviewed again.
 
 `feat/wp-03-jobs`, Windows 11, 2026-12-28, no CI:
 
@@ -140,7 +158,7 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 
 ## Local branches
 
-`feat/wp-03-jobs` has ADR-0015, the background work and notifications of modules, and this text. It is neither pushed nor merged. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
+`feat/wp-04-qore` has ADR-0016, Qore in the command palette, and this text. It is neither pushed nor merged. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
 
 ## Owner decisions
 
@@ -150,4 +168,5 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 4. Public distribution of third-party community modules. Accepting ADR-0009 does not approve it.
 5. Whether somebody who has forgotten the passphrase may set another one while Windows still opens the profile. Now the app asks for the current one (ADR-0004).
 6. Whether `diag/flood-on-ci`, a branch with 9 diagnostic commits, may be deleted.
-7. Later: license, model downloads.
+7. Whether modules may offer commands, and what may run without a question. It needs a decision record before any code.
+8. Later: license, model downloads.

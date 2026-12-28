@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "qne.shell",
+  "names": { "tr": ["Qne"], "en": ["Qne"] },
+  "definitions": [
+    {
+      "id": "qne.shell.home",
+      "kind": "route",
+      "labels": { "tr": "Ana ekran", "en": "Home" },
+      "aliases": {
+        "tr": ["Ana sayfa", "Modüller", "Modül listesi"],
+        "en": ["Home page", "Home screen", "Modules", "Module list"]
+      }
+    },
+    {
+      "id": "qne.shell.settings",
+      "kind": "route",
+      "labels": { "tr": "Ayarlar", "en": "Settings" },
+      "aliases": {
+        "tr": ["Seçenekler", "Tercihler", "Yedekleme", "Kurtarma parolası"],
+        "en": ["Options", "Preferences", "Backup", "Recovery passphrase"]
+      }
+    },
+    {
+      "id": "qne.shell.notifications",
+      "kind": "route",
+      "labels": { "tr": "Bildirimler", "en": "Notifications" },
+      "aliases": { "tr": ["Hatırlatmalar"], "en": ["Reminders"] }
+    },
+    {
+      "id": "qne.shell.check",
+      "kind": "action",
+      "labels": { "tr": "Güncellemeleri denetle", "en": "Check for updates" },
+      "aliases": {
+        "tr": [
+          "Güncelleme denetle",
+          "Güncellemeleri kontrol et",
+          "Güncelleme kontrol et",
+          "Güncelleme var mı",
+          "Modül güncellemelerini denetle"
+        ],
+        "en": ["Check updates", "Look for updates", "Check for module updates"]
+      }
+    },
+    {
+      "id": "qne.shell.theme",
+      "kind": "action",
+      "labels": { "tr": "Temayı değiştir", "en": "Change theme" },
+      "aliases": {
+        "tr": [
+          "Tema",
+          "Tema değiştir",
+          "Temayı yap",
+          "Tema yap",
+          "Temaya geç",
+          "Mod",
+          "Moda geç",
+          "Görünüm",
+          "Görünümü yap",
+          "Görünüme geç"
+        ],
+        "en": [
+          "Theme",
+          "Change the theme",
+          "Set theme",
+          "Change theme to",
+          "Set theme to",
+          "Switch to theme",
+          "Use theme",
+          "Mode",
+          "Switch to mode",
+          "Turn on mode"
+        ]
+      },
+      "params": [
+        {
+          "name": "theme",
+          "type": "enum",
+          "required": true,
+          "values": [
+            {
+              "value": "system",
+              "labels": { "tr": ["sistem", "windows"], "en": ["system", "windows"] }
+            },
+            {
+              "value": "light",
+              "labels": { "tr": ["açık", "aydınlık"], "en": ["light", "bright"] }
+            },
+            { "value": "dark", "labels": { "tr": ["koyu", "karanlık"], "en": ["dark"] } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qne.shell.language",
+      "kind": "action",
+      "labels": { "tr": "Dili değiştir", "en": "Change language" },
+      "aliases": {
+        "tr": ["Dil", "Dil değiştir", "Dili yap"],
+        "en": [
+          "Language",
+          "Change the language",
+          "Set language",
+          "Change language to",
+          "Set language to",
+          "Switch to",
+          "Speak"
+        ]
+      },
+      "params": [
+        {
+          "name": "language",
+          "type": "enum",
+          "required": true,
+          "values": [
+            { "value": "en", "labels": { "tr": ["ingilizce", "english"], "en": ["english"] } },
+            {
+              "value": "tr",
+              "labels": { "tr": ["türkçe", "turkish"], "en": ["turkish", "türkçe"] }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
