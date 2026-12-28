@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LANGUAGES, type Language } from "./i18n";
 import type { Preferences } from "./preferences";
+import { MakeBackup, RestoreBackup } from "./profile/backup";
 import { THEMES, type Theme } from "./theme/theme";
 
 interface Props {
@@ -38,6 +39,8 @@ export function Settings({ theme, onChange, onClose }: Props) {
         {t("settings.title")}
       </h1>
       <Appearance theme={theme} onChange={onChange} />
+      <MakeBackup />
+      <RestoreBackup replaces onDone={onClose} />
       {version !== undefined && (
         <p className="flex justify-between py-3">
           <span>{t("settings.version")}</span>

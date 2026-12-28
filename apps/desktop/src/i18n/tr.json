@@ -166,7 +166,7 @@
   "profile": {
     "none": {
       "title": "Qne'ye hoş geldiniz",
-      "meaning": "Qne verilerinizi bu bilgisayarda, şifreli bir profilde saklar. Profili Windows sizin için açar, günlük kullanımda bir şey yazmanız gerekmez. Windows bunu bir gün yapamazsa, örneğin Windows hesabınızda bir sorun çıkarsa, bu bilgisayarda duran verileri kurtarma parolanız açar. Parola yedeğin yerini tutmaz; Qne henüz yedek alamıyor.",
+      "meaning": "Qne verilerinizi bu bilgisayarda, şifreli bir profilde saklar. Profili Windows sizin için açar, günlük kullanımda bir şey yazmanız gerekmez. Windows bunu bir gün yapamazsa, örneğin Windows hesabınızda bir sorun çıkarsa, bu bilgisayarda duran verileri kurtarma parolanız açar. Parola yedeğin yerini tutmaz; yedeği ayarlardan alabilirsiniz.",
       "submit": "Profili oluştur"
     },
     "locked": {
@@ -191,6 +191,35 @@
       "different": "İki parola aynı değil.",
       "wrong": "Bu parola profili açmıyor. Büyük-küçük harfleri ve klavye dilini kontrol edin.",
       "failed": "Bu işe yaramadı. Hiçbir şey kaybolmadı. Qne'yi yeniden başlatıp bir daha deneyin."
+    }
+  },
+  "backup": {
+    "make": "Yedekle",
+    "makeMeaning": "Verilerinizi şifreli olarak yeni bir klasöre yazar. Yedeği başka bir diskte saklayın. Geri yüklemek için kurtarma parolanız gerekir. Yedekte modüllerin sakladığı veriler bulunur; modüllerin kendisi ve tema gibi ayarlar bulunmaz.",
+    "makeStart": "Şimdi yedekle…",
+    "makeTitle": "Yedek nereye yazılsın?",
+    "made": "Yedek tamam: {{folder}}",
+    "restore": "Yedekten geri yükle",
+    "restoreMeaning": "Qne'nin yedek olarak oluşturduğu bir klasörden verilerinizi geri getirir.",
+    "pick": "Yedek seç…",
+    "pickTitle": "Yedeğin klasörünü seçin",
+    "picked": "Seçilen: {{name}}",
+    "passphrase": "Bu yedeğin kurtarma parolası",
+    "replaces": "Şu anda Qne'de saklanan her şeyin yerini yedektekiler alır. Bundan sonra kurtarma parolanız yedeğin parolası olur.",
+    "replace": "Verilerimi değiştir",
+    "start": "Geri yükle",
+    "busy": "Bir saniye…",
+    "problems": {
+      "closed": "Profiliniz açık değil, bu yüzden yedeklenecek bir şey yok.",
+      "open": "Önce bütün modülleri kapatın.",
+      "no-backup": "Bu klasörde tamamlanmış bir Qne yedeği yok.",
+      "wrong": "Parola bu yedeği açmıyor ya da yedek hasarlı. Hiçbir şey değişmedi.",
+      "newer": "Bu yedeği daha yeni bir Qne sürümü almış. Önce Qne'yi güncelleyin. Hiçbir şey değişmedi.",
+      "module": "Yedekteki veriler yüklü bir modüle uymuyor. O modülü güncelleyin ya da kaldırın, sonra yeniden deneyin. Hiçbir şey değişmedi.",
+      "unsettled": "Önce modüllerinizin güncellemelerini tutun ya da geri alın. Hiçbir şey değişmedi.",
+      "full": "Yeterli yer yok.",
+      "failed": "Bu işe yaramadı. Qne'yi yeniden başlatıp bir daha deneyin.",
+      "restart": "Verileriniz geri yüklendi ama Qne işi bitiremedi. Qne'yi kapatıp yeniden başlatın."
     }
   }
 }

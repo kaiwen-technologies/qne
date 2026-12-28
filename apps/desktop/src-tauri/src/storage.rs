@@ -7,7 +7,7 @@ use std::{
     io, mem,
     path::{Path, PathBuf},
     sync::{Arc, PoisonError, RwLock},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use qne_core::ModuleId;
@@ -15,13 +15,13 @@ use qne_jobs::{
     SystemClock,
     worker::{Options, Registry, Workers},
 };
-use qne_module_data::{Error, Limits};
+use qne_module_data::{Backup, Error, Limits, Origin};
 use qne_package_manager::{DataVersion, Migration, MigrationStep};
 use qne_storage::{Profile, Schema};
 use serde_json::{Value, json};
 use tauri::State as Managed;
 
-use crate::{library::Library, modules::Modules};
+use crate::{backup, library::Library, modules::Modules};
 
 #[tauri::command]
 pub fn profile_status(storage: Managed<'_, Arc<Storage>>) -> Status {
@@ -140,6 +140,33 @@ fn schemas() -> [Schema; 2] {
     [qne_module_data::SCHEMA, qne_jobs::SCHEMA]
 }
 
+fn replace(
+    directory: &Path,
+    backup: &Path,
+    passphrase: &str,
+    check: impl FnOnce(&Backup) -> Result<(), backup::Error>,
+) -> Result<(), backup::Error> {
+    let staged = Profile::stage_restore(directory, backup, passphrase, &schemas());
+    let staged = staged.map_err(|error| match error {
+        qne_storage::Error::KeyRejected | qne_storage::Error::IntegrityCheckFailed => {
+            backup::Error::Wrong
+        }
+        error => error.into(),
+    })?;
+    // Fails for a copy without these tables, which is no backup that Qne made.
+    let described = staged.read(qne_module_data::description);
+    let described = described.map_err(|error| {
+        eprintln!("backup: {error}");
+        backup::Error::NoBackup
+    })?;
+    check(&described.ok_or(backup::Error::NoBackup)?)?;
+    match staged.activate() {
+        // Opening finishes it.
+        Err(qne_storage::Error::PublicationPending) => Ok(()),
+        result => Ok(result?),
+    }
+}
+
 fn opened(profile: Profile) -> Result<State, qne_storage::Error> {
     // The passphrase stays the same. Without this, losing Windows' key would lose the data. If it
     // fails, for example on a full disk, the data can still be used, and the next start tries again.
@@ -168,21 +195,24 @@ fn opened(profile: Profile) -> Result<State, qne_storage::Error> {
     Ok(State::Open { profile, workers })
 }
 
+fn load(directory: &Path) -> State {
+    match Profile::open(directory, &schemas()).and_then(opened) {
+        Ok(state) => state,
+        Err(qne_storage::Error::NotFound) => State::None,
+        Err(qne_storage::Error::OsKeyUnavailable) => State::Locked,
+        Err(error) => {
+            eprintln!("profile: {error}");
+            State::Unusable
+        }
+    }
+}
+
 impl Storage {
     /// Opens the profile in this directory with the key that Windows keeps, if there is one.
     pub fn open(directory: PathBuf) -> Self {
-        let state = match Profile::open(&directory, &schemas()).and_then(opened) {
-            Ok(state) => state,
-            Err(qne_storage::Error::NotFound) => State::None,
-            Err(qne_storage::Error::OsKeyUnavailable) => State::Locked,
-            Err(error) => {
-                eprintln!("profile: {error}");
-                State::Unusable
-            }
-        };
         Self {
+            state: RwLock::new(load(&directory)),
             directory,
-            state: RwLock::new(state),
             calls: RwLock::default(),
         }
     }
@@ -241,6 +271,62 @@ impl Storage {
             && !workers.stop(GRACE)
         {
             eprintln!("profile: a job did not end in time");
+        }
+    }
+
+    /// Writes a backup into a new folder.
+    pub fn back_up(
+        &self,
+        backup: &Path,
+        origins: &BTreeMap<ModuleId, Origin>,
+    ) -> Result<(), backup::Error> {
+        let profile = self.profile().ok_or(backup::Error::Closed)?;
+        let made = SystemTime::now().duration_since(UNIX_EPOCH);
+        let made = made.map_or(0, |time| time.as_millis() as i64);
+        profile.backup_with(backup, |copy| {
+            Ok(qne_module_data::describe(copy, made, origins)?)
+        })
+    }
+
+    /// Replaces the profile, if there is one, with a backup that `check` accepts. What it replaces
+    /// stays on the disk. If this fails, the profile is as it was.
+    pub fn restore(
+        &self,
+        backup: &Path,
+        passphrase: &str,
+        check: impl FnOnce(&Backup) -> Result<(), backup::Error>,
+    ) -> Result<(), backup::Error> {
+        // No module can read or store anything meanwhile.
+        let _nobody = self.calls.write().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        // Only one can have it open, also this process.
+        if let State::Open { workers, .. } = mem::replace(&mut *state, State::Unusable)
+            && !workers.stop(GRACE)
+        {
+            eprintln!("backup: a job did not end in time");
+        }
+        let restored = replace(&self.directory, backup, passphrase, check);
+        *state = load(&self.directory);
+        restored?;
+        match &*state {
+            State::Open { .. } => Ok(()),
+            _ => Err(backup::Error::Restart),
+        }
+    }
+
+    /// What the profile holds, if it was restored and the modules do not know it yet.
+    pub fn restored(&self) -> Result<Option<Backup>, Error> {
+        match self.profile() {
+            Some(profile) => profile.database().read(qne_module_data::description),
+            None => Ok(None),
+        }
+    }
+
+    pub fn forget_restored(&self) -> Result<(), Error> {
+        match self.profile() {
+            Some(profile) => (profile.database())
+                .write(|transaction| qne_module_data::forget_description(transaction)),
+            None => Ok(()),
         }
     }
 
@@ -328,6 +414,14 @@ impl ModuleData {
 
     pub fn storage(&self) -> &Storage {
         &self.storage
+    }
+
+    /// After a restore: they stood for snapshots of the data that it replaced.
+    pub fn forget_markers(&self) -> io::Result<()> {
+        match fs::remove_dir_all(&self.markers) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// Whether there is nothing that a newly installed module could take over.
@@ -542,6 +636,106 @@ mod tests {
         assert_eq!(unusable.status(), Status::Unusable);
         assert_eq!(unusable.create(PASSPHRASE), Err(Refusal::Failed));
         assert!(live.join("qne.db").exists());
+    }
+
+    fn any(_: &Backup) -> Result<(), backup::Error> {
+        Ok(())
+    }
+
+    #[test]
+    fn a_backup_brings_the_data_back_here_and_on_a_new_computer() {
+        let root = tempfile::tempdir().unwrap();
+        let (_files, modules) = crate::modules::tests::with_storage(&[ID]);
+        let instance = modules.open(&module(ID)).unwrap().instance;
+        let here = storage(root.path());
+        here.run(&modules, instance, set("a", "before")).unwrap();
+        here.profile()
+            .unwrap()
+            .database()
+            .write(|t| qne_module_data::preserve(t, &module(ID), 1))
+            .unwrap();
+        let origin = Origin {
+            publisher: "someone".into(),
+            version: "1.0.0".into(),
+            data_schema: 2,
+        };
+        let copy = root.path().join("copy");
+        let origins = [(module(ID), origin.clone())].into();
+        here.back_up(&copy, &origins).unwrap();
+        assert_eq!(here.restored().unwrap(), None, "only the copy says it");
+        assert!(here.back_up(&copy, &origins).is_err(), "never overwrites");
+        assert!(copy.join("key.recovery").exists());
+        here.run(&modules, instance, set("a", "after")).unwrap();
+
+        let value = |storage: &Storage| storage.run(&modules, instance, get("a")).unwrap();
+        // Whatever is refused changes nothing, and the profile stays open.
+        let wrong = here.restore(&copy, "something else", any);
+        assert_eq!(wrong, Err(backup::Error::Wrong));
+        let refused = here.restore(&copy, PASSPHRASE, |_| Err(backup::Error::Module));
+        assert_eq!(refused, Err(backup::Error::Module));
+        assert_eq!(value(&here), json!("after"));
+
+        here.restore(&copy, PASSPHRASE, |found| {
+            assert_eq!(found.modules, [(module(ID), Some(origin.clone()))].into());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(value(&here), json!("before"));
+        let sizes = here.sizes();
+        assert_eq!(sizes[&module(ID)], 7, "without the copy made for an update");
+
+        let folder = root.path().join("new computer/profile");
+        let new = Storage::open(folder.clone());
+        assert_eq!(new.status(), Status::None);
+        assert_eq!(
+            new.restore(&copy, "something else", any),
+            Err(backup::Error::Wrong)
+        );
+        assert_eq!(new.status(), Status::None);
+        new.restore(&copy, PASSPHRASE, any).unwrap();
+        assert_eq!(value(&new), json!("before"));
+        new.close();
+        // Until the modules know it, also after a restart.
+        let new = Storage::open(folder);
+        assert!(new.restored().unwrap().is_some());
+        new.forget_restored().unwrap();
+        assert_eq!(new.restored().unwrap(), None);
+        assert_eq!(value(&new), json!("before"));
+    }
+
+    #[test]
+    fn a_backup_replaces_a_profile_that_nobody_can_open() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("profile");
+        let first = storage(root.path());
+        let copy = root.path().join("copy");
+        first.back_up(&copy, &BTreeMap::new()).unwrap();
+        first.close();
+        lose_windows_key(root.path());
+        let locked = Storage::open(folder.clone());
+        assert_eq!(
+            locked.back_up(&root.path().join("other"), &BTreeMap::new()),
+            Err(backup::Error::Closed)
+        );
+        locked.restore(&copy, PASSPHRASE, any).unwrap();
+        locked.close();
+        fs::write(folder.join("CURRENT"), "damaged").unwrap();
+        let unusable = Storage::open(folder.clone());
+        assert_eq!(unusable.status(), Status::Unusable);
+        fs::write(copy.join("qne.db"), "damaged").unwrap();
+        assert_eq!(
+            unusable.restore(&copy, PASSPHRASE, any),
+            Err(backup::Error::Wrong)
+        );
+        // The parts of a backup, but nothing says what wrote the data.
+        let bare = root.path().join("bare");
+        let other = Profile::create(&root.path().join("other"), PASSPHRASE, &schemas()).unwrap();
+        other.backup(&bare).unwrap();
+        assert_eq!(
+            unusable.restore(&bare, PASSPHRASE, any),
+            Err(backup::Error::NoBackup)
+        );
+        assert_eq!(unusable.status(), Status::Unusable);
     }
 
     fn set(key: &str, value: &str) -> Call {

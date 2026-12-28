@@ -24,6 +24,9 @@
     "allow-change-preferences",
     "allow-profile-status",
     "allow-create-profile",
-    "allow-recover-profile"
+    "allow-recover-profile",
+    "allow-back-up",
+    "allow-pick-backup",
+    "allow-restore-backup"
   ]
 }

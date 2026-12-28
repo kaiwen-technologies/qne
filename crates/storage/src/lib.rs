@@ -25,4 +25,4 @@ pub use db::{Database, Schema};
 pub use error::Error;
 pub use key::DatabaseKey;
 #[cfg(windows)]
-pub use profile::{Profile, StagedRestore};
+pub use profile::{Profile, StagedRestore, is_backup};

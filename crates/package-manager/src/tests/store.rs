@@ -561,3 +561,116 @@ fn deleting_is_complete_only_when_data_outside_the_folder_is_gone() {
     assert!(matches!(refused, Err(StoreError::DeletionUnverifiable(_))));
     assert!(hook.data);
 }
+
+#[test]
+fn restored_data_belongs_to_the_version_that_the_backup_names() {
+    let known = |publisher: &str, version: &str, schema| crate::DataState {
+        publisher: Some(publisher.to_owned()),
+        version: crate::DataVersion::Known {
+            version: version.parse().unwrap(),
+            schema,
+        },
+    };
+    let mut w = World::new();
+    w.add(&a("1.1.0"));
+    w.add(&Spec::new(B, "1.0.0"));
+    w.store.uninstall(&id(B), &mut Data).unwrap();
+    let states = w.store.data_states().unwrap();
+    assert_eq!(states[&id(A)], known("qne-official", "1.1.0", 1));
+    assert_eq!(states[&id(B)], known("qne-official", "1.0.0", 1));
+
+    let of = |state: crate::DataState| [(id(A), state)].into();
+    let check = |w: &World, state| w.store.check_restored(&of(state), true);
+    check(&w, known("qne-official", "1.0.0", 1)).unwrap();
+    assert!(matches!(
+        check(&w, known("qne-official", "2.0.0", 2)),
+        Err(StoreError::DataSchemaDowngrade {
+            data: 2,
+            package: 1
+        })
+    ));
+    assert!(matches!(
+        check(&w, known("someone", "1.0.0", 1)),
+        Err(StoreError::PublisherChanged(_))
+    ));
+    let unknown = crate::DataState {
+        publisher: None,
+        version: crate::DataVersion::Unknown,
+    };
+    assert!(matches!(check(&w, unknown), Err(StoreError::UnknownData)));
+    w.install(&a("1.2.0")).unwrap();
+    assert!(matches!(
+        check(&w, known("qne-official", "1.0.0", 1)),
+        Err(StoreError::Unconfirmed)
+    ));
+    w.store.confirm(&id(A), &mut Data).unwrap();
+
+    // The backup has no data of B, but some of a module that was never here.
+    const C: &str = "official.gamma";
+    let restored = [
+        (id(A), known("qne-official", "1.0.0", 1)),
+        (id(C), known("qne-official", "3.0.0", 3)),
+    ]
+    .into();
+    for _ in 0..2 {
+        w.store.adopt_restored(&restored).unwrap();
+        let states = w.store.data_states().unwrap();
+        assert_eq!(states[&id(A)], known("qne-official", "1.2.0", 1));
+        assert_eq!(states[&id(B)], crate::DataState::default());
+        assert_eq!(states[&id(C)], known("qne-official", "3.0.0", 3));
+    }
+    assert!(matches!(
+        w.install(&Spec::new(C, "3.0.0")),
+        Err(StoreError::DataSchemaDowngrade {
+            data: 3,
+            package: 1
+        })
+    ));
+    w.install(&Spec::new(C, "3.0.0").with("dataSchemaVersion", json!(3)))
+        .unwrap();
+}
+
+#[test]
+fn a_restore_settles_what_the_lost_data_left_open() {
+    let known = |version: &str, schema| crate::DataState {
+        publisher: Some("qne-official".into()),
+        version: crate::DataVersion::Known {
+            version: version.parse().unwrap(),
+            schema,
+        },
+    };
+    let mut w = World::new();
+    w.add(&a("1.0.0"));
+    w.install(&a("1.1.0")).unwrap();
+    w.add(&Spec::new(B, "1.0.0").with("dataSchemaVersion", json!(2)));
+    // The process ended in the middle of removing it, and with the data unreadable it stays there.
+    let journal = w.dir.path().join("modules").join(B).join("journal.json");
+    fs::write(&journal, r#"{"format":1,"operation":"uninstall"}"#).unwrap();
+    let interrupted = w.store.active(&id(B));
+    assert!(
+        matches!(interrupted, Err(StoreError::RecoveryRequired(_))),
+        "{interrupted:?}"
+    );
+
+    let restored = [(id(A), known("1.0.0", 1)), (id(B), known("1.0.0", 2))].into();
+    assert!(matches!(
+        w.store.check_restored(&restored, true),
+        Err(StoreError::Unconfirmed)
+    ));
+    w.store.check_restored(&restored, false).unwrap();
+    for _ in 0..2 {
+        w.store.adopt_restored(&restored).unwrap();
+        let active = w.store.active(&id(A)).unwrap().unwrap();
+        assert!(active.confirmed && active.previous.is_none());
+        assert!(w.store.package_dir(&id(A), &active.current).exists());
+        assert!(matches!(w.rollback(A), Err(StoreError::NothingPending)));
+        assert!(!journal.exists());
+        assert_eq!(w.store.data_states().unwrap()[&id(B)], known("1.0.0", 2));
+    }
+    // Installing it again is all that is left to do, and not with a version that is too old.
+    assert!(matches!(
+        w.install(&Spec::new(B, "1.0.0")),
+        Err(StoreError::DataSchemaDowngrade { .. })
+    ));
+    w.add(&Spec::new(B, "1.0.0").with("dataSchemaVersion", json!(2)));
+}

@@ -12,10 +12,14 @@ use qne_core::ModuleId;
 use qne_storage::Schema;
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 
+mod backup;
+
+pub use backup::{Backup, Origin, describe, description, forget_description};
+
 /// Pass this to the database so the tables exist.
 pub const SCHEMA: Schema = Schema {
     owner: "module-data",
-    migrations: &[include_str!("schema_v1.sql")],
+    migrations: &[include_str!("schema_v1.sql"), include_str!("schema_v2.sql")],
 };
 
 pub const MAX_KEY_LENGTH: usize = 200;

@@ -23,6 +23,9 @@ fn main() {
         "profile_status",
         "create_profile",
         "recover_profile",
+        "back_up",
+        "pick_backup",
+        "restore_backup",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("Tauri build configuration is valid");

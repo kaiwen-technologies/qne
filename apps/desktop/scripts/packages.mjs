@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -690,6 +691,121 @@ const scenarios = {
     });
   },
 
+  /** Back up, change, restore; then on a new computer, and data that is newer than a module. */
+  async backup(port) {
+    const { registry, env: first } = prepare();
+    const permissions = [{ capability: "storage.module", reasonKey: "module.name" }];
+    const KEEPER = "test.keeper";
+    registry.add(KEEPER, "1.0.0", { manifest: { permissions } });
+    registry.publish();
+    const folder = temporaryDirectory("backups");
+    const here = { ...first, QNE_DEV_FOLDER: folder };
+    const { QNE_DEV_PROFILE: passphrase, ...unasked } = here;
+    const there = { ...unasked, QNE_DATA_DIR: prepare().env.QNE_DATA_DIR };
+    const label = "Recovery passphrase of this backup";
+    const note = async (port, value) => {
+      const frame = await connect(port, "iframe", `qne-module.${KEEPER}.i`);
+      const set = value ? `await qne.storage.set("note", ${JSON.stringify(value)});` : "";
+      return frame.evaluate(`(async () => { ${set} return qne.storage.get("note"); })()`);
+    };
+    const restore = async (shell, press, button) => {
+      await press("Choose a backup…");
+      await until("the backup is chosen", () =>
+        shell.evaluate(`document.body.textContent.includes("Chosen: Qne backup")`),
+      );
+      await shell.evaluate(fill(label, passphrase));
+      await press(button);
+    };
+    const atHome = (shell) =>
+      until("the home page", () => shell.evaluate(`!!document.querySelector("header h1")`));
+
+    await run(exe, port, here, async (shell) => {
+      const { press, act, openAndRead, leave } = drive(shell, port);
+      await act(`Install ${KEEPER}`, "status", "was installed");
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await note(port, "in the backup"), "in the backup");
+      await leave();
+      await press("Settings");
+      await act("Back up now…", "status", "The backup is complete");
+      const [backup] = readdirSync(folder);
+      assert.deepEqual(readdirSync(join(folder, backup)).sort(), ["key.recovery", "qne.db"]);
+      const bytes = readFileSync(join(folder, backup, "qne.db"));
+      assert.ok(!bytes.includes("in the backup") && !bytes.includes(KEEPER), "encrypted");
+      await press("Back to home");
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await note(port, "later"), "later");
+      const invoke = (command, args) =>
+        shell.evaluate(`window.__TAURI_INTERNALS__.invoke("${command}", ${JSON.stringify(args)})
+          .catch((error) => error)`);
+      await invoke("pick_backup", { title: "" });
+      assert.equal(await invoke("restore_backup", { passphrase }), "open");
+      assert.equal(await note(port), "later");
+      await leave();
+      await press("Settings");
+      await restore(shell, press, "Replace my data");
+      await atHome(shell);
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await note(port), "in the backup");
+      await leave();
+    });
+
+    // A new computer, where nothing is installed. Its data then becomes newer.
+    registry.add(KEEPER, "2.0.0", { manifest: { permissions, dataSchemaVersion: 2 } });
+    // Without a store the modules cannot learn of the restored data, as if Qne had ended before.
+    const { QNE_DEV_STORE: _, ...interrupted } = there;
+    await run(exe, port + 60, interrupted, async (shell) => {
+      await restore(shell, drive(shell, port + 60).press, "Restore");
+      await atHome(shell);
+    });
+    await run(exe, port + 20, there, async (shell) => {
+      const { press, act, openAndRead, leave } = drive(shell, port + 20);
+      await act(`Install ${KEEPER}`, "status", "was installed");
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await note(port + 20), "in the backup", "a new installation finds its data");
+      await leave();
+      registry.publish();
+      await act("Check for updates", "status", "up to date");
+      await act("Update Test keeper to 2.0.0", "status", "was updated");
+      await press("Settings");
+      await restore(shell, press, "Replace my data");
+      await until("an open decision", () =>
+        shell.evaluate(`document.body.textContent.includes("First keep or undo")`),
+      );
+      await press("Back to home");
+      await act("Keep the update of Test keeper", "status", "was kept");
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await note(port + 20, "newer"), "newer");
+      await leave();
+      await press("Settings");
+      await act("Back up now…", "status", "The backup is complete");
+    });
+    assert.equal(readdirSync(folder).length, 2);
+
+    await run(exe, port + 40, here, async (shell) => {
+      const { press, act, openAndRead, leave } = drive(shell, port + 40);
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await note(port + 40), "in the backup", "also after a restart");
+      await leave();
+      await press("Settings");
+      await restore(shell, press, "Replace my data");
+      await until("the refusal", () =>
+        shell.evaluate(`document.body.textContent.includes("does not fit an installed module")`),
+      );
+      await press("Back to home");
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await note(port + 40), "in the backup", "nothing was changed");
+      await leave();
+      await act("Check for updates", "status", "up to date");
+      await act("Update Test keeper to 2.0.0", "status", "was updated");
+      await act("Keep the update of Test keeper", "status", "was kept");
+      await press("Settings");
+      await restore(shell, press, "Replace my data");
+      await atHome(shell);
+      await openAndRead("Test keeper", KEEPER);
+      assert.equal(await note(port + 40), "newer");
+    });
+  },
+
   async refusals(port) {
     const { registry, env } = prepare();
     await run(exe, port, env, async (shell) => {
@@ -728,10 +844,20 @@ const scenarios = {
 };
 
 const names = process.argv.length > 3 ? process.argv.slice(3) : Object.keys(scenarios);
-const results = await Promise.allSettled(names.map((name, index) => scenarios[name](9380 + index)));
-for (const [index, name] of names.entries()) {
-  const { status, reason } = results[index];
-  console.log(`${name}: ${status === "fulfilled" ? "passed" : "FAILED"}`);
-  if (reason) console.error(reason);
+const waiting = names.map((name, index) => ({ name, port: 9380 + index }));
+let failed = false;
+// Not all at once: a dozen windows that start together take longer than a test waits for one.
+async function work() {
+  for (let next = waiting.shift(); next; next = waiting.shift()) {
+    try {
+      await scenarios[next.name](next.port);
+      console.log(`${next.name}: passed`);
+    } catch (error) {
+      failed = true;
+      console.log(`${next.name}: FAILED`);
+      console.error(error);
+    }
+  }
 }
-process.exit(results.some((r) => r.status === "rejected") ? 1 : 0);
+await Promise.all(Array.from({ length: Math.max(2, availableParallelism() >> 1) }, work));
+process.exit(failed ? 1 : 0);

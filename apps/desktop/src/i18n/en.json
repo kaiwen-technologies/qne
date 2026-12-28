@@ -166,7 +166,7 @@
   "profile": {
     "none": {
       "title": "Welcome to Qne",
-      "meaning": "Qne keeps your data on this computer, in an encrypted profile. Windows opens it for you, so you do not type anything in daily use. If Windows can no longer do that, for example after a problem with your Windows account, your recovery passphrase opens the data that is still on this computer. It does not replace a backup, and Qne cannot make one yet.",
+      "meaning": "Qne keeps your data on this computer, in an encrypted profile. Windows opens it for you, so you do not type anything in daily use. If Windows can no longer do that, for example after a problem with your Windows account, your recovery passphrase opens the data that is still on this computer. It does not replace a backup, which you can make in the settings.",
       "submit": "Create profile"
     },
     "locked": {
@@ -191,6 +191,35 @@
       "different": "The two passphrases are not the same.",
       "wrong": "This passphrase does not open the profile. Check upper and lower case and the keyboard language.",
       "failed": "This did not work. Nothing was lost. Start Qne again and try once more."
+    }
+  },
+  "backup": {
+    "make": "Back up",
+    "makeMeaning": "Writes your data, encrypted, into a new folder. Keep it on another disk. Restoring it needs your recovery passphrase. The backup holds what modules have stored. Modules themselves and settings such as the theme are not in it.",
+    "makeStart": "Back up now…",
+    "makeTitle": "Where should the backup go?",
+    "made": "The backup is complete: {{folder}}",
+    "restore": "Restore a backup",
+    "restoreMeaning": "Brings your data back from a folder that Qne made as a backup.",
+    "pick": "Choose a backup…",
+    "pickTitle": "Choose the folder of the backup",
+    "picked": "Chosen: {{name}}",
+    "passphrase": "Recovery passphrase of this backup",
+    "replaces": "Everything that is stored in Qne now is replaced by what is in the backup. From then on the passphrase of the backup is your recovery passphrase.",
+    "replace": "Replace my data",
+    "start": "Restore",
+    "busy": "One moment…",
+    "problems": {
+      "closed": "Your profile is not open, so there is nothing to back up.",
+      "open": "Close all modules first.",
+      "no-backup": "This folder holds no complete backup of Qne.",
+      "wrong": "The passphrase does not open this backup, or the backup is damaged. Nothing was changed.",
+      "newer": "A newer version of Qne made this backup. Update Qne first. Nothing was changed.",
+      "module": "The data in the backup does not fit an installed module. Update that module, or uninstall it, and try again. Nothing was changed.",
+      "unsettled": "First keep or undo the updates of your modules. Nothing was changed.",
+      "full": "There is not enough room.",
+      "failed": "This did not work. Start Qne again and try once more.",
+      "restart": "Your data was restored, but Qne could not finish. Close Qne and start it again."
     }
   }
 }

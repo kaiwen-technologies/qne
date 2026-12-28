@@ -1027,6 +1027,114 @@ impl PackageStore {
         Ok(number)
     }
 
+    /// What wrote the data of every module that has records, for a backup of the data. A module in
+    /// the middle of an operation is unknown.
+    pub fn data_states(&self) -> Result<BTreeMap<ModuleId, DataState>, StoreError> {
+        let mut states = BTreeMap::new();
+        for id in self.module_ids()? {
+            let state = match self.active(&id) {
+                Ok(Some(active)) => DataState::of(&active.current),
+                Ok(None) | Err(StoreError::Corrupted(_)) => self.data_state(&id)?,
+                Err(StoreError::RecoveryRequired(_)) => DataState {
+                    publisher: None,
+                    version: DataVersion::Unknown,
+                },
+                Err(error) => return Err(error),
+            };
+            states.insert(id, state);
+        }
+        Ok(states)
+    }
+
+    /// Whether [`Self::adopt_restored`] may follow for this data. The data of a module must not be
+    /// newer than the installed version. While the present data is `readable`, the user first
+    /// decides about every update; otherwise nobody could.
+    pub fn check_restored(
+        &self,
+        restored: &BTreeMap<ModuleId, DataState>,
+        readable: bool,
+    ) -> Result<(), StoreError> {
+        for id in self.module_ids()? {
+            let active = match self.active(&id) {
+                Ok(active) => active,
+                Err(StoreError::Corrupted(_) | StoreError::RecoveryRequired(_)) => None,
+                Err(error) => return Err(error),
+            };
+            self.deletion(&id)?;
+            let Some(active) = active else {
+                continue;
+            };
+            if readable && !active.confirmed {
+                return Err(StoreError::Unconfirmed);
+            }
+            let Some(data) = restored.get(&id) else {
+                continue;
+            };
+            let package = active.current.data_schema_version;
+            match (&data.publisher, &data.version) {
+                (_, DataVersion::Absent) => {}
+                (Some(publisher), _) if *publisher != active.current.publisher => {
+                    return Err(StoreError::PublisherChanged(publisher.clone()));
+                }
+                (_, DataVersion::Unknown) => return Err(StoreError::UnknownData),
+                (_, DataVersion::Known { schema, .. }) if *schema > package => {
+                    let data = *schema;
+                    return Err(StoreError::DataSchemaDowngrade { data, package });
+                }
+                (_, DataVersion::Known { .. }) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Brings the records in line after all module data was replaced by a backup. `restored` names
+    /// every module that has data now; no snapshot is left. An installed version takes its data
+    /// over as after an update, and that update can no longer be undone. A module in the middle of
+    /// an operation has to be installed again: the operation was about data that is gone. Repeat
+    /// this if the process ends before it returns.
+    pub fn adopt_restored(
+        &mut self,
+        restored: &BTreeMap<ModuleId, DataState>,
+    ) -> Result<(), StoreError> {
+        let mut ids: BTreeSet<ModuleId> = self.module_ids()?.into_iter().collect();
+        ids.extend(restored.keys().cloned());
+        for id in &ids {
+            check_usable(id)?;
+            fs::create_dir_all(self.module_dir(id))?;
+            if let Some(mark) = self.deletion(id)?
+                && mark.state != DeletionState::Complete
+            {
+                // It was about what is no longer there.
+                let state = DeletionState::Complete;
+                self.write_deletion(id, Deletion { state, ..mark })?;
+            }
+            fsutil::remove_file(&self.module_dir(id).join("snapshots.json"))?;
+            let (active, interrupted) = match self.active(id) {
+                Ok(active) => (active, false),
+                Err(StoreError::Corrupted(_)) => (None, false),
+                Err(StoreError::RecoveryRequired(_)) => (None, true),
+                Err(error) => return Err(error),
+            };
+            let Some(mut active) = active else {
+                self.set_data_state(id, &restored.get(id).cloned().unwrap_or_default())?;
+                if interrupted {
+                    // As after a damaged journal, which goes last here too.
+                    fsutil::write_atomic(&self.module_dir(id).join("active.json"), b"")?;
+                    fsutil::remove_file(&self.module_dir(id).join("journal.json"))?;
+                }
+                continue;
+            };
+            if !active.confirmed {
+                active.confirmed = true;
+                active.previous = None;
+                active.data_before = DataState::default();
+                self.write_record(id, "active.json", &active)?;
+                self.sweep(id, Some(&active));
+            }
+        }
+        Ok(())
+    }
+
     fn write_record(&self, id: &ModuleId, name: &str, value: &impl Serialize) -> io::Result<()> {
         let bytes = serde_json::to_vec(value)?;
         fsutil::write_atomic(&self.module_dir(id).join(name), &bytes)

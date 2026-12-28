@@ -15,14 +15,15 @@ use qne_core::{
     module_state::Health,
 };
 use qne_package_manager::{
-    Active, Authorized, Environment, Installed, Limits, MAX_CATALOG_BYTES, MAX_ROOT_BYTES,
-    PackageStore, Release, StoreError, Timestamp, TrustError, TrustStore, UnknownData,
-    permission_diff,
+    Active, Authorized, DataState, Environment, Installed, Limits, MAX_CATALOG_BYTES,
+    MAX_ROOT_BYTES, PackageStore, Release, StoreError, Timestamp, TrustError, TrustStore,
+    UnknownData, permission_diff,
 };
 use reqwest::Url;
 use tauri::State;
 
 use crate::{
+    backup::states,
     choices::{Choices, ENABLED},
     download::{Downloads, Failure, Small},
     modules::{Modules, Package},
@@ -56,7 +57,7 @@ const MAX_ROOTS: u64 = 8;
 /// Installed modules. Every command that changes one runs alone.
 pub struct Library(Result<Mutex<Option<Store>>, Error>);
 
-struct Store {
+pub struct Store {
     trust: TrustStore,
     packages: PackageStore,
     source: Source,
@@ -418,12 +419,12 @@ impl Library {
             modules.forget_closed(id);
             store.data.storage().settle();
         }
-        let result = action(store);
+        let result = store.adopt_restored().and_then(|()| action(store));
         store.publish(modules);
         result
     }
 
-    fn lock(&self) -> Result<MutexGuard<'_, Option<Store>>, Error> {
+    pub fn lock(&self) -> Result<MutexGuard<'_, Option<Store>>, Error> {
         let store = self.0.as_ref().map_err(|error| *error)?;
         // The store is made to be stopped anywhere, so a panic leaves it usable.
         Ok(store.lock().unwrap_or_else(PoisonError::into_inner))
@@ -453,7 +454,37 @@ impl Store {
         Ok(store)
     }
 
-    fn recover(&mut self) -> Result<(), Error> {
+    /// After a restore, whose data the records of the modules do not know yet. The process may have
+    /// ended in between.
+    fn adopt_restored(&mut self) -> Result<(), Error> {
+        let storage = self.data.storage();
+        if let Some(restored) = storage.restored().map_err(failed)? {
+            self.packages.adopt_restored(&states(&restored))?;
+            self.data.forget_markers().map_err(failed)?;
+            storage.forget_restored().map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the records are still about data that a restore has replaced.
+    pub fn is_behind(&self) -> bool {
+        !matches!(self.data.storage().restored(), Ok(None))
+    }
+
+    pub fn data_states(&self) -> Result<BTreeMap<ModuleId, DataState>, StoreError> {
+        self.packages.data_states()
+    }
+
+    pub fn check_restored(
+        &self,
+        data: &BTreeMap<ModuleId, DataState>,
+        readable: bool,
+    ) -> Result<(), StoreError> {
+        self.packages.check_restored(data, readable)
+    }
+
+    pub fn recover(&mut self) -> Result<(), Error> {
+        self.adopt_restored()?;
         for (id, error) in self.packages.recover(&mut self.data)?.failed {
             eprintln!("{id}: {error}");
         }
@@ -725,8 +756,12 @@ impl Store {
     }
 
     /// Lets exactly the healthy modules run that are enabled, with everything that they need.
-    fn publish(&mut self, modules: &Modules) {
+    pub fn publish(&mut self, modules: &Modules) {
         self.names.clear();
+        if self.is_behind() {
+            // An old version could run on newer data.
+            return modules.publish(BTreeMap::new());
+        }
         let mut runnable = BTreeMap::new();
         let health = self.packages.health(&self.trust).unwrap_or_default();
         for (id, _) in health.into_iter().filter(|(_, h)| *h == Health::Healthy) {
