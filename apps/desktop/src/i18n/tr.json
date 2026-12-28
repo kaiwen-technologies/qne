@@ -171,7 +171,7 @@
     },
     "locked": {
       "title": "Kurtarma parolanızı girin",
-      "meaning": "Windows profilinizi açamadı. Bu, örneğin Windows hesabı yeniden kurulunca olur. Verileriniz hâlâ burada. Başta seçtiğiniz parola onları açar.",
+      "meaning": "Windows profilinizi açamadı. Bu, örneğin Windows hesabı yeniden kurulunca olur. Verileriniz hâlâ burada. En son belirlediğiniz parola onları açar.",
       "submit": "Profili aç"
     },
     "unusable": {
@@ -190,7 +190,8 @@
       "too-short": "Parola en az {{count}} karakter olmalı.",
       "different": "İki parola aynı değil.",
       "wrong": "Bu parola profili açmıyor. Büyük-küçük harfleri ve klavye dilini kontrol edin.",
-      "failed": "Bu işe yaramadı. Hiçbir şey kaybolmadı. Qne'yi yeniden başlatıp bir daha deneyin."
+      "failed": "Bu işe yaramadı. Hiçbir şey kaybolmadı. Qne'yi yeniden başlatıp bir daha deneyin.",
+      "restart": "Bu işe yaramadı. Hiçbir şey kaybolmadı. Qne'yi yeniden başlatıp bir daha deneyin."
     }
   },
   "backup": {
@@ -220,6 +221,22 @@
       "full": "Yeterli yer yok.",
       "failed": "Bu işe yaramadı. Qne'yi yeniden başlatıp bir daha deneyin.",
       "restart": "Verileriniz geri yüklendi ama Qne işi bitiremedi. Qne'yi kapatıp yeniden başlatın."
+    }
+  },
+  "passphrase": {
+    "title": "Kurtarma parolası",
+    "meaning": "Windows verilerinizi açamadığında kullanacağınız parolayı buradan değiştirebilirsiniz. Daha önce aldığınız yedekler eski parolayla kalır; o yedekleri sakladığınız sürece eski parolayı da atmayın. Eski parolayı bilen ve elinde böyle bir yedek olan biri, değişiklikten sonra da verilerinizi okuyabilir.",
+    "current": "Şimdiki parola",
+    "next": "Yeni parola",
+    "repeat": "Yeni parola, bir kez daha",
+    "submit": "Parolayı değiştir",
+    "done": "Parola değişti. Yenisini bir yere yazın ve güvenli bir yerde saklayın.",
+    "problems": {
+      "too-short": "Yeni parola en az {{count}} karakter olmalı.",
+      "different": "İki yeni parola aynı değil.",
+      "wrong": "Şimdiki parola doğru değil. Hiçbir şey değişmedi.",
+      "restart": "Qne işi bitiremedi. Qne'yi kapatıp yeniden başlatın ve parolayı bir kez daha değiştirin. Şu anda ya eski ya da yeni parola geçerli; bu işlem başarılı olana kadar ikisini de saklayın.",
+      "failed": "Bu işe yaramadı. Eski parola hâlâ geçerli."
     }
   }
 }

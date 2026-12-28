@@ -49,6 +49,15 @@ pub fn recover_profile(
     library.when_opened(&modules, || storage.recover(&passphrase))
 }
 
+#[tauri::command(async)]
+pub fn change_passphrase(
+    storage: Managed<'_, Arc<Storage>>,
+    current: String,
+    new: String,
+) -> Result<(), Refusal> {
+    storage.change_passphrase(&current, &new)
+}
+
 /// A call of `qne.storage`.
 #[derive(Debug, PartialEq)]
 pub enum Call {
@@ -115,6 +124,8 @@ pub enum Status {
 pub enum Refusal {
     TooShort,
     Wrong,
+    /// The new passphrase counts only after the next start.
+    Restart,
     Failed,
 }
 
@@ -167,8 +178,15 @@ fn replace(
     }
 }
 
+fn long_enough(passphrase: &str) -> Result<(), Refusal> {
+    if passphrase.chars().count() < MIN_PASSPHRASE {
+        return Err(Refusal::TooShort);
+    }
+    Ok(())
+}
+
 fn opened(profile: Profile) -> Result<State, qne_storage::Error> {
-    // The passphrase stays the same. Without this, losing Windows' key would lose the data. If it
+    // Without this, losing Windows' key would lose the data. If it
     // fails, for example on a full disk, the data can still be used, and the next start tries again.
     let repaired = profile.recovery_intact().and_then(|intact| {
         if intact {
@@ -228,9 +246,7 @@ impl Storage {
 
     /// Makes the profile. The passphrase is the only way to the data without this Windows account.
     pub fn create(&self, passphrase: &str) -> Result<(), Refusal> {
-        if passphrase.chars().count() < MIN_PASSPHRASE {
-            return Err(Refusal::TooShort);
-        }
+        long_enough(passphrase)?;
         self.enter(Status::None, || {
             match Profile::create(&self.directory, passphrase, &schemas()) {
                 // It exists, and opening finishes it.
@@ -246,6 +262,24 @@ impl Storage {
         self.enter(Status::Locked, || {
             Profile::recover(&self.directory, passphrase, &schemas())
         })
+    }
+
+    /// The current one is asked for, so that nobody who finds the computer open can take the way
+    /// to the data from its owner.
+    pub fn change_passphrase(&self, current: &str, new: &str) -> Result<(), Refusal> {
+        long_enough(new)?;
+        // Closing and restoring wait until it is done.
+        let _call = self.calls.read().unwrap_or_else(PoisonError::into_inner);
+        let profile = self.profile().ok_or(Refusal::Failed)?;
+        profile
+            .change_passphrase(current, new)
+            .map_err(|error| match error {
+                qne_storage::Error::PublicationPending => {
+                    eprintln!("profile: a change of the passphrase waits for the next start");
+                    Refusal::Restart
+                }
+                error => error.into(),
+            })
     }
 
     fn enter(
@@ -265,7 +299,7 @@ impl Storage {
 
     /// Before Qne ends, so that nothing is cut off in the middle.
     pub fn close(&self) {
-        self.settle();
+        let _nobody = self.calls.write().unwrap_or_else(PoisonError::into_inner);
         let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
         if let State::Open { workers, .. } = mem::replace(&mut *state, State::Unusable)
             && !workers.stop(GRACE)
@@ -636,6 +670,28 @@ mod tests {
         assert_eq!(unusable.status(), Status::Unusable);
         assert_eq!(unusable.create(PASSPHRASE), Err(Refusal::Failed));
         assert!(live.join("qne.db").exists());
+    }
+
+    #[test]
+    fn the_passphrase_changes_only_with_the_current_one() {
+        let root = tempfile::tempdir().unwrap();
+        let new = "chosen some time later";
+        let folder = root.path().join("profile");
+        let closed = Storage::open(folder.clone());
+        assert_eq!(
+            closed.change_passphrase(PASSPHRASE, new),
+            Err(Refusal::Failed)
+        );
+        let storage = storage(root.path());
+        let change = |current, new| storage.change_passphrase(current, new);
+        assert_eq!(change(PASSPHRASE, "elevenchars"), Err(Refusal::TooShort));
+        assert_eq!(change(new, new), Err(Refusal::Wrong));
+        change(PASSPHRASE, new).unwrap();
+        storage.close();
+        lose_windows_key(root.path());
+        let locked = Storage::open(folder);
+        assert_eq!(locked.recover(PASSPHRASE), Err(Refusal::Wrong));
+        locked.recover(new).unwrap();
     }
 
     fn any(_: &Backup) -> Result<(), backup::Error> {

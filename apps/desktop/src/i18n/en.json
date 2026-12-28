@@ -171,7 +171,7 @@
     },
     "locked": {
       "title": "Enter your recovery passphrase",
-      "meaning": "Windows could not open your profile. This happens, for example, when the Windows account was set up again. Your data is still here. The passphrase that you chose at the beginning opens it.",
+      "meaning": "Windows could not open your profile. This happens, for example, when the Windows account was set up again. Your data is still here. The passphrase that you set last opens it.",
       "submit": "Open profile"
     },
     "unusable": {
@@ -190,7 +190,8 @@
       "too-short": "The passphrase needs at least {{count}} characters.",
       "different": "The two passphrases are not the same.",
       "wrong": "This passphrase does not open the profile. Check upper and lower case and the keyboard language.",
-      "failed": "This did not work. Nothing was lost. Start Qne again and try once more."
+      "failed": "This did not work. Nothing was lost. Start Qne again and try once more.",
+      "restart": "This did not work. Nothing was lost. Start Qne again and try once more."
     }
   },
   "backup": {
@@ -220,6 +221,22 @@
       "full": "There is not enough room.",
       "failed": "This did not work. Start Qne again and try once more.",
       "restart": "Your data was restored, but Qne could not finish. Close Qne and start it again."
+    }
+  },
+  "passphrase": {
+    "title": "Recovery passphrase",
+    "meaning": "Set another passphrase for opening your data if Windows no longer can. Backups that you have already made keep the old one, so do not throw it away while you keep them. Whoever knows the old passphrase and has such a backup can still read your data, also after the change.",
+    "current": "Current passphrase",
+    "next": "New passphrase",
+    "repeat": "The new passphrase again",
+    "submit": "Change passphrase",
+    "done": "The passphrase was changed. Write the new one down and keep it in a safe place.",
+    "problems": {
+      "too-short": "The new passphrase needs at least {{count}} characters.",
+      "different": "The two new passphrases are not the same.",
+      "wrong": "The current passphrase is not right. Nothing was changed.",
+      "restart": "Qne could not finish. Close Qne, start it again, and change the passphrase once more. Either the old or the new one counts now, so keep both until that has worked.",
+      "failed": "This did not work. The old passphrase still counts."
     }
   }
 }

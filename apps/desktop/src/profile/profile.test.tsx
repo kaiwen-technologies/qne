@@ -24,7 +24,7 @@ beforeEach(async () => {
     if (command === "list_modules") return { store: false, catalog: null, modules: [] };
     if (command === "app_info") return { version: "0.0.0" };
     if (command === "pick_backup") return "Qne backup 1";
-    if (!/_profile$|back_?up/.test(command)) return;
+    if (!/_profile$|back_?up|passphrase/.test(command)) return;
     calls.push([command, args]);
     await wait;
     if (refuse) throw refuse;
@@ -155,4 +155,31 @@ test("the settings make a backup, and say what restoring one replaces", async ()
   expect(replace).toHaveAccessibleDescription(/is replaced by/);
   await submit("Replace my data");
   expect(await screen.findByRole("heading", { name: "Home" })).toBeVisible();
+});
+
+test("the passphrase is changed in the settings", async () => {
+  start("open");
+  await submit("Settings");
+  const type = (label: string, text: string) => userEvent.type(screen.getByLabelText(label), text);
+  const fails = async (text: string, field: string) => {
+    await submit("Change passphrase");
+    expect(await screen.findByRole("alert")).toHaveTextContent(text);
+    expect(screen.getByLabelText(field)).toHaveFocus();
+    expect(screen.getByLabelText(field)).toBeInvalid();
+  };
+  await type("Current passphrase", "the old one");
+  await type("New passphrase", "too short");
+  await fails("at least 12", "New passphrase");
+  await type("New passphrase", " no more");
+  await fails("not the same", "The new passphrase again");
+  expect(calls).toEqual([]);
+  await type("The new passphrase again", "too short no more");
+  refuse = "wrong";
+  await fails("Nothing was changed", "Current passphrase");
+  refuse = undefined;
+  await submit("Change passphrase");
+  expect(await screen.findByText(/The passphrase was changed/)).toBeVisible();
+  const change = { current: "the old one", new: "too short no more" };
+  expect(calls.at(-1)).toEqual(["change_passphrase", change]);
+  expect(screen.getByLabelText("Current passphrase")).toHaveValue("");
 });

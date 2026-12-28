@@ -118,6 +118,7 @@ fn main() {
             storage::profile_status,
             storage::create_profile,
             storage::recover_profile,
+            storage::change_passphrase,
             backup::back_up,
             backup::pick_backup,
             backup::restore_backup

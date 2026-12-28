@@ -25,6 +25,7 @@
     "allow-profile-status",
     "allow-create-profile",
     "allow-recover-profile",
+    "allow-change-passphrase",
     "allow-back-up",
     "allow-pick-backup",
     "allow-restore-backup"

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { LANGUAGES, type Language } from "./i18n";
 import type { Preferences } from "./preferences";
 import { MakeBackup, RestoreBackup } from "./profile/backup";
+import { ChangePassphrase } from "./profile/change-passphrase";
 import { THEMES, type Theme } from "./theme/theme";
 
 interface Props {
@@ -39,6 +40,7 @@ export function Settings({ theme, onChange, onClose }: Props) {
         {t("settings.title")}
       </h1>
       <Appearance theme={theme} onChange={onChange} />
+      <ChangePassphrase />
       <MakeBackup />
       <RestoreBackup replaces onDone={onClose} />
       {version !== undefined && (

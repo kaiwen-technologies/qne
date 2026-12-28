@@ -53,7 +53,8 @@ pub(super) fn reach(step: &str) {
     }
 }
 
-/// Restores if there is a backup beside the profile, and otherwise opens or creates it.
+/// Restores if there is a backup beside the profile, changes the passphrase if it is to stop at a
+/// step of that, and otherwise opens or creates it.
 #[test]
 #[ignore = "helper process for the crash tests"]
 fn worker() {
@@ -70,7 +71,10 @@ fn worker() {
             .activate()
             .unwrap();
     } else if dir.join("CURRENT").exists() {
-        Profile::open(&dir, SCHEMA).unwrap();
+        let profile = Profile::open(&dir, SCHEMA).unwrap();
+        if env::var(STEP_ENV).is_ok_and(|step| step.starts_with("passphrase-")) {
+            profile.change_passphrase(PASSPHRASE, "changed").unwrap();
+        }
     } else {
         Profile::create(&dir, PASSPHRASE, SCHEMA).unwrap();
     }
@@ -277,4 +281,41 @@ fn a_restore_that_cannot_be_undone_says_it_is_pending() {
     held.borrow_mut().take();
     fs::remove_dir(blocker).unwrap();
     assert_eq!(entries(&Profile::open(&dir, SCHEMA).unwrap()), 1);
+}
+
+fn lose_windows_key(dir: &Path) {
+    let live = dir.join(fs::read_to_string(dir.join("CURRENT")).unwrap());
+    fs::remove_file(live.join("key.dpapi")).unwrap();
+}
+
+#[test]
+fn a_killed_passphrase_change_always_leaves_one_that_opens() {
+    for step in ["passphrase-recorded", "passphrase-temporary"] {
+        // Windows' key survives, or is lost at the same time.
+        for lost in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("profile");
+            drop(Profile::create(&dir, PASSPHRASE, SCHEMA).unwrap());
+            kill_at(root.path(), step);
+
+            // Without Windows the user can only have typed the old one, which goes on to count.
+            let (right, wrong) = if lost {
+                lose_windows_key(&dir);
+                let profile = Profile::recover(&dir, PASSPHRASE, SCHEMA).unwrap();
+                assert!(profile.recovery_intact().unwrap(), "{step}");
+                (PASSPHRASE, "changed")
+            } else {
+                let profile = Profile::open(&dir, SCHEMA).unwrap();
+                assert!(!profile.recovery_intact().unwrap(), "{step}");
+                profile.repair_recovery().unwrap();
+                ("changed", PASSPHRASE)
+            };
+            lose_windows_key(&dir);
+            assert!(matches!(
+                Profile::recover(&dir, wrong, SCHEMA),
+                Err(Error::RecoveryFailed)
+            ));
+            Profile::recover(&dir, right, SCHEMA).unwrap();
+        }
+    }
 }
