@@ -23,6 +23,7 @@ fn main() {
         "profile_status",
         "create_profile",
         "recover_profile",
+        "change_passphrase",
         "back_up",
         "pick_backup",
         "restore_backup",

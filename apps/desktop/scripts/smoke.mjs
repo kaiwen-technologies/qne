@@ -15,6 +15,7 @@ let chosen;
 const dataDirectory = temporaryDirectory("data");
 
 const PASSPHRASE = "beş ilgisiz kelime";
+const CHANGED = "sonradan seçilen parola";
 const status = "window.__TAURI_INTERNALS__.invoke('profile_status')";
 /** In any language, because the first start follows Windows. */
 const labels = "[...document.querySelectorAll('label')].map((label) => label.textContent)";
@@ -82,6 +83,21 @@ async function check({ send, evaluate }, app) {
   const file = readFileSync(join(dataDirectory, "preferences.json"), "utf8");
   assert.deepEqual(JSON.parse(file), chosen);
 
+  const [current, ...next] = (await evaluate(labels)).slice(2, 5);
+  await evaluate(fill(current, "something else"));
+  for (const label of next) await evaluate(fill(label, CHANGED));
+  await evaluate(submit);
+  await until("the refusal with the focus where it can be corrected", () =>
+    evaluate(`!!document.querySelector("[role=alert]") &&
+      document.activeElement.name === "current"`),
+  );
+  await evaluate(fill(current, PASSPHRASE));
+  await evaluate(submit);
+  await until("the changed passphrase", () =>
+    evaluate(`!document.querySelector("dialog") &&
+      [...document.querySelectorAll("[role=status]")].some((line) => line.textContent)`),
+  );
+
   await checkSecondStart(app);
 
   const url = `http://127.0.0.1:${canary.address().port}/`;
@@ -125,11 +141,12 @@ async function makeProfile(evaluate) {
 async function checkRecovery({ evaluate }) {
   assert.equal(await evaluate(status), "locked");
   const [label] = await evaluate(labels);
-  await evaluate(fill(label, "something else"));
+  // No longer the right one.
+  await evaluate(fill(label, PASSPHRASE));
   await evaluate(submit);
   await until("the refusal", () => evaluate("!!document.querySelector('[role=alert]')"));
   assert.equal(await evaluate(status), "locked");
-  await evaluate(fill(label, PASSPHRASE));
+  await evaluate(fill(label, CHANGED));
   await evaluate(submit);
   await until("the profile is open", async () => (await evaluate(status)) === "open");
   assert.ok(existsSync(join(liveProfile(dataDirectory), "key.dpapi")), "Windows has a key again");

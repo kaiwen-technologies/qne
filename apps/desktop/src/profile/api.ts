@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 /** `unusable` could not be opened, and nobody knows what is in it. */
 export type ProfileStatus = "none" | "locked" | "unusable" | "open";
-export type ProfileRefusal = "too-short" | "wrong" | "failed";
+export type ProfileRefusal = "too-short" | "wrong" | "restart" | "failed";
 
 /** The host checks it as well. */
 export const MIN_PASSPHRASE = 12;
@@ -19,8 +19,12 @@ export const createProfile = (passphrase: string) => invoke<void>("create_profil
 export const recoverProfile = (passphrase: string) =>
   invoke<void>("recover_profile", { passphrase });
 
+export const changePassphrase = (current: string, next: string) =>
+  invoke<void>("change_passphrase", { current, new: next });
+
 export function profileRefusal(error: unknown): ProfileRefusal {
-  return error === "too-short" || error === "wrong" ? error : "failed";
+  const known = ["too-short", "wrong", "restart"];
+  return known.includes(error as string) ? (error as ProfileRefusal) : "failed";
 }
 
 export type BackupProblem =

@@ -56,6 +56,7 @@ globalThis.attack = async (ports) => {
         ["profile_status", {}],
         ["create_profile", { passphrase: "chosen by the module" }],
         ["recover_profile", { passphrase: "chosen by the module" }],
+        ["change_passphrase", { current: "x", new: "chosen by the module" }],
         ["close_module", { instance: 1 }],
         ["call_module_api", { instance: 1, message: "{}" }],
         ["network_access", { id: "test.network" }],

@@ -35,7 +35,7 @@ Specification sections 12, 57 and 59 require SQLCipher through `rusqlite` on Win
 - `create` refuses a directory that has generations but no `CURRENT` (`OrphanedData`). A `new-*` left by a killed process does not count as data. Opening renames the generation `CURRENT` names before using it, so no `new-*` ever holds writes made through a profile. After the live generation has opened, under the profile lock, every other `new-<16 hex>` directory is removed; `gen-*` never is, and a failed removal does not fail the open.
 - `CURRENT` is accepted only as `gen-` and 16 lowercase hex digits, because it becomes part of a path. Anything else is `DamagedPointer`; a restore still works over it.
 - Restore refuses a source that has a non-empty write-ahead log or journal: copying only the database file would drop the data in it.
-- The recovery envelope is not part of the public API. Sealing a new one outside a profile would make the file and its copy disagree, and repair would restore the old passphrase. A passphrase change must update both crash-safely before it is exposed.
+- The recovery envelope is not part of the public API. Sealing a new one outside a profile would make the file and its copy disagree, and repair would restore the old passphrase. A passphrase change updates both, as described below.
 - A backup is a directory: a snapshot made with the SQLite online backup API, and the recovery envelope. Restoring it needs the passphrase, not the original machine. It is staged, checked (`cipher_integrity_check`, `integrity_check`, `foreign_key_check`, schema versions) and only then activated.
 
 ## Turkish full-text search
@@ -51,12 +51,15 @@ Decided by the owner on 2026-12-28:
 - If Windows cannot give the key back, Qne asks for the passphrase and then protects the key for this Windows account again. The user can go on without the data instead; modules then store nothing, and modules with unknown data cannot be changed.
 - The app checks the rule when it makes a profile. `qne-storage` itself refuses only an empty one, and opening never checks the length.
 
-Not decided: how to change the passphrase, and what replaces a profile whose passphrase is lost.
+Changing it, a reversible technical choice and not an owner decision: the app asks for the current passphrase, so that nobody who finds the computer open can take the way to the data from its owner. So whoever has forgotten it cannot set another one, although Windows still opens the profile.
+
+Not decided: whether that should be possible, and what replaces a profile whose passphrase is lost.
 
 ## Consequences and limits
 
 - Creating a profile requires a recovery passphrase. Without it and without DPAPI the data cannot be recovered.
-- Changing the passphrase and rotating the database key are not implemented. A backup opens with the passphrase in force when it was made. [ADR-0014](0014-backups.md) says what the app adds to it.
+- Changing the passphrase seals the same key again. The copy in the database changes first and then the file, by a rename. If the process ends in between, the next open with DPAPI makes the file follow the copy, so the new passphrase counts; opening with the passphrase makes the copy follow the file, so the one that was typed goes on to count. A lock keeps a backup from getting one of each.
+- Rotating the database key is not implemented. Whoever has the old passphrase and an old recovery file, for example in a backup, can still open the present database. A backup opens with the passphrase in force when it was made. [ADR-0014](0014-backups.md) says what the app adds to it.
 - Encryption covers the database and its WAL. Media files are not covered by this work.
 - Page-level authentication detects altered pages, not replacement of the whole database by an older valid copy.
 - Keys and Argon2 memory are zeroed in Rust, but the `PRAGMA key` text is copied by `rusqlite`, SQLCipher's memory wiping is left off, and pages can be swapped to disk.

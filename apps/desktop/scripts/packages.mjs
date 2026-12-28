@@ -96,7 +96,10 @@ function drive(shell, port) {
     await until(`the button ${name}`, () => shell.evaluate(`${button(name)}?.disabled === false`));
     await shell.evaluate(`void ${button(name)}.click()`);
   };
-  const text = (role) => shell.evaluate(`document.querySelector("[role=${role}]")?.textContent`);
+  // A page can have several places for messages.
+  const text = (role) =>
+    shell.evaluate(`[...document.querySelectorAll("[role=${role}]")]
+      .map((message) => message.textContent).join("\\n") || null`);
   /** Presses a button and waits for the message about the result. */
   const act = async (name, role, expected) => {
     await press(name);

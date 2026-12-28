@@ -24,6 +24,7 @@ use std::{
     fs::{self, File, TryLockError},
     io::{ErrorKind, Write as _},
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
     thread,
     time::Duration,
 };
@@ -74,6 +75,8 @@ pub struct Profile {
     /// For the copies in backups.
     key: DatabaseKey,
     generation: PathBuf,
+    /// Held while the recovery file and its copy in the database may differ, and by whoever reads both.
+    recovery: Mutex<()>,
     // Declared last so the database closes before the lock is released.
     _lock: File,
 }
@@ -101,6 +104,7 @@ impl Profile {
             database,
             key,
             generation,
+            recovery: Mutex::new(()),
             _lock: lock,
         })
     }
@@ -141,25 +145,35 @@ impl Profile {
             database,
             key,
             generation,
+            recovery: Mutex::new(()),
             _lock: lock,
         })
     }
 
     /// Opens with the recovery passphrase and protects the key for this Windows user again.
+    ///
+    /// The recovery file that `passphrase` opened counts from then on. If a change of the
+    /// passphrase was interrupted, the user may never have heard that it took effect.
     pub fn recover(dir: &Path, passphrase: &str, schemas: &[Schema]) -> Result<Self, Error> {
         let (lock, generation) = lock_existing(dir)?;
-        let (key, _) = open_envelope(&generation, passphrase)?;
+        let (key, envelope) = open_envelope(&generation, passphrase)?;
         let database = Database::open(&generation.join(DATABASE), &key, &with_profile(schemas))?;
-        let temporary = generation.join("key.dpapi.new");
-        write_durably(&temporary, &dpapi::protect(key.as_bytes())?)?;
-        rename(&temporary, &generation.join(OS_KEY))?;
-        remove_unfinished(dir, &generation);
-        Ok(Self {
+        let profile = Self {
             database,
             key,
             generation,
+            recovery: Mutex::new(()),
             _lock: lock,
-        })
+        };
+        // Before Windows has the key again: opened with that, the copy would replace the file.
+        if profile.envelope_copy()? != envelope {
+            profile.set_envelope_copy(envelope)?;
+        }
+        let temporary = profile.generation.join("key.dpapi.new");
+        write_durably(&temporary, &dpapi::protect(profile.key.as_bytes())?)?;
+        rename(&temporary, &profile.generation.join(OS_KEY))?;
+        remove_unfinished(dir, &profile.generation);
+        Ok(profile)
     }
 
     pub fn database(&self) -> &Database {
@@ -172,12 +186,59 @@ impl Profile {
         Ok(self.intact_envelope()?.is_some())
     }
 
-    /// Rewrites `key.recovery` from the copy in the database. The passphrase stays the same.
+    /// Rewrites `key.recovery` from the copy in the database. The passphrase stays the same, or
+    /// becomes the new one if a change was interrupted.
     pub fn repair_recovery(&self) -> Result<(), Error> {
+        let _alone = self.recovery();
+        self.write_recovery(&self.envelope_copy()?)
+    }
+
+    /// Lets `new` instead of `current` open the data without this Windows account. Backups and
+    /// replaced generations keep the passphrase that they have, and the key stays the same.
+    ///
+    /// The copy in the database decides, so it changes first. A process that ends before the file
+    /// follows leaves a file that [`Profile::repair_recovery`] brings in line. If [`Profile::recover`]
+    /// is needed before that, `current` opens the file and goes on to count.
+    /// [`Error::PublicationPending`] says the same without a crash. On any
+    /// other error nothing has changed.
+    pub fn change_passphrase(&self, current: &str, new: &str) -> Result<(), Error> {
+        let _alone = self.recovery();
+        let before = self.envelope_copy()?;
+        RecoveryEnvelope::from_bytes(&before)?.open(current)?;
+        let after = RecoveryEnvelope::seal(&self.key, new)?.to_bytes()?;
+        self.set_envelope_copy(after.clone())?;
+        reach("passphrase-recorded");
+        self.write_recovery(&after).map_err(|error| {
+            // Without this a failed call would take effect later.
+            match self.set_envelope_copy(before) {
+                Ok(()) => error,
+                Err(_) => Error::PublicationPending,
+            }
+        })
+    }
+
+    fn recovery(&self) -> MutexGuard<'_, ()> {
+        self.recovery.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write_recovery(&self, envelope: &[u8]) -> Result<(), Error> {
         let temporary = self.generation.join("key.recovery.new");
-        write_durably(&temporary, &self.envelope_copy()?)?;
-        rename(&temporary, &self.generation.join(RECOVERY))?;
-        Ok(())
+        let written = write_durably(&temporary, envelope).and_then(|()| {
+            reach("passphrase-temporary");
+            rename(&temporary, &self.generation.join(RECOVERY))
+        });
+        if written.is_err() {
+            // It may belong to a passphrase that does not count.
+            let _ = fs::remove_file(&temporary);
+        }
+        written
+    }
+
+    fn set_envelope_copy(&self, envelope: Vec<u8>) -> Result<(), Error> {
+        self.database.write(move |tx| {
+            tx.execute("UPDATE recovery_envelope SET envelope = ?1", [envelope])?;
+            Ok(())
+        })
     }
 
     /// Writes a backup into a new directory: an encrypted snapshot and the recovery envelope.
@@ -195,6 +256,8 @@ impl Profile {
         destination: &Path,
         change: impl FnOnce(&Transaction<'_>) -> Result<(), E>,
     ) -> Result<(), E> {
+        // Both parts of a backup need the same passphrase.
+        let _alone = self.recovery();
         let envelope = self.intact_envelope()?.ok_or(Error::RecoveryDamaged)?;
         fs::create_dir(destination).map_err(Error::from)?;
         let written = self.write_backup(destination, &envelope, change);

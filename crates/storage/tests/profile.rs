@@ -494,3 +494,49 @@ fn a_change_for_the_backup_reaches_only_the_copy_and_a_failed_one_leaves_nothing
     let staged = Profile::stage_restore(&dir, &backup, PASSPHRASE, &[SCHEMA]).unwrap();
     assert_eq!(staged.read(count).unwrap(), 1);
 }
+
+#[test]
+fn only_the_new_passphrase_opens_after_a_change_and_old_backups_keep_theirs() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    let profile = Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap();
+    book(&profile);
+    let (old, new) = (root.path().join("old"), root.path().join("new"));
+    profile.backup(&old).unwrap();
+    let file = live_generation(&dir).join("key.recovery");
+    let before = fs::read(&file).unwrap();
+
+    assert!(matches!(
+        profile.change_passphrase("something else", "changed"),
+        Err(Error::RecoveryFailed)
+    ));
+    assert!(matches!(
+        profile.change_passphrase(PASSPHRASE, ""),
+        Err(Error::EmptyPassphrase)
+    ));
+    // The file cannot be replaced, so the copy in the database goes back as well.
+    let blocker = live_generation(&dir).join("key.recovery.new");
+    fs::create_dir(&blocker).unwrap();
+    assert!(profile.change_passphrase(PASSPHRASE, "changed").is_err());
+    fs::remove_dir(&blocker).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), before);
+    assert!(profile.recovery_intact().unwrap());
+
+    profile.change_passphrase(PASSPHRASE, "changed").unwrap();
+    assert!(profile.recovery_intact().unwrap());
+    profile.backup(&new).unwrap();
+    drop(profile);
+    fs::remove_file(live_generation(&dir).join("key.dpapi")).unwrap();
+    assert!(matches!(
+        Profile::recover(&dir, PASSPHRASE, &[SCHEMA]),
+        Err(Error::RecoveryFailed)
+    ));
+    let profile = Profile::recover(&dir, "changed", &[SCHEMA]).unwrap();
+    assert_eq!(totals(&profile), (1, 1));
+    drop(profile);
+    for (backup, right, wrong) in [(&old, PASSPHRASE, "changed"), (&new, "changed", PASSPHRASE)] {
+        let stage = |passphrase| Profile::stage_restore(&dir, backup, passphrase, &[SCHEMA]);
+        assert!(matches!(stage(wrong), Err(Error::RecoveryFailed)));
+        stage(right).unwrap();
+    }
+}
