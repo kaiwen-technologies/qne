@@ -218,7 +218,12 @@ pub fn uninstall_module(
         // First, because a refusal must not take the user's way back.
         store.packages.ensure_unused(&id)?;
         store.confirm(&id)?;
-        Ok(store.packages.uninstall(&id, &mut store.data)?)
+        store.packages.uninstall(&id, &mut store.data)?;
+        // The module is gone, so this is no reason to say that it failed.
+        if let Err(error) = store.data.forget_work_without_data(&id) {
+            eprintln!("modules: work of {id} could not be removed: {error}");
+        }
+        Ok(())
     })
 }
 
@@ -290,6 +295,7 @@ impl Library {
                 eprintln!("modules: what was interrupted could not be finished");
             }
             store.publish(modules);
+            store.data.storage().wake();
         }
         Ok(())
     }
@@ -421,6 +427,8 @@ impl Library {
         }
         let result = store.adopt_restored().and_then(|()| action(store));
         store.publish(modules);
+        // Work that waited for a module to run again.
+        store.data.storage().wake();
         result
     }
 

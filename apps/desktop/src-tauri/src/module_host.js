@@ -54,6 +54,14 @@ if (location.hostname.startsWith("qne-module.")) {
     await call("storage.write", { changes: Object.fromEntries(texts) });
   };
 
+  /** A date or milliseconds since 1970, as a whole number. */
+  const time = (at) => {
+    if (at === undefined) return null;
+    const milliseconds = Math.floor(Number(at));
+    if (!Number.isSafeInteger(milliseconds)) throw failure("invalid");
+    return milliseconds;
+  };
+
   const apply = (next) => {
     context = Object.freeze({ theme: next.theme, language: next.language });
     const root = document.documentElement;
@@ -135,6 +143,39 @@ if (location.hostname.startsWith("qne-module.")) {
           more = page.more;
         }
       },
+    }),
+    /** Shown by Qne, now or later, also when the module is closed. */
+    notifications: Object.freeze({
+      show: async ({ title, body = "", at, key }) => {
+        await call("notifications.show", {
+          title: String(title).toWellFormed(),
+          body: String(body).toWellFormed(),
+          at: time(at),
+          key: key === undefined ? null : String(key).toWellFormed(),
+        });
+      },
+      cancel: (key) => call("notifications.cancel", { key: String(key).toWellFormed() }),
+    }),
+    /** Work that Qne does, also when the module is closed. */
+    jobs: Object.freeze({
+      async fetch(url, { key, headers = {}, at } = {}) {
+        let named;
+        try {
+          named = Object.fromEntries(new Headers(headers));
+        } catch {
+          throw failure("invalid");
+        }
+        await call("jobs.fetch", {
+          url: String(url).toWellFormed(),
+          key: String(key).toWellFormed(),
+          headers: named,
+          at: time(at),
+        });
+      },
+      async state(key) {
+        return (await call("jobs.state", { key: String(key).toWellFormed() })) ?? undefined;
+      },
+      cancel: (key) => call("jobs.cancel", { key: String(key).toWellFormed() }),
     }),
     clipboard: Object.freeze({
       async writeText(text) {

@@ -53,6 +53,8 @@ test("the interface has exactly what the types say", () => {
     onContext: "function",
     fetch: "function",
     storage: "object",
+    notifications: "object",
+    jobs: "object",
     clipboard: "object",
   };
   const storage: Record<keyof Qne["storage"], string> = {
@@ -63,15 +65,25 @@ test("the interface has exactly what the types say", () => {
     entries: "function",
   };
   const clipboard: Record<keyof Qne["clipboard"], string> = { writeText: "function" };
+  const notifications: Record<keyof Qne["notifications"], string> = {
+    show: "function",
+    cancel: "function",
+  };
+  const jobs: Record<keyof Qne["jobs"], string> = {
+    fetch: "function",
+    state: "function",
+    cancel: "function",
+  };
   const kinds = (value: object) =>
     Object.fromEntries(Object.entries(value).map(([name, member]) => [name, typeof member]));
   expect(kinds(qne)).toEqual(names);
   expect(kinds(qne.clipboard)).toEqual(clipboard);
   expect(kinds(qne.storage)).toEqual(storage);
+  expect(kinds(qne.notifications)).toEqual(notifications);
+  expect(kinds(qne.jobs)).toEqual(jobs);
   expect(qne.ready).toBeInstanceOf(Promise);
-  expect(
-    Object.isFrozen(qne) && Object.isFrozen(qne.storage) && Object.isFrozen(qne.clipboard),
-  ).toBe(true);
+  const { storage: s, notifications: n, jobs: j, clipboard: c } = qne;
+  expect([qne, s, n, j, c].every(Object.isFrozen)).toBe(true);
 });
 
 test("the types name every error that the host and the script can give", () => {
@@ -98,6 +110,36 @@ test("the types name every error that the host and the script can give", () => {
   ].map((match) => match[1]);
   const codes = new Set(given.filter((code) => !others.includes(code ?? "")));
   expect([...codes].sort()).toEqual(Object.keys(known).sort());
+});
+
+test("work for later is sent with a time in milliseconds", async () => {
+  const { qne, sent, connect, answer } = open();
+  connect();
+  const at = new Date(5000);
+  const results = [
+    qne.notifications.show({ title: "a", at, key: "k" }),
+    qne.notifications.show({ title: "a", body: "b", at: 7.9 }),
+    qne.jobs.fetch("https://a.com/", { key: "k", headers: { Accept: "x" } }),
+    qne.jobs.state("k"),
+  ];
+  await vi.waitFor(() => expect(sent).toHaveLength(4));
+  const args = sent.map((call) => [call.name, call.args]);
+  expect(args).toEqual(
+    expect.arrayContaining([
+      ["notifications.show", { title: "a", body: "", at: 5000, key: "k" }],
+      ["notifications.show", { title: "a", body: "b", at: 7, key: null }],
+      ["jobs.fetch", { url: "https://a.com/", key: "k", headers: { accept: "x" }, at: null }],
+      ["jobs.state", { key: "k" }],
+    ]),
+  );
+  for (const { id } of sent) answer({ id, result: null });
+  expect(await Promise.all(results)).toEqual([undefined, undefined, undefined, undefined]);
+  for (const bad of [new Date(Number.NaN), Number.POSITIVE_INFINITY])
+    await expect(qne.notifications.show({ title: "a", at: bad })).rejects.toMatchObject({
+      code: "invalid",
+    });
+  const noHeader = qne.jobs.fetch("u", { key: "k", headers: { "a b": "x" } });
+  await expect(noHeader).rejects.toMatchObject({ code: "invalid" });
 });
 
 test("the types name every theme and language of the shell", () => {

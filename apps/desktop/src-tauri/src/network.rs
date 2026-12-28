@@ -29,6 +29,7 @@ use crate::{
     modules::{Grant, Modules, NetworkState},
     preferences::Directory,
     server_trust,
+    storage::Storage,
 };
 
 /// Includes the wait for a turn. Otherwise requests to a host that never answers would pile up.
@@ -52,12 +53,28 @@ pub struct Request {
     body: Option<String>,
 }
 
+impl Request {
+    pub fn get(url: String, headers: BTreeMap<String, String>) -> Self {
+        Self {
+            url,
+            method: "GET".into(),
+            headers,
+            body: None,
+        }
+    }
+
+    /// Whether a module with these hosts could make it.
+    pub fn may_reach(self, hosts: &[String]) -> Result<(), Failure> {
+        check(self, hosts).map(|_| ())
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Response {
-    status: u16,
+    pub status: u16,
     /// A name can occur more than once.
-    headers: Vec<(String, String)>,
-    body: String,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -134,13 +151,17 @@ pub fn network_access(
 pub fn allow_network(
     modules: State<'_, Modules>,
     directory: State<'_, Directory>,
+    storage: State<'_, Arc<Storage>>,
     id: ModuleId,
     allowed: bool,
 ) -> Result<(), String> {
-    (modules.allow_network(&id, allowed, |choices| {
+    let changed = (modules.allow_network(&id, allowed, |choices| {
         choices.save(&directory.0, crate::choices::NETWORK)
     }))
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string());
+    // Requests that waited for this.
+    storage.wake();
+    changed
 }
 
 /// How names lead to servers, and which of those to trust.

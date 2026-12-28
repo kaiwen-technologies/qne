@@ -46,6 +46,22 @@ where
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+/// Which language the host itself writes in, where the interface cannot.
+pub fn is_turkish(directory: &Path) -> bool {
+    match load(directory).map(|preferences| preferences.language) {
+        Ok(Some(language)) => language == Language::Tr,
+        _ => windows_is_turkish(),
+    }
+}
+
+#[allow(unsafe_code)]
+fn windows_is_turkish() -> bool {
+    const PRIMARY: u16 = 0x3ff;
+    const TURKISH: u16 = 0x1f;
+    // SAFETY: it takes nothing and always answers.
+    unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & PRIMARY == TURKISH }
+}
+
 /// The settings to change. Unlike the file, a request must be entirely valid.
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

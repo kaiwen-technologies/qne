@@ -15,6 +15,7 @@ use windows::{
 };
 
 use crate::{
+    background,
     modules::Modules,
     network::{self, Network},
     storage::{self, Storage},
@@ -39,6 +40,7 @@ enum Call {
     WriteText(String),
     Fetch(network::Request),
     Store(storage::Call),
+    Work(background::Call),
 }
 
 /// Answers one message of a module. An error means that the module breaks the rules of the
@@ -58,7 +60,17 @@ pub async fn call_module_api(
     let result = match call {
         Ok(Call::WriteText(text)) => copy(&window, text, acted).await.map(|()| Value::Null),
         Ok(Call::Fetch(request)) => fetch(&modules, &network, instance, request).await,
-        Ok(Call::Store(call)) => store(&window, &storage, instance, call).await,
+        Ok(Call::Store(call)) => {
+            let run =
+                move |modules: &Modules, storage: &Storage| storage.run(modules, instance, call);
+            blocking(&window, &storage, run).await
+        }
+        Ok(Call::Work(call)) => {
+            let run = move |modules: &Modules, storage: &Storage| {
+                background::run(storage, modules, instance, call)
+            };
+            blocking(&window, &storage, run).await
+        }
         Err(error) => Err(error),
     };
     Ok(match result {
@@ -98,6 +110,26 @@ fn read(
             let call = serde_json::from_value(args).map_err(|_| "malformed")?;
             Some(Call::Store(storage::Call::Write(call)))
         }
+        "notifications.show" => {
+            let call = serde_json::from_value(args).map_err(|_| "malformed")?;
+            Some(Call::Work(background::Call::Notify(call)))
+        }
+        "notifications.cancel" => {
+            let call = serde_json::from_value(args).map_err(|_| "malformed")?;
+            Some(Call::Work(background::Call::CancelNotification(call)))
+        }
+        "jobs.fetch" => {
+            let call = serde_json::from_value(args).map_err(|_| "malformed")?;
+            Some(Call::Work(background::Call::Fetch(call)))
+        }
+        "jobs.state" => {
+            let call = serde_json::from_value(args).map_err(|_| "malformed")?;
+            Some(Call::Work(background::Call::FetchState(call)))
+        }
+        "jobs.cancel" => {
+            let call = serde_json::from_value(args).map_err(|_| "malformed")?;
+            Some(Call::Work(background::Call::CancelFetch(call)))
+        }
         // Not a reason to close it: a newer Qne may know the call.
         _ => return Ok((id, Err("unknown"))),
     };
@@ -118,14 +150,13 @@ async fn fetch(
 }
 
 /// On a thread of its own, because it waits for the disk.
-async fn store(
+async fn blocking(
     window: &WebviewWindow,
     storage: &Arc<Storage>,
-    instance: u64,
-    call: storage::Call,
+    call: impl FnOnce(&Modules, &Storage) -> Result<Value, &'static str> + Send + 'static,
 ) -> Result<Value, &'static str> {
     let (app, storage) = (window.app_handle().clone(), storage.clone());
-    let run = move || storage.run(&app.state::<Modules>(), instance, call);
+    let run = move || call(&app.state::<Modules>(), &storage);
     (tauri::async_runtime::spawn_blocking(run).await).map_err(|_| "failed")?
 }
 
@@ -216,6 +247,39 @@ mod tests {
             ("page", r#"{"prefix":1}"#),
             ("write", r#"{"changes":{"a":1}}"#),
             ("write", r#"{"changes":["a"]}"#),
+        ] {
+            assert_eq!(call(name, args), Err("malformed"), "{name} {args}");
+        }
+    }
+
+    #[test]
+    fn calls_for_later_are_read_strictly() {
+        let call = |name: &str, args: &str| {
+            let message = format!(r#"{{"id":1,"name":"{name}","args":{args}}}"#);
+            read(&message, &[]).map(|(_, call)| matches!(call, Ok(Call::Work(_))))
+        };
+        let show = r#"{"title":"a","body":"","at":5,"key":null}"#;
+        assert_eq!(call("notifications.show", show), Ok(true));
+        assert_eq!(call("notifications.cancel", r#"{"key":"a"}"#), Ok(true));
+        let load = r#"{"url":"u","key":"a","headers":{},"at":null}"#;
+        assert_eq!(call("jobs.fetch", load), Ok(true));
+        assert_eq!(call("jobs.state", r#"{"key":"a"}"#), Ok(true));
+        assert_eq!(call("jobs.cancel", r#"{"key":"a"}"#), Ok(true));
+        for (name, args) in [
+            ("notifications.show", r#"{"title":"a"}"#),
+            (
+                "notifications.show",
+                r#"{"title":"a","body":"","at":1.5,"key":null}"#,
+            ),
+            (
+                "notifications.show",
+                r#"{"title":"a","body":"","at":5,"module":"test.two"}"#,
+            ),
+            (
+                "jobs.fetch",
+                r#"{"url":"u","key":"a","headers":{},"method":"POST"}"#,
+            ),
+            ("jobs.state", "{}"),
         ] {
             assert_eq!(call(name, args), Err("malformed"), "{name} {args}");
         }

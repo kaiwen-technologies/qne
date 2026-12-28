@@ -51,6 +51,11 @@ pub struct Package {
 }
 
 impl Package {
+    fn asks_for(&self, needs: &[Capability]) -> bool {
+        let permissions = &self.manifest.permissions;
+        (needs.iter()).all(|need| permissions.iter().any(|p| p.capability == *need))
+    }
+
     /// Where the module may connect. None if it does not ask for the network.
     pub fn hosts(&self) -> Option<&[String]> {
         let permissions = &self.manifest.permissions;
@@ -92,6 +97,8 @@ struct Open {
     closed: Vec<(u64, ModuleId, Instant)>,
     /// Which modules may use the network, if their manifest asks for it.
     choices: Choices,
+    /// Ends the requests that Qne makes for a module in the background.
+    background: BTreeMap<ModuleId, DropGuard>,
     /// Modules that lost the network although that could not be saved.
     unsaved: BTreeSet<ModuleId>,
 }
@@ -184,6 +191,11 @@ impl Modules {
     /// The module of this opening, if it may store data. The shell passes nothing on after closing,
     /// but what it passed on before may arrive later.
     pub fn may_store(&self, instance: u64) -> Option<ModuleId> {
+        self.may(instance, &[Capability::StorageModule])
+    }
+
+    /// The same for other permissions.
+    pub fn may(&self, instance: u64, needs: &[Capability]) -> Option<ModuleId> {
         let packages = self.packages();
         let open = self.lock();
         let late = |(number, _, at): &&(u64, ModuleId, Instant)| {
@@ -193,9 +205,49 @@ impl Modules {
             Some(instance) => &instance.id,
             None => &open.closed.iter().find(late)?.1,
         };
-        let asked = (packages.get(id)?.manifest.permissions.iter())
-            .any(|p| p.capability == Capability::StorageModule);
-        asked.then(|| id.clone())
+        packages.get(id)?.asks_for(needs).then(|| id.clone())
+    }
+
+    /// Modules that can run and have these permissions, open or not.
+    pub fn that_may(&self, needs: &[Capability]) -> Vec<String> {
+        let packages = self.packages();
+        let found = packages.iter().filter(|(_, p)| p.asks_for(needs));
+        found.map(|(id, _)| id.to_string()).collect()
+    }
+
+    /// Modules for which Qne may make requests in the background.
+    pub fn that_may_fetch(&self) -> Vec<String> {
+        let packages = self.packages();
+        let open = self.lock();
+        let found = (packages.iter())
+            .filter(|(id, p)| p.asks_for(crate::background::MAY_FETCH) && open.choices.allows(id));
+        found.map(|(id, _)| id.to_string()).collect()
+    }
+
+    /// The right to make a request for a module that need not be open. It ends when the user takes
+    /// the network away or the module may no longer run.
+    pub fn background_network(&self, id: &ModuleId) -> Option<Grant> {
+        let packages = self.packages();
+        let mut open = self.lock();
+        let package = packages.get(id)?;
+        if !package.asks_for(crate::background::MAY_FETCH) || !open.choices.allows(id) {
+            return None;
+        }
+        let ended = (open.background.entry(id.clone()))
+            .or_insert_with(|| CancellationToken::new().drop_guard());
+        Some(Grant {
+            module: id.clone(),
+            hosts: package.hosts()?.to_vec(),
+            ended: ended.token().clone(),
+        })
+    }
+
+    /// What to call a module, in this language if it has a name in it.
+    pub fn name(&self, id: &ModuleId, language: &str) -> String {
+        let packages = self.packages();
+        let names = packages.get(id).map(|package| &package.names);
+        let name = names.and_then(|names| names.get(language).or_else(|| names.get("en")));
+        name.cloned().unwrap_or_else(|| id.to_string())
     }
 
     /// Before its version changes: an earlier opening must not write into the data of the new one.
@@ -329,6 +381,7 @@ impl Modules {
 
 impl Open {
     fn end_network(&mut self, of: impl Fn(&ModuleId) -> bool) {
+        self.background.retain(|id, _| !of(id));
         for instance in self.modules.values_mut().filter(|i| of(&i.id)) {
             // Dropping the old one ends its requests.
             instance.network = CancellationToken::new().drop_guard();
@@ -501,18 +554,18 @@ pub mod tests {
         let network = serde_json::json!(
             { "capability": "network.fetch", "reasonKey": "module.name", "hosts": [host] }
         );
-        with_permission(ids, &network)
+        with_permissions(ids, &serde_json::json!([network]))
     }
 
     pub fn with_storage(ids: &[&str]) -> (tempfile::TempDir, Modules) {
         let storage =
             serde_json::json!({ "capability": "storage.module", "reasonKey": "module.name" });
-        with_permission(ids, &storage)
+        with_permissions(ids, &serde_json::json!([storage]))
     }
 
-    fn with_permission(
+    pub fn with_permissions(
         ids: &[&str],
-        permission: &serde_json::Value,
+        permissions: &serde_json::Value,
     ) -> (tempfile::TempDir, Modules) {
         let root = tempfile::tempdir().unwrap();
         for id in ids {
@@ -520,7 +573,7 @@ pub mod tests {
             let file = root.path().join(id).join("manifest.json");
             let mut manifest: serde_json::Value =
                 serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-            manifest["permissions"] = serde_json::json!([permission]);
+            manifest["permissions"] = permissions.clone();
             fs::write(file, manifest.to_string()).unwrap();
         }
         let modules = Modules::from_directory(root.path()).unwrap();

@@ -26,6 +26,11 @@
     "allow-create-profile",
     "allow-recover-profile",
     "allow-change-passphrase",
+    "allow-list-notifications",
+    "allow-read-notifications",
+    "allow-remove-notifications",
+    "allow-show-notification-text",
+    "allow-wait-for-notifications",
     "allow-back-up",
     "allow-pick-backup",
     "allow-restore-backup"

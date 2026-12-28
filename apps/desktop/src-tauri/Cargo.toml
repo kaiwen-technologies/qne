@@ -12,6 +12,7 @@ workspace = true
 tauri-build = "2"
 
 [dependencies]
+qne-background.workspace = true
 qne-core.workspace = true
 qne-jobs.workspace = true
 qne-module-data.workspace = true
@@ -34,6 +35,9 @@ webview2-com = "0.39"
 webpki-roots = "1"
 windows = { version = "0.62", features = [
     "ApplicationModel_DataTransfer",
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",

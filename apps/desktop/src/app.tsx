@@ -6,6 +6,8 @@ import { Library } from "./modules/library";
 import { ModulePage } from "./modules/module-page";
 import { NetworkPage } from "./modules/network-page";
 import { useLibrary } from "./modules/use-library";
+import { NotificationsPage } from "./notifications/notifications-page";
+import { useNotifications } from "./notifications/use-notifications";
 import type { Action } from "./palette/actions";
 import { Palette } from "./palette/palette";
 import { changePreferences, type Preferences } from "./preferences";
@@ -14,7 +16,8 @@ import { ProfilePage } from "./profile/profile-page";
 import { Appearance, Settings } from "./settings";
 import { THEMES, useTheme } from "./theme/theme";
 
-type Page = { at: "home" | "settings" } | { at: "module" | "network"; module: Module };
+type Page =
+  { at: "home" | "notifications" | "settings" } | { at: "module" | "network"; module: Module };
 
 interface AppProps {
   initial: Preferences;
@@ -28,6 +31,9 @@ export function App({ initial, profile = "open" }: AppProps) {
   // What still has to be asked for before anything else.
   const [waiting, setWaiting] = useState(profile === "open" ? undefined : profile);
   const library = useLibrary();
+  const notifications = useNotifications(!waiting);
+  const { list } = notifications;
+  const unread = list && list !== "failed" ? list.unread : 0;
   const [preferences, setPreferences] = useState(initial);
   const [saveFailed, setSaveFailed] = useState(false);
   const unsaved = useRef<Partial<Preferences>>({});
@@ -70,6 +76,20 @@ export function App({ initial, profile = "open" }: AppProps) {
     );
   }
 
+  const { overview } = library;
+  const known = overview && overview !== "failed" ? overview : undefined;
+
+  const { load } = notifications;
+  useEffect(() => {
+    // Deleting the data of a module also deletes its notifications.
+    if (overview) load();
+  }, [overview, load]);
+
+  function showNotifications() {
+    library.load(); // For the names of the modules. The home page forgets them when it is left.
+    setPage({ at: "notifications" });
+  }
+
   /** What can be done from anywhere. Nothing that is hard to undo belongs here. */
   function actions(): Action[] {
     const languages = Object.keys(LANGUAGES) as Language[];
@@ -86,11 +106,11 @@ export function App({ initial, profile = "open" }: AppProps) {
       return { id, title: title(shown), aliases: languages.map(title), run };
     };
     const none = () => "";
-    const { overview, busy } = library;
-    const known = overview && overview !== "failed" ? overview : undefined;
+    const { busy } = library;
     return [
       action("navigation.home", "palette.home", none, () => setPage({ at: "home" })),
       action("navigation.settings", "palette.settings", none, () => setPage({ at: "settings" })),
+      action("navigation.notifications", "palette.notifications", none, showNotifications),
       // While something changes, a module cannot be opened from the list either.
       ...(busy === "changing" ? [] : (known?.modules ?? [])).flatMap((module) => {
         if (module.hidden) return [];
@@ -173,6 +193,13 @@ export function App({ initial, profile = "open" }: AppProps) {
             <button
               type="button"
               className="rounded-md px-3 py-1.5 hover:bg-surface"
+              onClick={showNotifications}
+            >
+              {unread ? t("notifications.unread", { count: unread }) : t("notifications.title")}
+            </button>
+            <button
+              type="button"
+              className="rounded-md px-3 py-1.5 hover:bg-surface"
               onClick={() => setPage({ at: "settings" })}
             >
               {t("settings.title")}
@@ -187,6 +214,15 @@ export function App({ initial, profile = "open" }: AppProps) {
       )}
       {page.at === "settings" && (
         <Settings theme={preferences.theme} onChange={change} onClose={home} />
+      )}
+      {page.at === "notifications" && (
+        <NotificationsPage
+          list={list}
+          load={notifications.load}
+          modules={known?.modules ?? []}
+          onOpen={(module) => setPage({ at: "module", module })}
+          onClose={home}
+        />
       )}
       {page.at === "network" && (
         <NetworkPage key={page.module.id} module={page.module} onClose={home} />
