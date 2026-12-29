@@ -53,5 +53,7 @@ jobs:
       - run: cargo build --release --locked -p qne-desktop --features custom-protocol,dev-modules
       - run: node apps/desktop/scripts/isolation.mjs target/release/qne-desktop.exe
       - run: node apps/desktop/scripts/packages.mjs target/release/qne-desktop.exe
-      - run: cargo build --release --locked -p qne-desktop --features custom-protocol
+      # The same build as a release, with its installer. Nothing is published or signed.
+      - run: pnpm -C apps/desktop exec tauri build --ci -- --locked
+      - run: node apps/desktop/scripts/installer.mjs target/release/bundle/nsis
       - run: node apps/desktop/scripts/smoke.mjs target/release/qne-desktop.exe

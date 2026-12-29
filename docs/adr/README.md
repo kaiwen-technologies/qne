@@ -22,3 +22,5 @@ Status: **Proposed** (needs evidence or approval), **Accepted** (reversible engi
 | [0014](0014-backups.md) | Backups that carry the origin of module data | Accepted |
 | [0015](0015-background-work-and-notifications.md) | Background work and notifications of modules | Accepted |
 | [0016](0016-qore-in-the-command-palette.md) | Qore in the command palette | Accepted |
+| [0017](0017-installer.md) | Installer | Accepted |
+| [0018](0018-self-update.md) | Updating Qne itself | Proposed |

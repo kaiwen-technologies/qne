@@ -9,7 +9,7 @@ publish.workspace = true
 workspace = true
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 qne-background.workspace = true
@@ -27,7 +27,7 @@ rusqlite.workspace = true
 schannel = "0.1"
 serde.workspace = true
 serde_json.workspace = true
-tauri = "2"
+tauri = { version = "2", features = [] }
 time = { workspace = true, features = ["macros"] }
 tokio = { version = "1", features = ["macros", "net", "sync", "time"] }
 tokio-util = "0.7"

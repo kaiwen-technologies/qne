@@ -10,7 +10,9 @@ export const temporaryDirectory = (name) => mkdtempSync(join(tmpdir(), `qne-${na
 /** Encoded, because PowerShell reads quotes and line breaks in a plain command incorrectly. */
 export function powershell(script) {
   const encoded = Buffer.from(script, "utf16le").toString("base64");
-  const options = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+  // Started from PowerShell 7, as on CI, Windows PowerShell would look for its modules there.
+  const env = { ...process.env, PSModulePath: undefined };
+  const options = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env };
   const args = ["-NoProfile", "-EncodedCommand", encoded];
   const { status, stdout, stderr } = spawnSync("powershell", args, options);
   if (status !== 0) throw new Error(`PowerShell ended with ${status}: ${stderr || stdout}`);
