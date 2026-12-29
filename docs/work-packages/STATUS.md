@@ -68,7 +68,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | Rust tests of all crates | 343 passed, 9 ignored |
 | `isolation.mjs` | 16 of 16 |
 | `packages.mjs` | 14 of 14 |
-| `smoke.mjs` with the release build | passed. That build does not contain the variables that name a test key |
+| `smoke.mjs` with the release build | first failed, because it did not expect the new setting; passed after the test was corrected. That build says that it cannot update itself, and does not contain the variables that name a test key |
 | Known vulnerabilities of all locked packages (osv.dev) | none |
 
 In `packages.mjs` a small program stands in for the installer. That the real installer replaces Qne and starts it again is tested by `installer.mjs`, which runs only on CI and has not run with this change.
