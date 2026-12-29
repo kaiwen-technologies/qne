@@ -87,7 +87,7 @@ test("a saved theme applies at start, and a change saves only what changed", asy
     if (command === "change_preferences") saved.push(args);
     return answer(command);
   });
-  render(<App initial={{ theme: "dark", language: null }} />);
+  render(<App initial={{ ...DEFAULTS, theme: "dark" }} />);
   expect(document.documentElement.dataset.theme).toBe("dark");
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   await userEvent.selectOptions(screen.getByLabelText("Language"), "Türkçe");
@@ -97,7 +97,10 @@ test("a saved theme applies at start, and a change saves only what changed", asy
 });
 
 test("a failed save is announced", async () => {
-  mockIPC(() => Promise.reject(new Error("disk full")));
+  mockIPC((command) => {
+    if (command === "change_preferences") throw new Error("disk full");
+    return answer(command);
+  });
   render(<App initial={DEFAULTS} />);
   await userEvent.click(screen.getByRole("button", { name: "Settings" }));
   await userEvent.selectOptions(screen.getByLabelText("Theme"), "Dark");
@@ -107,7 +110,7 @@ test("a failed save is announced", async () => {
 test("unreadable preferences do not stop the app", async () => {
   mockIPC(() => Promise.reject(new Error("locked")));
   vi.spyOn(console, "error").mockImplementationOnce(() => {});
-  expect(await loadPreferences()).toEqual(DEFAULTS);
+  expect(await loadPreferences()).toEqual({ ...DEFAULTS, updates: "manual" });
 });
 
 test("a change that could not be saved is announced each time and sent with the next one", async () => {

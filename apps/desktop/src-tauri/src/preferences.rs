@@ -26,6 +26,15 @@ enum Language {
     Tr,
 }
 
+/// When Qne looks for a new version of itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Updates {
+    #[default]
+    Automatic,
+    Manual,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -34,6 +43,8 @@ pub struct Preferences {
     /// `None` follows Windows.
     #[serde(deserialize_with = "known_or_default")]
     language: Option<Language>,
+    #[serde(deserialize_with = "known_or_default")]
+    updates: Updates,
 }
 
 /// One value that this version does not know must not reset the others.
@@ -54,6 +65,12 @@ pub fn is_turkish(directory: &Path) -> bool {
     }
 }
 
+/// Whether Qne may look for a new version without being asked. A choice that cannot be read may have
+/// been "no".
+pub fn looks_for_updates(directory: &Path) -> bool {
+    load(directory).is_ok_and(|preferences| preferences.updates == Updates::Automatic)
+}
+
 #[allow(unsafe_code)]
 fn windows_is_turkish() -> bool {
     const PRIMARY: u16 = 0x3ff;
@@ -68,6 +85,7 @@ fn windows_is_turkish() -> bool {
 pub struct Change {
     theme: Option<Theme>,
     language: Option<Language>,
+    updates: Option<Updates>,
 }
 
 /// The directory that holds the preferences file.
@@ -94,6 +112,7 @@ fn apply(directory: &Path, change: Change) -> io::Result<()> {
         Preferences {
             theme: change.theme.unwrap_or(current.theme),
             language: change.language.or(current.language),
+            updates: change.updates.unwrap_or(current.updates),
         },
     )
 }
@@ -140,6 +159,7 @@ mod tests {
     const CHOSEN: Preferences = Preferences {
         theme: Theme::Dark,
         language: Some(Language::Tr),
+        updates: Updates::Manual,
     };
 
     #[test]
@@ -147,7 +167,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("not-created-yet");
         assert_eq!(load(&directory).unwrap(), Preferences::default());
+        assert!(looks_for_updates(&directory));
         save(&directory, CHOSEN).unwrap();
+        assert!(!looks_for_updates(&directory));
         assert_eq!(load(&directory).unwrap(), CHOSEN);
         save(&directory, Preferences::default()).unwrap();
         assert_eq!(load(&directory).unwrap(), Preferences::default());
@@ -170,7 +192,11 @@ mod tests {
     fn a_file_from_another_version_keeps_what_is_known() {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("preferences.json");
-        fs::write(file, r#"{"theme":"purple","language":"tr","later":1}"#).unwrap();
+        fs::write(
+            file,
+            r#"{"theme":"purple","language":"tr","updates":"manual","later":1}"#,
+        )
+        .unwrap();
         let expected = Preferences {
             theme: Theme::System,
             ..CHOSEN
@@ -183,6 +209,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir(root.path().join("preferences.json")).unwrap();
         assert!(load(root.path()).is_err());
+        assert!(!looks_for_updates(root.path()));
     }
 
     #[test]
@@ -191,7 +218,7 @@ mod tests {
 
         let light = Change {
             theme: Some(Theme::Light),
-            language: None,
+            ..Change::default()
         };
         let root = tempfile::tempdir().unwrap();
         save(root.path(), CHOSEN).unwrap();

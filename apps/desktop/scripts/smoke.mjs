@@ -81,7 +81,9 @@ async function check({ send, evaluate }, app) {
     { change: { theme: "purple" } }).then(() => false, () => true)`);
   assert.ok(refused, "an unknown value is refused");
   const file = readFileSync(join(dataDirectory, "preferences.json"), "utf8");
-  assert.deepEqual(JSON.parse(file), chosen);
+  assert.deepEqual(JSON.parse(file), { ...chosen, updates: "automatic" });
+  // There is no root key for Qne itself yet, so a release must not look for updates (ADR-0018).
+  assert.equal(await evaluate('window.__TAURI_INTERNALS__.invoke("qne_update")'), null);
 
   const [current, ...next] = (await evaluate(labels)).slice(2, 5);
   await evaluate(fill(current, "something else"));

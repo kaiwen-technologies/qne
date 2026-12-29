@@ -1,6 +1,7 @@
 //! Unit tests live inside the crate so that the failpoints exist only in the
 //! test build. Keys are generated at run time.
 
+mod app;
 mod archive;
 mod crash;
 mod kit;

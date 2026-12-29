@@ -6,15 +6,18 @@ export interface Preferences {
   theme: Theme;
   /** `null` follows Windows. */
   language: Language | null;
+  /** When Qne looks for a new version of itself. */
+  updates: "automatic" | "manual";
 }
 
-export const DEFAULTS: Preferences = { theme: "system", language: null };
+export const DEFAULTS: Preferences = { theme: "system", language: null, updates: "automatic" };
 
 /** Falls back to the defaults, because the app must start even when the file is unreadable. */
 export function loadPreferences(): Promise<Preferences> {
   return invoke<Preferences>("load_preferences").catch((error) => {
     console.error("preferences could not be loaded", error);
-    return DEFAULTS;
+    // The host does not look for updates either, because the choice may have been "no".
+    return { ...DEFAULTS, updates: "manual" };
   });
 }
 

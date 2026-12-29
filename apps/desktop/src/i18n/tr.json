@@ -258,5 +258,26 @@
     "windows": "Qne dışında",
     "windowsMeaning": "Windows, hangi modülde yeni bir şey olduğunu gösterir. Modülün yazdıkları yalnızca burada seçerseniz gösterilir, çünkü ekranınızı başkaları görebilir.",
     "showText": "Windows, {{name}} ({{id}}) modülünün yazdıklarını göstersin"
+  },
+  "update": {
+    "title": "Qne'nin yeni sürümleri",
+    "automatic": "Yeni sürümlere otomatik bak",
+    "meaning": "Qne açılışta ve altı saatte bir bakar. Sunucu bilgisayarınızın internet adresini öğrenir, sizin ya da verileriniz hakkında bir şey öğrenmez. Siz onaylamadan hiçbir şey indirilmez ve kurulmaz.",
+    "check": "Şimdi bak",
+    "checking": "Bir saniye…",
+    "current": "En yeni sürümü kullanıyorsunuz.",
+    "available": "Qne {{version}} çıktı",
+    "offer": "Qne {{version}} çıktı ({{size}}).",
+    "closes": "Qne yeni sürümü indirir, kapanır ve yeniden açılır. Verileriniz yerinde kalır.",
+    "install": "Güncelle ve yeniden başlat",
+    "loading": "İndiriliyor: {{received}} / {{total}}",
+    "stop": "Durdur",
+    "unavailable": "Qne şu anda yeni sürümlere bakamıyor. Qne'yi yeniden başlatın.",
+    "problems": {
+      "unreachable": "Qne bunu internetten indiremedi. Bağlantınızı denetleyip yeniden deneyin.",
+      "rejected": "Hiçbir şey değişmedi: internetten gelen dosya Qne'nin güvenlik denetiminden geçmedi.",
+      "cancelled": "Durduruldu. İndirilen kısım bir sonraki deneme için saklandı.",
+      "failed": "Bu işe yaramadı. Hiçbir şey değişmedi. Yeniden deneyin."
+    }
   }
 }

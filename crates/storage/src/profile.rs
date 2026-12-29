@@ -5,6 +5,7 @@
 //! CURRENT            name of the live generation
 //! gen-<random>/      qne.db, key.dpapi, key.recovery
 //! new-<random>/      a generation being built
+//! before-update/     the live generation as it was before a newer Qne changed its schema
 //! ```
 //!
 //! The database keeps a copy of the recovery envelope, so that a damaged `key.recovery` is
@@ -33,7 +34,7 @@ use rusqlite::{Connection, OpenFlags, Transaction};
 
 use crate::{
     Database, DatabaseKey, Error, Schema,
-    db::{check_versions, connect, verify},
+    db::{check_versions, connect, copy, verify},
     dpapi,
     envelope::RecoveryEnvelope,
     key::random,
@@ -45,6 +46,7 @@ const OS_KEY: &str = "key.dpapi";
 const RECOVERY: &str = "key.recovery";
 const LIVE: &str = "gen-";
 const STAGING: &str = "new-";
+const BEFORE_UPDATE: &str = "before-update";
 /// Waits between attempts at a rename that Windows refuses for the moment, about 1.3 s in all.
 const RENAME_RETRIES_MS: [u64; 7] = [10, 20, 40, 80, 160, 320, 640];
 #[cfg(test)]
@@ -139,7 +141,7 @@ impl Profile {
         let protected = fs::read(generation.join(OS_KEY)).map_err(|_| Error::OsKeyUnavailable)?;
         let key = DatabaseKey::from_slice(&dpapi::unprotect(&protected)?)
             .ok_or(Error::OsKeyUnavailable)?;
-        let database = Database::open(&generation.join(DATABASE), &key, &with_profile(schemas))?;
+        let database = open_database(dir, &generation, &key, schemas)?;
         remove_unfinished(dir, &generation);
         Ok(Self {
             database,
@@ -157,7 +159,7 @@ impl Profile {
     pub fn recover(dir: &Path, passphrase: &str, schemas: &[Schema]) -> Result<Self, Error> {
         let (lock, generation) = lock_existing(dir)?;
         let (key, envelope) = open_envelope(&generation, passphrase)?;
-        let database = Database::open(&generation.join(DATABASE), &key, &with_profile(schemas))?;
+        let database = open_database(dir, &generation, &key, schemas)?;
         let profile = Self {
             database,
             key,
@@ -214,7 +216,18 @@ impl Profile {
                 Ok(()) => error,
                 Err(_) => Error::PublicationPending,
             }
-        })
+        })?;
+        // It would still open with `current`. If it cannot be removed, it is like an old backup.
+        let _ = self.forget_copy();
+        Ok(())
+    }
+
+    /// Deletes the copy from before a newer Qne changed the schema, if there is one.
+    pub fn forget_copy(&self) -> Result<(), Error> {
+        match self.generation.parent() {
+            Some(dir) => remove_if_there(&dir.join(BEFORE_UPDATE)),
+            None => Ok(()),
+        }
     }
 
     fn recovery(&self) -> MutexGuard<'_, ()> {
@@ -553,6 +566,41 @@ fn lock_existing(dir: &Path) -> Result<(File, PathBuf), Error> {
         .ok_or(Error::DamagedPointer)?;
     let generation = finish(dir, name)?;
     Ok((lock, generation))
+}
+
+/// Opens the live database. If this build changes its schema, a copy is made first, because an
+/// older Qne could not read it afterwards (ADR-0018). Only the newest copy is kept.
+fn open_database(
+    dir: &Path,
+    generation: &Path,
+    key: &DatabaseKey,
+    schemas: &[Schema],
+) -> Result<Database, Error> {
+    let path = generation.join(DATABASE);
+    Database::open_after(&path, key, &with_profile(schemas), |connection| {
+        let unfinished = dir.join("before-update.new");
+        let finished = dir.join(BEFORE_UPDATE);
+        remove_if_there(&unfinished)?;
+        fs::create_dir(&unfinished)?;
+        let database = unfinished.join(DATABASE);
+        copy(connection, key, &database)?;
+        File::options().write(true).open(&database)?.sync_all()?;
+        for name in [OS_KEY, RECOVERY] {
+            // Either of them opens it, and one may be missing.
+            if let Ok(bytes) = fs::read(generation.join(name)) {
+                write_durably(&unfinished.join(name), &bytes)?;
+            }
+        }
+        remove_if_there(&finished)?;
+        rename(&unfinished, &finished)
+    })
+}
+
+fn remove_if_there(directory: &Path) -> Result<(), Error> {
+    match fs::remove_dir_all(directory) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 /// Returns the key and the very bytes that yielded it.

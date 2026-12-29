@@ -395,7 +395,7 @@ function ConfirmDelete({
 }
 
 /** As Windows writes sizes, but never less than there is. */
-function formatSize(bytes: number, language: string) {
+export function formatSize(bytes: number, language: string) {
   const [value, unit] = bytes < 1024 * 1024 ? [bytes / 1024, "KB"] : [bytes / 1024 / 1024, "MB"];
   const format = new Intl.NumberFormat(language, {
     maximumFractionDigits: 1,

@@ -140,9 +140,25 @@ struct Cached {
 /// that a cached copy that can no longer be read does not lower it.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Floor {
-    version: u64,
-    sha256: String,
+pub(crate) struct Floor {
+    pub version: u64,
+    pub sha256: String,
+}
+
+impl Floor {
+    /// Whether `next` may follow. The same version again has to be the same content.
+    pub fn check(&self, next: &Self) -> Result<(), TrustError> {
+        if next.version < self.version {
+            return Err(TrustError::Rollback {
+                current: self.version,
+                got: next.version,
+            });
+        }
+        if next.version == self.version && next.sha256 != self.sha256 {
+            return Err(TrustError::VersionReused(next.version));
+        }
+        Ok(())
+    }
 }
 
 /// Everything persisted, in one file replaced at once. A catalog is only ever
@@ -262,19 +278,7 @@ impl TrustStore {
     /// after a stolen key published a very high version. Revocations stay until
     /// then too, and the first catalog of the new keys replaces them.
     pub fn update_root(&mut self, bytes: &[u8]) -> Result<(), TrustError> {
-        let (envelope, next) = self_signed_root(bytes)?;
-        envelope.verify(
-            &self.root.keys,
-            &self.root.root.key_ids,
-            self.root.root.threshold,
-        )?;
-        let expected = self.root.version + 1;
-        if next.version != expected {
-            return Err(TrustError::RootVersion {
-                expected,
-                got: next.version,
-            });
-        }
+        let next = next_root(&self.root, bytes)?;
         let root_envelope = text(bytes)?;
         let survives = keys_survive(&self.root, &next);
         let previous = std::mem::replace(&mut self.root, next);
@@ -310,26 +314,17 @@ impl TrustStore {
         }
         self.verify_catalog(&envelope)?;
         let mut catalog = Catalog::parse(&envelope.payload)?;
-        let sha256 = hex(&Sha256::digest(&envelope.payload));
-        if let Some(floor) = &self.floor {
-            if catalog.version < floor.version {
-                return Err(TrustError::Rollback {
-                    current: floor.version,
-                    got: catalog.version,
-                });
-            }
-            if catalog.version == floor.version && sha256 != floor.sha256 {
-                return Err(TrustError::VersionReused(catalog.version));
-            }
+        let floor = Floor {
+            version: catalog.version,
+            sha256: hex(&Sha256::digest(&envelope.payload)),
+        };
+        if let Some(current) = &self.floor {
+            current.check(&floor)?;
         }
         if catalog.expires_at.is_reached(now) {
             return Err(TrustError::CatalogExpired);
         }
         let text = text(bytes)?;
-        let floor = Floor {
-            version: catalog.version,
-            sha256,
-        };
         let known: &[Revocation] = if self.revocations_expiring {
             &[]
         } else {
@@ -490,16 +485,30 @@ fn enforced(kept: &[Revocation], listed: &[Revocation]) -> Vec<Revocation> {
 }
 
 /// Whether any key of the catalog role carries over.
-fn keys_survive(old: &Root, new: &Root) -> bool {
+pub(crate) fn keys_survive(old: &Root, new: &Root) -> bool {
     !old.catalog.key_ids.is_disjoint(&new.catalog.key_ids)
 }
 
-fn text(bytes: &[u8]) -> Result<String, TrustError> {
+pub(crate) fn text(bytes: &[u8]) -> Result<String, TrustError> {
     String::from_utf8(bytes.to_vec()).map_err(TrustError::malformed)
 }
 
+/// Decodes the root that follows `current`: signed by the root keys of both, one version higher.
+pub(crate) fn next_root(current: &Root, bytes: &[u8]) -> Result<Root, TrustError> {
+    let (envelope, next) = self_signed_root(bytes)?;
+    envelope.verify(&current.keys, &current.root.key_ids, current.root.threshold)?;
+    let expected = current.version + 1;
+    if next.version != expected {
+        return Err(TrustError::RootVersion {
+            expected,
+            got: next.version,
+        });
+    }
+    Ok(next)
+}
+
 /// Decodes a root and checks that it is signed by its own root keys.
-fn self_signed_root(bytes: &[u8]) -> Result<(Envelope, Root), TrustError> {
+pub(crate) fn self_signed_root(bytes: &[u8]) -> Result<(Envelope, Root), TrustError> {
     let envelope = Envelope::decode(bytes, MAX_ROOT_BYTES, ROOT_TYPE)?;
     let root = Root::parse(&envelope.payload)?;
     let ids: &BTreeSet<String> = &root.root.key_ids;

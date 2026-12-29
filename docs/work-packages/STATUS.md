@@ -8,11 +8,13 @@ Last updated: 2026-12-29.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 34 | none. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 35 | none. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 5 | none |
 | qne-registry | 1 to 4 | none |
 
 The owner approved these merges on 2026-12-28. The code of each `main` was the same as what CI had tested on the last pull request.
+
+Pull request 35 was merged as `09b64f4`, and CI on `main` passed ([run 52420382913](https://github.com/kaiwen-technologies/qne/actions/runs/52420382913)). CI installs, updates and uninstalls Qne there. The first run on the pull request failed because the test script could not read a signature; the second passed.
 
 Pull request 34 was merged as `68a9395`, and CI on `main` passed ([run 52392741248](https://github.com/kaiwen-technologies/qne/actions/runs/52392741248)).
 
@@ -28,8 +30,8 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 
 | WP | State | Notes |
 |---|---|---|
-| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25, ADR-0011 to ADR-0015 on 2026-12-28. ADR-0016 is an engineering decision that gives no new rights |
-| WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; dependencies checked once by hand; an installer (ADR-0017, local branch), which CI has not tested yet; updating Qne itself is proposed (ADR-0018); signing and SBOM are not started |
+| WP-00 | in progress | [WP-00](WP-00.md). ADR-0003 to ADR-0010 accepted by the owner by 2026-12-25, ADR-0011 to ADR-0015 on 2026-12-28, ADR-0018 on 2026-12-29. ADR-0016 and ADR-0017 are engineering decisions that give no new rights |
+| WP-01 | in progress | [WP-01](WP-01.md). Desktop base and CI work; dependencies checked once by hand; an installer, which CI tests (ADR-0017); Qne can update itself, with test keys only (ADR-0018, local branch); signing and SBOM are not started |
 | WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run what modules ask for (WP-03). Backup and restore work with plain pages ([ADR-0014](../adr/0014-backups.md)). The passphrase can be changed by whoever knows the current one |
 | WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011). Notifications and requests in the background work, with a plain page (ADR-0015). Real modules wait for the root key |
 | WP-04 | in progress | [WP-04](WP-04.md). Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. The command palette offers what Qore understands (ADR-0016). Modules cannot offer commands |
@@ -56,6 +58,22 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-01-self-update`, Windows 11, 2026-12-29, no CI:
+
+| Check | Result |
+|---|---|
+| `biome`, `tsc`, frontend tests | clean; 93 passed |
+| `clippy` with and without `dev-modules` | clean |
+| Rust tests of all crates | 343 passed, 9 ignored |
+| `isolation.mjs` | 16 of 16 |
+| `packages.mjs` | 14 of 14 |
+| `smoke.mjs` with the release build | first failed, because it did not expect the new setting; passed after the test was corrected. That build says that it cannot update itself, and does not contain the variables that name a test key |
+| Known vulnerabilities of all locked packages (osv.dev) | none |
+
+In `packages.mjs` a small program stands in for the installer. That the real installer replaces Qne and starts it again is tested by `installer.mjs`, which runs only on CI and has not run with this change.
+
+A separate AI agent read the change. It found no way around the signatures. It found that the installer could end Qne while the profile was closing, that the copy of the profile kept data which the user deletes, and that `installer.mjs` would never end. These and two smaller findings were fixed and tested, except the end of `installer.mjs`, which only CI can show; the fixes were not reviewed again.
 
 `feat/wp-04-qore`, Windows 11, 2026-12-28, no CI:
 
@@ -160,7 +178,7 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 
 ## Local branches
 
-`feat/wp-01-installer` has ADR-0017, the installer, the proposal ADR-0018, and this text. It is neither pushed nor merged. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
+`feat/wp-01-self-update` has the updater of ADR-0018 and this text. It is neither pushed nor merged. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
 
 ## Owner decisions
 
@@ -171,6 +189,6 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 5. Whether somebody who has forgotten the passphrase may set another one while Windows still opens the profile. Now the app asks for the current one (ADR-0004).
 6. Whether `diag/flood-on-ci`, a branch with 9 diagnostic commits, may be deleted.
 7. Whether modules may offer commands, and what may run without a question. It needs a decision record before any code.
-8. ADR-0018: how Qne updates itself, with a second root key.
+8. A second root key, for Qne itself, and where its updates are published (ADR-0018). Until then no release looks for updates.
 9. Whether to buy a certificate for signing the installer.
 10. Later: license, model downloads.

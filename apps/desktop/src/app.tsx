@@ -15,6 +15,7 @@ import type { ProfileStatus } from "./profile/api";
 import { ProfilePage } from "./profile/profile-page";
 import { Appearance, Settings } from "./settings";
 import { THEMES, useTheme } from "./theme/theme";
+import { useQneUpdate } from "./update/use-qne-update";
 
 type Page =
   { at: "home" | "notifications" | "settings" } | { at: "module" | "network"; module: Module };
@@ -31,6 +32,7 @@ export function App({ initial, profile = "open" }: AppProps) {
   // What still has to be asked for before anything else.
   const [waiting, setWaiting] = useState(profile === "open" ? undefined : profile);
   const library = useLibrary();
+  const update = useQneUpdate();
   const notifications = useNotifications(!waiting);
   const { list } = notifications;
   const unread = list && list !== "failed" ? list.unread : 0;
@@ -182,6 +184,15 @@ export function App({ initial, profile = "open" }: AppProps) {
         <div className="flex min-h-screen flex-col">
           <header className="flex items-center gap-2 border-border border-b px-6 py-3">
             <h1 className="mr-auto font-semibold text-lg">{t("home.title")}</h1>
+            {update.offer && (
+              <button
+                type="button"
+                className="rounded-md px-3 py-1.5 hover:bg-surface"
+                onClick={() => setPage({ at: "settings" })}
+              >
+                {t("update.available", { version: update.offer.version })}
+              </button>
+            )}
             <button
               type="button"
               aria-keyshortcuts="Control+K"
@@ -213,7 +224,13 @@ export function App({ initial, profile = "open" }: AppProps) {
         </div>
       )}
       {page.at === "settings" && (
-        <Settings theme={preferences.theme} onChange={change} onClose={home} />
+        <Settings
+          theme={preferences.theme}
+          updates={preferences.updates}
+          update={update}
+          onChange={change}
+          onClose={home}
+        />
       )}
       {page.at === "notifications" && (
         <NotificationsPage

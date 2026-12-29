@@ -52,22 +52,41 @@ impl Database {
             std::io::ErrorKind::AlreadyExists => Error::AlreadyExists,
             _ => Error::Io(error),
         })?;
-        Self::start(path, key, schemas)
+        Self::start(path, key, schemas, |_| Ok(()))
     }
 
     /// Opens an existing database. A missing file is an error, never a new database.
     pub fn open(path: &Path, key: &DatabaseKey, schemas: &[Schema]) -> Result<Self, Error> {
+        Self::open_after(path, key, schemas, |_| Ok(()))
+    }
+
+    /// The same. `before` runs before an older schema is changed, and an error from it leaves the
+    /// database as it is.
+    pub(crate) fn open_after(
+        path: &Path,
+        key: &DatabaseKey,
+        schemas: &[Schema],
+        before: impl FnOnce(&Connection) -> Result<(), Error>,
+    ) -> Result<Self, Error> {
         // SQLite would treat an empty file as a new database.
         match fs::metadata(path) {
-            Ok(metadata) if metadata.len() > 0 => Self::start(path, key, schemas),
+            Ok(metadata) if metadata.len() > 0 => Self::start(path, key, schemas, before),
             Ok(_) => Err(Error::KeyRejected),
             Err(_) => Err(Error::NotFound),
         }
     }
 
-    fn start(path: &Path, key: &DatabaseKey, schemas: &[Schema]) -> Result<Self, Error> {
+    fn start(
+        path: &Path,
+        key: &DatabaseKey,
+        schemas: &[Schema],
+        before: impl FnOnce(&Connection) -> Result<(), Error>,
+    ) -> Result<Self, Error> {
         let mut writer = connect(path, key, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         check_versions(&writer, schemas)?;
+        if is_older(&writer, schemas)? {
+            before(&writer)?;
+        }
         writer.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = FULL;
@@ -136,20 +155,10 @@ impl Database {
     /// Writes a consistent snapshot, encrypted with the same key, to a new file.
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn snapshot(&self, destination: &Path) -> Result<(), Error> {
-        fs::File::create_new(destination)?;
-        let mut target = connect(destination, &self.key, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let source = self.readers[0]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        // All pages in one step: a single read snapshot, which WAL writers do not block.
-        let step = Backup::new(&source, &mut target)?.step(-1)?;
-        if step != StepResult::Done {
-            return Err(Error::BackupBusy);
-        }
-        // Leave one self-contained file.
-        target.execute_batch("PRAGMA journal_mode = DELETE;")?;
-        target.close().map_err(|(_, error)| error)?;
-        Ok(())
+        copy(&source, &self.key, destination)
     }
 }
 
@@ -204,6 +213,43 @@ pub(crate) fn connect(
             _ => Error::Sqlite(error),
         })?;
     Ok(connection)
+}
+
+/// Copies the database into one new, self-contained file, encrypted with `key`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn copy(
+    source: &Connection,
+    key: &DatabaseKey,
+    destination: &Path,
+) -> Result<(), Error> {
+    fs::File::create_new(destination)?;
+    let mut target = connect(destination, key, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    // All pages in one step: a single read snapshot, which WAL writers do not block.
+    let step = Backup::new(source, &mut target)?.step(-1)?;
+    if step != StepResult::Done {
+        return Err(Error::BackupBusy);
+    }
+    target.execute_batch("PRAGMA journal_mode = DELETE;")?;
+    target.close().map_err(|(_, error)| error)?;
+    Ok(())
+}
+
+/// Whether opening would change the schema of a database that already has one.
+fn is_older(connection: &Connection, schemas: &[Schema]) -> Result<bool, Error> {
+    if !connection.table_exists(None, "schema_version")? {
+        return Ok(false);
+    }
+    for schema in schemas {
+        let applied: u32 = connection.query_row(
+            "SELECT coalesce(max(version), 0) FROM schema_version WHERE owner = ?1",
+            [schema.owner],
+            |row| row.get(0),
+        )?;
+        if (applied as usize) < schema.migrations.len() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Refuses a database written by a newer build, before anything is changed.

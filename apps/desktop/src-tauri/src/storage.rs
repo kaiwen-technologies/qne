@@ -648,6 +648,10 @@ impl Migration for ModuleData {
     }
 
     fn erase(&mut self, module: &ModuleId) -> io::Result<()> {
+        // The copy from before an update of Qne holds the data too.
+        if let Some(profile) = self.storage.known()? {
+            profile.forget_copy().map_err(io::Error::other)?;
+        }
         self.change(module, |tx, module| {
             qne_module_data::erase(tx, module)?;
             Ok(qne_background::erase(tx, module)?)
@@ -1033,8 +1037,12 @@ mod tests {
         storage.restore(&copy, PASSPHRASE, look).unwrap();
         assert_eq!(found.unwrap(), [(module(ID), Some(origin))].into());
 
+        // As if an update of Qne had changed the profile.
+        let before = root.path().join("profile/before-update");
+        fs::create_dir(&before).unwrap();
         hook.erase(&module(ID)).unwrap();
         assert!(!holds(&mut hook) && storage.sizes().is_empty());
+        assert!(!before.exists(), "it holds the data too");
     }
 
     #[test]

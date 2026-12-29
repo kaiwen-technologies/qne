@@ -84,20 +84,13 @@ pub struct Progress {
 
 #[tauri::command]
 pub fn download_progress(downloads: State<'_, Downloads>) -> Option<Progress> {
-    let current = downloads.lock();
-    current.as_ref().map(|current| Progress {
-        id: current.id.clone(),
-        received: current.received.load(Ordering::Relaxed),
-        total: current.total,
-    })
+    downloads.progress()
 }
 
 /// What was loaded stays, and the next attempt goes on from there.
 #[tauri::command]
 pub fn cancel_download(downloads: State<'_, Downloads>) {
-    if let Some(current) = &*downloads.lock() {
-        current.cancelled.cancel();
-    }
+    downloads.cancel();
 }
 
 impl Downloads {
@@ -105,6 +98,21 @@ impl Downloads {
         Self {
             route,
             ..Self::default()
+        }
+    }
+
+    pub fn progress(&self) -> Option<Progress> {
+        let current = self.lock();
+        current.as_ref().map(|current| Progress {
+            id: current.id.clone(),
+            received: current.received.load(Ordering::Relaxed),
+            total: current.total,
+        })
+    }
+
+    pub fn cancel(&self) {
+        if let Some(current) = &*self.lock() {
+            current.cancelled.cancel();
         }
     }
 
