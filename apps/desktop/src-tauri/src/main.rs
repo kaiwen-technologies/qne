@@ -17,6 +17,7 @@ mod shell_window;
 mod single_instance;
 mod storage;
 mod toast;
+mod updater;
 
 use std::{
     path::{Path, PathBuf},
@@ -82,6 +83,24 @@ fn registry() -> Result<Option<library::Registry>, Box<dyn std::error::Error>> {
     Ok(None)
 }
 
+#[cfg(feature = "dev-modules")]
+fn publisher() -> Result<Option<updater::Publisher>, Box<dyn std::error::Error>> {
+    let Ok(url) = std::env::var("QNE_DEV_UPDATES_URL") else {
+        return Ok(None);
+    };
+    let root = std::env::var_os("QNE_DEV_UPDATES_ROOT").ok_or("no root for updates")?;
+    Ok(Some(updater::Publisher {
+        root: std::fs::read(root)?,
+        url: url.parse()?,
+    }))
+}
+
+/// None until the owner has created the root key for Qne itself (ADR-0018).
+#[cfg(not(feature = "dev-modules"))]
+fn publisher() -> Result<Option<updater::Publisher>, Box<dyn std::error::Error>> {
+    Ok(None)
+}
+
 /// Makes a profile without asking, so that tests can start on the home page.
 #[cfg(feature = "dev-modules")]
 fn prepare(storage: &storage::Storage) {
@@ -116,6 +135,11 @@ fn main() {
             library::delete_module_data,
             library::enable_module,
             library::show_module,
+            updater::qne_update,
+            updater::wait_for_qne_update,
+            updater::check_qne_update,
+            updater::cancel_qne_update,
+            updater::install_qne_update,
             preferences::load_preferences,
             preferences::change_preferences,
             storage::profile_status,
@@ -167,11 +191,15 @@ fn main() {
                 }
             }));
             app.manage(storage.clone());
+            let route = route()?;
+            let updater = updater::Updater::open(publisher()?, &directory, route.clone());
+            let updater = Arc::new(updater);
+            updater.watch(directory.clone());
+            app.manage(updater);
             app.manage(preferences::Directory(directory));
             app.manage(backup::Picked::default());
             app.manage(modules);
             app.manage(library);
-            let route = route()?;
             app.manage(download::Downloads::new(route.clone()));
             app.manage(network::Network::new(route));
             app.manage(memory_guard::Guard::default());

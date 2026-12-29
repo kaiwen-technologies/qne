@@ -56,7 +56,7 @@ impl TryFrom<String> for Timestamp {
 }
 
 /// A JSON object in which a repeated key is an error rather than "last wins".
-fn unique_map<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
+pub(crate) fn unique_map<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
 where
     D: Deserializer<'de>,
     V: Deserialize<'de>,
@@ -290,11 +290,11 @@ impl Revocation {
     }
 }
 
-fn invalid(reason: &str) -> TrustError {
+pub(crate) fn invalid(reason: &str) -> TrustError {
     TrustError::Invalid(reason.into())
 }
 
-fn check_header(schema_version: u32, version: u64) -> Result<(), TrustError> {
+pub(crate) fn check_header(schema_version: u32, version: u64) -> Result<(), TrustError> {
     if schema_version != 1 {
         return Err(invalid("unsupported schemaVersion"));
     }
@@ -304,7 +304,7 @@ fn check_header(schema_version: u32, version: u64) -> Result<(), TrustError> {
     Ok(())
 }
 
-fn is_lower_hex(value: &str, len: usize) -> bool {
+pub(crate) fn is_lower_hex(value: &str, len: usize) -> bool {
     value.len() == len
         && value
             .bytes()
@@ -312,7 +312,7 @@ fn is_lower_hex(value: &str, len: usize) -> bool {
 }
 
 /// HTTPS with a host and no credentials. The downloader still parses it itself.
-fn is_https_url(url: &str) -> bool {
+pub(crate) fn is_https_url(url: &str) -> bool {
     url.strip_prefix("https://").is_some_and(|rest| {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
         !authority.is_empty()

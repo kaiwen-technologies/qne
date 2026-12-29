@@ -26,6 +26,53 @@ function envelope(kind, value, key) {
   return JSON.stringify({ payloadType: type, payload: payload.toString("base64"), signatures });
 }
 
+const days = (count) => new Date(Date.now() + count * 86_400_000).toISOString();
+
+/** A root that names `root` for the next root and `signer` for everything else. */
+function signedRoot(version, root, signer) {
+  const role = (key) => ({ keyIds: [key.id], threshold: 1 });
+  const value = {
+    schemaVersion: 1,
+    version,
+    expiresAt: days(30),
+    keys: Object.fromEntries([root, signer].map((key) => [key.id, key.entry])),
+    roles: { root: role(root), catalog: role(signer) },
+  };
+  return envelope("root", value, root);
+}
+
+/** Signs versions of Qne itself, with keys of its own (ADR-0018). */
+export class Releases {
+  #root = newKey();
+  #key = newKey();
+  #version = 0;
+
+  constructor(directory) {
+    this.directory = directory;
+    mkdirSync(directory, { recursive: true });
+    this.root = join(directory, "root.dsse.json");
+    writeFileSync(this.root, signedRoot(1, this.#root, this.#key));
+  }
+
+  /** Offers `installer`, a Buffer, as `version`, to be loaded from `url`. */
+  publish(version, installer, url, { forged = false } = {}) {
+    const app = {
+      schemaVersion: 1,
+      version: ++this.#version,
+      expiresAt: days(20),
+      release: {
+        version,
+        sha256: sha256(installer),
+        size: installer.length,
+        url,
+        notes: { en: "What is new", tr: "Yenilikler" },
+      },
+    };
+    const key = forged ? { ...newKey(), id: this.#key.id } : this.#key;
+    writeFileSync(join(this.directory, "app.dsse.json"), envelope("app", app, key));
+  }
+}
+
 /** An uncompressed ZIP archive. */
 function zip(files) {
   const local = [];
@@ -84,15 +131,8 @@ export class Registry {
   }
 
   #publishRoot(name) {
-    const role = (key) => ({ keyIds: [key.id], threshold: 1 });
-    const root = {
-      schemaVersion: 1,
-      version: ++this.#rootVersion,
-      expiresAt: this.#days(30),
-      keys: Object.fromEntries([this.#root, this.#catalog].map((key) => [key.id, key.entry])),
-      roles: { root: role(this.#root), catalog: role(this.#catalog) },
-    };
-    writeFileSync(join(this.directory, name), envelope("root", root, this.#root));
+    const root = signedRoot(++this.#rootVersion, this.#root, this.#catalog);
+    writeFileSync(join(this.directory, name), root);
   }
 
   /** Packs a version. `script` replaces the well-behaved one, `manifest` adds to the manifest. */
@@ -128,19 +168,19 @@ export class Registry {
       coreRange: manifest.coreRange,
       platforms: manifest.platforms,
       permissions: manifest.permissions ?? [],
-      publishedAt: this.#days(-1),
+      publishedAt: days(-1),
       sourceRevision: "0".repeat(40),
     });
   }
 
   /** Signs a newer catalog. `key` replaces the trusted one, to forge it. */
   publish({ revocations = [], forged = false } = {}) {
-    const day = this.#days(-1);
+    const day = days(-1);
     const catalog = {
       schemaVersion: 1,
       version: ++this.#version,
       generatedAt: day,
-      expiresAt: this.#days(20),
+      expiresAt: days(20),
       publishers: [{ id: "test", displayName: "Test", official: false }],
       modules: Object.entries(this.#modules).map(([id, releases]) => ({
         id,
@@ -160,9 +200,5 @@ export class Registry {
     };
     const key = forged ? { ...newKey(), id: this.#catalog.id } : this.#catalog;
     writeFileSync(join(this.directory, "catalog.dsse.json"), envelope("catalog", catalog, key));
-  }
-
-  #days(count) {
-    return new Date(Date.now() + count * 86_400_000).toISOString();
   }
 }

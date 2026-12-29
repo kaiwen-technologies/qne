@@ -258,5 +258,26 @@
     "windows": "Outside Qne",
     "windowsMeaning": "Windows shows which module has something new. What the module writes is shown only if you choose it here, because others may see your screen.",
     "showText": "Let Windows show the text of {{name}} ({{id}})"
+  },
+  "update": {
+    "title": "New versions of Qne",
+    "automatic": "Look for new versions automatically",
+    "meaning": "Qne then looks when it starts and every six hours. The server learns the internet address of your computer, but nothing about you or your data. Nothing is loaded or installed before you agree.",
+    "check": "Look now",
+    "checking": "One moment…",
+    "current": "You have the newest version.",
+    "available": "Qne {{version}} is available",
+    "offer": "Qne {{version}} is available ({{size}}).",
+    "closes": "Qne loads the new version, closes, and starts again. Your data stays.",
+    "install": "Update and restart",
+    "loading": "Loading: {{received}} of {{total}}",
+    "stop": "Stop",
+    "unavailable": "Qne cannot look for new versions at the moment. Start Qne again.",
+    "problems": {
+      "unreachable": "Qne could not load this from the internet. Check your connection and try again.",
+      "rejected": "Nothing was changed: what came from the internet did not pass Qne's safety checks.",
+      "cancelled": "Stopped. What was already loaded is kept for the next attempt.",
+      "failed": "This did not work. Nothing was changed. Try again."
+    }
   }
 }

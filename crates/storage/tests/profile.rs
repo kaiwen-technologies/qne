@@ -540,3 +540,66 @@ fn only_the_new_passphrase_opens_after_a_change_and_old_backups_keep_theirs() {
         stage(right).unwrap();
     }
 }
+
+#[test]
+fn before_a_newer_schema_the_profile_is_copied_as_it_was() {
+    const NEWER: Schema = Schema {
+        owner: "ledger",
+        migrations: &[
+            SCHEMA.migrations[0],
+            "DELETE FROM debit; ALTER TABLE debit ADD COLUMN paid INTEGER;",
+        ],
+    };
+    const BROKEN: Schema = Schema {
+        owner: "ledger",
+        migrations: &[SCHEMA.migrations[0], "DELETE FROM missing;"],
+    };
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("profile");
+    let copy = dir.join("before-update");
+    let profile = Profile::create(&dir, PASSPHRASE, &[SCHEMA]).unwrap();
+    book(&profile);
+    drop(profile);
+    drop(Profile::open(&dir, &[SCHEMA]).unwrap());
+    assert!(!copy.exists(), "nothing was going to change");
+
+    // Without room for the copy nothing changes. A file where its folder goes does the same.
+    fs::write(dir.join("before-update.new"), "").unwrap();
+    assert!(Profile::open(&dir, &[NEWER]).is_err());
+    fs::remove_file(dir.join("before-update.new")).unwrap();
+    assert!(Profile::open(&dir, &[BROKEN]).is_err());
+    assert_eq!(totals(&Profile::open(&dir, &[SCHEMA]).unwrap()), (1, 1));
+
+    let profile = Profile::open(&dir, &[NEWER]).unwrap();
+    assert_eq!(totals(&profile), (0, 1));
+    drop(profile);
+    assert!(!dir.join("before-update.new").exists());
+    // An older Qne can no longer read the profile, but it can read the copy, with either key.
+    assert!(matches!(
+        Profile::open(&dir, &[SCHEMA]),
+        Err(Error::NewerSchema { .. })
+    ));
+    for lost in [None, Some("key.dpapi")] {
+        let old = root.path().join(format!("old-{}", lost.is_some()));
+        let generation = old.join("gen-0123456789abcdef");
+        fs::create_dir_all(&generation).unwrap();
+        for file in ["qne.db", "key.dpapi", "key.recovery"] {
+            if Some(file) != lost {
+                fs::copy(copy.join(file), generation.join(file)).unwrap();
+            }
+        }
+        fs::write(old.join("CURRENT"), "gen-0123456789abcdef").unwrap();
+        let opened = match lost {
+            None => Profile::open(&old, &[SCHEMA]),
+            Some(_) => Profile::recover(&old, PASSPHRASE, &[SCHEMA]),
+        };
+        assert_eq!(totals(&opened.unwrap()), (1, 1));
+    }
+    let profile = Profile::open(&dir, &[NEWER]).unwrap();
+    assert!(copy.exists(), "opening again changes nothing");
+    let other = "another passphrase for this";
+    assert!(profile.change_passphrase("wrong", other).is_err());
+    assert!(copy.exists());
+    profile.change_passphrase(PASSPHRASE, other).unwrap();
+    assert!(!copy.exists(), "it opened with the old passphrase");
+}

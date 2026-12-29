@@ -1,6 +1,7 @@
 // Installs, updates and removes signed modules in the real window, without restarting Qne.
 // Usage: node scripts/packages.mjs <qne-desktop.exe built with the dev-modules feature> [scenario...]
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -18,6 +19,7 @@ import {
 } from "./app.mjs";
 import { serveHttps } from "./https-server.mjs";
 import { Registry } from "./registry.mjs";
+import { serveUpdates } from "./updates.mjs";
 
 const exe = process.argv[2];
 const ONE = "test.one";
@@ -118,6 +120,21 @@ function drive(shell, port) {
     );
   };
   return { has, press, act, openAndRead, leave };
+}
+
+/** A program that only writes down how it was started. Its compiler is a part of Windows. */
+function noteTaker(note) {
+  const folder = temporaryDirectory("installer");
+  const source = join(folder, "setup.cs");
+  writeFileSync(
+    source,
+    `class Setup { static void Main(string[] all) {
+      System.IO.File.WriteAllText(@"${note}", string.Join(" ", all)); } }`,
+  );
+  const compiler = "Microsoft.NET/Framework64/v4.0.30319/csc.exe";
+  const options = { cwd: folder, stdio: "pipe" };
+  execFileSync(join(process.env.SystemRoot, compiler), ["/nologo", source], options);
+  return readFileSync(join(folder, "setup.exe"));
 }
 
 const scenarios = {
@@ -904,6 +921,75 @@ const scenarios = {
       await atHome(shell);
       await openAndRead("Test keeper", KEEPER);
       assert.equal(await note(port + 40), "newer");
+    });
+  },
+
+  /** Qne replaces itself only with what was signed and after a click. */
+  async selfUpdate(port) {
+    const data = temporaryDirectory("data");
+    const preferences = (updates) =>
+      writeFileSync(
+        join(data, "preferences.json"),
+        JSON.stringify({ theme: "dark", language: "en", updates }),
+      );
+    preferences("automatic");
+    const { releases, served, requests, url, env: updates } = await serveUpdates();
+    const env = { ...PROFILE, ...updates, QNE_DATA_DIR: data };
+    const installer = noteTaker(join(data, "ran.txt"));
+    const ran = () => existsSync(join(data, "ran.txt"));
+    const setups = () =>
+      readdirSync(join(data, "updates")).filter((name) => name.startsWith("setup-"));
+    const paths = () => requests.map(({ path }) => path);
+
+    await run(exe, port, env, async (shell, app) => {
+      const { has, press, act } = drive(shell, port);
+      await until("Qne looks by itself", () => paths().includes("/app.dsse.json"));
+      const { accept, host, ...said } = requests[0].headers;
+      assert.deepEqual(said, { "user-agent": "Qne" }, "not even the version");
+      await press("Settings");
+      // Nothing has been published.
+      await act("Look now", "alert", "Check your connection");
+
+      releases.publish("99.0.0", installer, url, { forged: true });
+      await act("Look now", "alert", "safety checks");
+      assert.ok(!(await has("Update and restart")));
+
+      releases.publish("99.0.0", installer, url);
+      served.installer = Buffer.from(installer);
+      served.installer[installer.length - 1] ^= 1;
+      await press("Look now");
+      await until("the version is offered", () => has("Update and restart"));
+      assert.deepEqual(setups(), [], "nothing is loaded before the click");
+      await act("Update and restart", "alert", "safety checks");
+      assert.deepEqual(setups(), []);
+      const unseen = await shell.evaluate(`window.__TAURI_INTERNALS__.invoke("install_qne_update",
+        { version: "99.0.1" }).then(() => "installed", (error) => error)`);
+      assert.equal(unseen, "rejected", "only the version that was shown is installed");
+      assert.ok(!ran() && app.exitCode === null);
+
+      releases.publish("0.0.0", installer, url);
+      await act("Look now", "status", "newest version");
+    });
+
+    // Found earlier, and Qne does not look by itself any more.
+    releases.publish("99.0.0", installer, url);
+    served.installer = installer;
+    await run(exe, port + 20, env, async (shell) => {
+      const { has } = drive(shell, port + 20);
+      await until("it is offered on the home page", () => has("Qne 99.0.0 is available"));
+    });
+    preferences("manual");
+    const before = requests.length;
+    await run(exe, port + 40, env, async (shell, app) => {
+      const { press } = drive(shell, port + 40);
+      await press("Qne 99.0.0 is available");
+      assert.equal(requests.length, before, "it did not look");
+      await press("Update and restart");
+      await until("the installer runs", ran);
+      assert.equal(readFileSync(join(data, "ran.txt"), "utf8"), "/P /UPDATE /R");
+      await until("Qne has ended", () => app.exitCode !== null);
+      assert.equal(app.exitCode, 0);
+      assert.deepEqual(paths().slice(before), ["/setup.exe"]);
     });
   },
 

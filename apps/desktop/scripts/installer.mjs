@@ -1,10 +1,12 @@
 // Installs, updates and removes Qne with the built installer.
-// Usage, only on a computer that is thrown away: node scripts/installer.mjs <folder of the installer>
+// Usage, only on a computer that is thrown away:
+// node scripts/installer.mjs <folder of the installer> <qne-desktop.exe built with dev-modules>
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { powershell, temporaryDirectory, until } from "./app.mjs";
+import { PROFILE, powershell, run, temporaryDirectory, until } from "./app.mjs";
+import { serveUpdates } from "./updates.mjs";
 
 if (!process.env.CI) {
   console.error("This installs Qne and deletes its data. It runs only on CI.");
@@ -20,7 +22,7 @@ const shortcut = join(APPDATA, "Microsoft/Windows/Start Menu/Programs/Qne.lnk");
 const kept = join(data, "profile", "kept.txt");
 const KEY = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Qne";
 
-const [folder] = process.argv.slice(2);
+const [folder, development] = process.argv.slice(2);
 const found = readdirSync(folder).filter((name) => name.endsWith("-setup.exe"));
 assert.equal(found.length, 1, "one installer");
 const setup = join(folder, found[0]);
@@ -88,6 +90,33 @@ assert.ok(original() && existsSync(shortcut));
 assert.equal(readFileSync(kept, "utf8"), "kept");
 console.log("updated, also while it runs");
 
+// Qne updates itself. The one that does it is a build that trusts the keys of this test, but the
+// installer is the real one.
+powershell(`Set-ItemProperty '${KEY}' DisplayVersion '0.0.0-old'`);
+writeFileSync(exe, "older");
+const { releases, served, url, env: updates } = await serveUpdates();
+served.installer = readFileSync(setup);
+releases.publish("99.0.0", served.installer, url);
+const own = { ...PROFILE, ...updates, QNE_DATA_DIR: temporaryDirectory("update") };
+await run(development, 9500, own, async (shell, app) => {
+  const found = "document.body.textContent.includes('99.0.0')";
+  await until("the new version is found", () => shell.evaluate(found));
+  // Its answer may never come, because Qne ends.
+  await shell.evaluate(`void window.__TAURI_INTERNALS__
+    .invoke("install_qne_update", { version: "99.0.0" })
+    .catch((error) => { document.body.textContent = "refused: " + error; })`);
+  await until("Qne has ended", () => app.exitCode !== null, 60_000);
+  assert.equal(app.exitCode, 0);
+});
+await until("the program is replaced", () => original(), 120_000);
+const started = `Get-Process qne-desktop -ErrorAction SilentlyContinue |
+  Where-Object Path -eq '${exe}'`;
+await until("Qne starts again", () => powershell(`(${started}).Id`) !== "", 60_000);
+assert.equal(value("DisplayVersion"), version);
+assert.equal(readFileSync(kept, "utf8"), "kept");
+powershell(`${started} | Stop-Process -Force`);
+console.log("Qne updated itself and started again");
+
 await uninstall();
 assert.ok(!existsSync(shortcut));
 assert.equal(readFileSync(kept, "utf8"), "kept", "the data stays");
@@ -97,3 +126,5 @@ assert.equal(install(), 0);
 await uninstall("/DELETEAPPDATA");
 await until("the data is deleted", () => !existsSync(data));
 console.log("uninstalled with the data, because it was asked for");
+// The server is still listening.
+process.exit(0);

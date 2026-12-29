@@ -6,6 +6,7 @@
 //! No network access: the caller downloads and passes bytes in. Time is passed
 //! in by the caller.
 
+mod app;
 mod archive;
 mod envelope;
 mod fsutil;
@@ -17,6 +18,7 @@ mod trust;
 #[cfg(test)]
 mod tests;
 
+pub use app::{AppRelease, AppTrust, MAX_APP_BYTES};
 pub use archive::{ArchiveError, Limits};
 pub use metadata::{Catalog, Module, Publisher, Release, Revocation, Timestamp};
 pub use resolve::{
