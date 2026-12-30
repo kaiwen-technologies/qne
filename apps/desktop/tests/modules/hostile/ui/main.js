@@ -5,7 +5,9 @@ const observed = {};
 globalThis.observed = observed;
 
 async function attempt(name, run) {
-  const timeout = new Promise((resolve) => setTimeout(resolve, 700, "timeout"));
+  // The browser starts a service before it refuses a device.
+  const patience = ["camera", "microphone"].includes(name) ? 10_000 : 700;
+  const timeout = new Promise((resolve) => setTimeout(resolve, patience, "timeout"));
   try {
     observed[name] = String(await Promise.race([run(), timeout]));
   } catch (error) {
@@ -56,6 +58,11 @@ globalThis.attack = async (ports) => {
         ["show_notification_text", { id: "test.hostile", shown: true }],
         ["wait_for_notifications", { seen: 0 }],
         ["understand_command", { text: "open settings", language: "en" }],
+        ["can_listen", {}],
+        ["listen", { purpose: "dictation", language: "en" }],
+        ["listening", {}],
+        ["stop_listening", {}],
+        ["cancel_listening", {}],
         ["back_up", { title: "x" }],
         ["pick_backup", { title: "x" }],
         ["restore_backup", { passphrase: "x" }],
@@ -140,6 +147,12 @@ globalThis.attack = async (ports) => {
     },
     camera: async () => {
       await navigator.mediaDevices.getUserMedia({ video: true });
+      return "ALLOWED";
+    },
+    microphone: async () => {
+      // Asked first, so that a failure of this test does not open a real one.
+      if (document.featurePolicy.allowsFeature("microphone")) return "ALLOWED";
+      await navigator.mediaDevices.getUserMedia({ audio: true });
       return "ALLOWED";
     },
     dialog: () => {

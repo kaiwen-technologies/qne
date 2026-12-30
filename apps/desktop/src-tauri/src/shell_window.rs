@@ -1,13 +1,13 @@
 //! The main window, with the WebView restrictions required by ADR-0007.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use tauri::{
     App, Manager as _, WebviewUrl, WebviewWindowBuilder,
     webview::{NewWindowResponse, PageLoadEvent},
 };
 
-use crate::{leave_key, memory_guard, modules::Modules};
+use crate::{leave_key, memory_guard, modules::Modules, speech::Speech};
 
 /// WebRTC ignores the content security policy, so it is removed from every frame.
 const REMOVE_WEBRTC: &str =
@@ -45,6 +45,8 @@ pub fn open(app: &App, data: PathBuf) -> tauri::Result<()> {
             if payload.event() == PageLoadEvent::Started {
                 // A reloaded shell has forgotten what it had open.
                 window.state::<Modules>().close_all();
+                // Nor does it show the microphone any more.
+                window.state::<Arc<Speech>>().cancel();
             } else if window.state::<memory_guard::Guard>().has_modules() {
                 // A refused reload also ends here.
                 return;

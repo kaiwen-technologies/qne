@@ -14,11 +14,14 @@ import { changePreferences, type Preferences } from "./preferences";
 import type { ProfileStatus } from "./profile/api";
 import { ProfilePage } from "./profile/profile-page";
 import { Appearance, Settings } from "./settings";
+import { DictationPage } from "./speech/dictation-page";
+import { useCanListen } from "./speech/use-speech";
 import { THEMES, useTheme } from "./theme/theme";
 import { useQneUpdate } from "./update/use-qne-update";
 
 type Page =
-  { at: "home" | "notifications" | "settings" } | { at: "module" | "network"; module: Module };
+  | { at: "home" | "notifications" | "settings" | "dictation" }
+  | { at: "module" | "network"; module: Module };
 
 interface AppProps {
   initial: Preferences;
@@ -33,6 +36,7 @@ export function App({ initial, profile = "open" }: AppProps) {
   const [waiting, setWaiting] = useState(profile === "open" ? undefined : profile);
   const library = useLibrary();
   const update = useQneUpdate();
+  const canListen = useCanListen();
   const notifications = useNotifications(!waiting);
   const { list } = notifications;
   const unread = list && list !== "failed" ? list.unread : 0;
@@ -54,8 +58,8 @@ export function App({ initial, profile = "open" }: AppProps) {
       // Filling in a form automatically sends events without a key.
       if (event.key?.toLowerCase() !== "k" || !ctrlKey || altKey || shiftKey || metaKey) return;
       event.preventDefault();
-      // Not over a question that waits for an answer.
-      if (!repeat && !document.querySelector("dialog[open]")) search();
+      // Not over a question that waits for an answer, nor over the sign that the microphone is on.
+      if (!repeat && !document.querySelector("dialog[open], [data-listening]")) search();
     };
     window.addEventListener("keydown", open);
     return () => window.removeEventListener("keydown", open);
@@ -113,6 +117,9 @@ export function App({ initial, profile = "open" }: AppProps) {
       action("navigation.home", "palette.home", none, () => setPage({ at: "home" })),
       action("navigation.settings", "palette.settings", none, () => setPage({ at: "settings" })),
       action("navigation.notifications", "palette.notifications", none, showNotifications),
+      ...(canListen
+        ? [action("navigation.dictation", "speech.open", none, () => setPage({ at: "dictation" }))]
+        : []),
       // While something changes, a module cannot be opened from the list either.
       ...(busy === "changing" ? [] : (known?.modules ?? [])).flatMap((module) => {
         if (module.hidden) return [];
@@ -232,6 +239,7 @@ export function App({ initial, profile = "open" }: AppProps) {
           onClose={home}
         />
       )}
+      {page.at === "dictation" && <DictationPage onClose={home} />}
       {page.at === "notifications" && (
         <NotificationsPage
           list={list}

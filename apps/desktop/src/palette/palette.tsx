@@ -1,9 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ListeningPanel } from "../speech/listening-panel";
+import { useCanListen, useListening } from "../speech/use-speech";
 import { type Action, search } from "./actions";
 import { useUnderstood } from "./understand";
 
-/** Finds an action by typing and runs it. Only mounted while it is open. */
+/** What fits into the field. */
+const LONGEST = 200;
+
+/** Finds an action by typing or speaking and runs it. Only mounted while it is open. */
 export function Palette({ actions, onClose }: { actions: Action[]; onClose: () => void }) {
   const { t, i18n } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -11,6 +16,17 @@ export function Palette({ actions, onClose }: { actions: Action[]; onClose: () =
   // By ID, because modules may be added to the list while it is shown.
   const [chosen, setChosen] = useState<string>();
   const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const speakButton = useCanListen();
+  // As if it had been typed. Nothing runs until the user picks it.
+  const listening = useListening("command", (text) => {
+    // Models end a sentence with a dot, and no command has one.
+    if (text) {
+      setQuery(text.replace(/[.!?…]+$/, "").slice(0, LONGEST));
+      setChosen(undefined);
+    }
+    input.current?.focus();
+  });
   const understood = useUnderstood(query, i18n.resolvedLanguage ?? "en");
   const matching = search(actions, query);
   // After the others, so that an answer never changes what Enter does.
@@ -59,6 +75,7 @@ export function Palette({ actions, onClose }: { actions: Action[]; onClose: () =
       onClick={(event) => event.target === dialog.current && dialog.current.close()}
     >
       <input
+        ref={input}
         type="text"
         role="combobox"
         aria-label={t("palette.label")}
@@ -69,7 +86,7 @@ export function Palette({ actions, onClose }: { actions: Action[]; onClose: () =
         placeholder={t("palette.label")}
         autoComplete="off"
         spellCheck={false}
-        maxLength={200}
+        maxLength={LONGEST}
         className="w-full border-border border-b bg-transparent px-4 py-3 outline-none"
         value={query}
         onChange={(event) => {
@@ -83,12 +100,27 @@ export function Palette({ actions, onClose }: { actions: Action[]; onClose: () =
           if (step && found.length > 0) {
             event.preventDefault();
             setChosen(found[(index + step + found.length) % found.length]?.id);
-          } else if (event.key === "Enter" && current) {
+          } else if (event.key === "Enter" && current && !listening.active) {
             event.preventDefault();
-            run(current);
+            // Still held from the button that ended the listening.
+            if (!event.repeat) run(current);
           }
         }}
       />
+      {speakButton && (
+        <div className="border-border border-b">
+          {!listening.active && (
+            <button
+              type="button"
+              className="m-2 rounded-md px-3 py-1.5 hover:bg-surface"
+              onClick={listening.start}
+            >
+              {t("speech.speak")}
+            </button>
+          )}
+          <ListeningPanel listening={listening} />
+        </div>
+      )}
       <p role="status" className={said?.visible ? "px-4 py-3 text-muted" : "sr-only"}>
         {said?.text}
       </p>

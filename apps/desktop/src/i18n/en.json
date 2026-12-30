@@ -279,5 +279,28 @@
       "cancelled": "Stopped. What was already loaded is kept for the next attempt.",
       "failed": "This did not work. Nothing was changed. Try again."
     }
+  },
+  "speech": {
+    "dictation": "Dictation",
+    "open": "Open dictation",
+    "speak": "Speak",
+    "meaning": "What you say becomes text here. Qne saves neither the sound nor the text: copy what you want to keep before you leave this page.",
+    "text": "Text",
+    "start": "Start dictating",
+    "stop": "Stop",
+    "cancel": "Cancel",
+    "level": "How loud it is",
+    "starting": "Opening the microphone…",
+    "listening": "The microphone is on. Qne is listening.",
+    "finishing": "The microphone is off. Working on your last words…",
+    "time": "{{seconds}} of at most {{limit}} seconds",
+    "nothing": "Nothing was understood.",
+    "problems": {
+      "noMicrophone": "No microphone could be opened. Check that one is connected and chosen in the Windows sound settings, and that Windows lets desktop apps use it.",
+      "denied": "Windows does not let apps use the microphone. You can change this in the Windows settings under Privacy & security, Microphone.",
+      "interrupted": "Listening was interrupted, so there is no text. The microphone may have been disconnected, or this computer is too busy.",
+      "busy": "Qne is still working on what was said before. Try again in a moment.",
+      "failed": "The speech could not be turned into text."
+    }
   }
 }
