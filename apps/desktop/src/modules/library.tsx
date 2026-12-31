@@ -417,11 +417,9 @@ export function formatSize(bytes: number, language: string) {
 
 /** Told apart by the first letter. A module brings no picture that Qne would show here. */
 function Marker({ name }: { name: string }) {
-  return (
-    <span aria-hidden="true" className="marker">
-      {[...name.trim()][0]?.toLocaleUpperCase()}
-    </span>
-  );
+  const letter = [...name.trim()][0]?.toLocaleUpperCase();
+  // Drawn by the style sheet, so that it is no part of the name.
+  return <span aria-hidden="true" className="marker" data-letter={letter} />;
 }
 
 /** Who the module is from. A module can call itself anything, but not this. */

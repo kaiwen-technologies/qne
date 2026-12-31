@@ -272,6 +272,9 @@
     color: var(--background);
     font-family: var(--font-display);
     font-weight: 600;
+    &::before {
+      content: attr(data-letter);
+    }
   }
 }
 
