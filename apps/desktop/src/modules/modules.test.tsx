@@ -321,7 +321,7 @@ test("a module is installed only in the version and with the permissions that we
   render(<App initial={DEFAULTS} />);
   await settle();
   expect(
-    screen.getByText("Asks for: connecting to the internet (example.com) · Download size: 1.5 KB"),
+    screen.getByText("Asks for: connecting to the internet (example.com). Download size: 1.5 KB"),
   ).toBeInTheDocument();
   listed = {};
   fireEvent.click(screen.getByRole("button", { name: "Install test.one" }));

@@ -5,8 +5,7 @@ import type { Preferences } from "../preferences";
 import { cancelQneUpdate } from "./api";
 import type { QneUpdateState } from "./use-qne-update";
 
-const BUTTON =
-  "justify-self-start rounded-md border border-control px-3 py-1.5 hover:bg-surface aria-disabled:opacity-50";
+const BUTTON = "button justify-self-start";
 
 interface Props {
   update: QneUpdateState;
@@ -34,8 +33,8 @@ export function QneUpdate({ update, updates, onChange }: Props) {
   const { problem } = outcome ?? {};
   const stopped = problem === "cancelled";
   return (
-    <section className="grid gap-2 border-border border-b py-3">
-      <h2 ref={heading} tabIndex={-1} className="font-medium outline-none">
+    <section className="section">
+      <h2 ref={heading} tabIndex={-1}>
         {t("update.title")}
       </h2>
       <label className="flex items-center gap-2">

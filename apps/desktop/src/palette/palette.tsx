@@ -1,3 +1,4 @@
+import { Mic } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ListeningPanel } from "../speech/listening-panel";
@@ -76,7 +77,7 @@ export function Palette({ actions, speech, onClose }: Props) {
     <dialog
       ref={dialog}
       aria-label={t("palette.title")}
-      className="mx-auto mt-24 w-full max-w-lg rounded-lg border border-control bg-background p-0 text-foreground backdrop:bg-black/50"
+      className="dialog mx-auto mt-24 w-full max-w-2xl p-0"
       onClose={onClose}
       onClick={(event) => event.target === dialog.current && dialog.current.close()}
     >
@@ -93,7 +94,7 @@ export function Palette({ actions, speech, onClose }: Props) {
         autoComplete="off"
         spellCheck={false}
         maxLength={LONGEST}
-        className="w-full border-border border-b bg-transparent px-4 py-3 outline-none"
+        className="w-full border-border border-b bg-transparent px-5 py-4 text-lg outline-none"
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
@@ -116,15 +117,14 @@ export function Palette({ actions, speech, onClose }: Props) {
       {speech.installed && (
         <div className="border-border border-b">
           {!listening.active && (
-            <button
-              type="button"
-              className="m-2 rounded-md px-3 py-1.5 hover:bg-surface"
-              onClick={listening.start}
-            >
+            <button type="button" className="button-quiet m-2" onClick={listening.start}>
+              <Mic aria-hidden="true" size={18} />
               {t("speech.speak")}
             </button>
           )}
-          <ListeningPanel listening={listening} />
+          <div className="px-5">
+            <ListeningPanel listening={listening} />
+          </div>
         </div>
       )}
       <p role="status" className={said?.visible ? "px-4 py-3 text-muted" : "sr-only"}>
@@ -134,7 +134,7 @@ export function Palette({ actions, speech, onClose }: Props) {
         id={id}
         role="listbox"
         aria-label={t("palette.title")}
-        className="max-h-80 overflow-auto"
+        className="max-h-96 overflow-auto p-2"
       >
         {found.map((action) => (
           // biome-ignore lint/a11y/useKeyWithClickEvents: the keys are handled in the input
@@ -144,10 +144,14 @@ export function Palette({ actions, speech, onClose }: Props) {
             role="option"
             tabIndex={-1}
             aria-selected={action === current}
-            className="cursor-pointer truncate border-transparent border-l-4 px-4 py-2 hover:bg-surface aria-selected:border-foreground aria-selected:bg-surface"
+            className="group flex min-h-11 cursor-pointer items-center gap-3 rounded-md px-3 py-1.5 hover:bg-surface aria-selected:bg-surface"
             onClick={() => run(action)}
           >
-            {action.title}
+            <span
+              aria-hidden="true"
+              className="h-3.5 w-2.5 flex-none rounded-[1px_5px_1px_5px] group-aria-selected:bg-foreground"
+            />
+            <span className="truncate">{action.title}</span>
           </div>
         ))}
       </div>

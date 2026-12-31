@@ -3,8 +3,7 @@ import { useTranslation } from "react-i18next";
 import { formatSize } from "../modules/library";
 import type { SpeechModelState } from "./use-speech-model";
 
-const BUTTON =
-  "justify-self-start rounded-md border border-control px-3 py-1.5 hover:bg-surface aria-disabled:opacity-50";
+const BUTTON = "button justify-self-start";
 
 /** Says what the speech model is and lets the user load or remove it. */
 export function SpeechModelSection({ speech }: { speech: SpeechModelState }) {
@@ -30,8 +29,8 @@ export function SpeechModelSection({ speech }: { speech: SpeechModelState }) {
   const stopped = problem === "cancelled";
   const { name, author, license, host, installed, partial, received } = model;
   return (
-    <section className="grid gap-2 border-border border-b py-3">
-      <h2 ref={heading} tabIndex={-1} className="font-medium outline-none">
+    <section className="section">
+      <h2 ref={heading} tabIndex={-1}>
         {t("speech.model.title")}
       </h2>
       <p>{t(installed ? "speech.model.installed" : "speech.model.missing")}</p>

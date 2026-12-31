@@ -12,10 +12,9 @@ export function ListeningPanel({ listening }: { listening: Listening }) {
     if (active) stopButton.current?.focus();
   }, [active]);
   const stage = progress?.stage ?? "starting";
-  const button =
-    "rounded-md border border-control px-3 py-1.5 hover:bg-surface aria-disabled:opacity-50";
+  const button = "button";
   return (
-    <div data-listening={active || undefined} className={active || result ? "px-4 py-3" : ""}>
+    <div data-listening={active || undefined} className={active || result ? "py-3" : ""}>
       <p role="status">
         {active ? t(`speech.${stage}`) : result === "nothing" && t("speech.nothing")}
       </p>

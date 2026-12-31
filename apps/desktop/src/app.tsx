@@ -1,6 +1,8 @@
+import { Bell, Mic, Search, Settings as SettingsIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LANGUAGES, type Language } from "./i18n";
+import { Mark } from "./mark";
 import { checkUpdates, type Module, moduleName } from "./modules/api";
 import { Library } from "./modules/library";
 import { ModulePage } from "./modules/module-page";
@@ -187,12 +189,13 @@ export function App({ initial, profile = "open" }: AppProps) {
     <>
       {page.at === "home" && (
         <div className="flex min-h-screen flex-col">
-          <header className="flex items-center gap-2 border-border border-b px-6 py-3">
-            <h1 className="mr-auto font-semibold text-lg">{t("home.title")}</h1>
+          <header className="flex flex-wrap items-center gap-1 border-border border-b px-6 py-2.5">
+            <Mark className="mr-1 h-6" />
+            <h1 className="mr-auto text-lg">{t("home.title")}</h1>
             {update.offer && (
               <button
                 type="button"
-                className="rounded-md px-3 py-1.5 hover:bg-surface"
+                className="button-quiet"
                 onClick={() => setPage({ at: "settings" })}
               >
                 {t("update.available", { version: update.offer.version })}
@@ -201,23 +204,30 @@ export function App({ initial, profile = "open" }: AppProps) {
             <button
               type="button"
               aria-keyshortcuts="Control+K"
-              className="rounded-md px-3 py-1.5 hover:bg-surface"
+              className="button-quiet"
               onClick={search}
             >
+              <Search aria-hidden="true" size={18} />
               {t("home.search")}
             </button>
             <button
               type="button"
-              className="rounded-md px-3 py-1.5 hover:bg-surface"
-              onClick={showNotifications}
+              className="button-quiet"
+              onClick={() => setPage({ at: "dictation" })}
             >
+              <Mic aria-hidden="true" size={18} />
+              {t("speech.dictation")}
+            </button>
+            <button type="button" className="button-quiet" onClick={showNotifications}>
+              <Bell aria-hidden="true" size={18} />
               {unread ? t("notifications.unread", { count: unread }) : t("notifications.title")}
             </button>
             <button
               type="button"
-              className="rounded-md px-3 py-1.5 hover:bg-surface"
+              className="button-quiet"
               onClick={() => setPage({ at: "settings" })}
             >
+              <SettingsIcon aria-hidden="true" size={18} />
               {t("settings.title")}
             </button>
           </header>

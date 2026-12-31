@@ -11,8 +11,11 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource-variable/funnel-display": "6.0.0",
+    "@fontsource-variable/funnel-sans": "6.0.0",
     "@tauri-apps/api": "^2.13.0",
     "i18next": "^27.2.16",
+    "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^18.0.4"

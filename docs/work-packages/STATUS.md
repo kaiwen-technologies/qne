@@ -39,9 +39,10 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 | WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run what modules ask for (WP-03). Backup and restore work with plain pages ([ADR-0014](../adr/0014-backups.md)). The passphrase can be changed by whoever knows the current one |
 | WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011). Notifications and requests in the background work, with a plain page (ADR-0015). Real modules wait for the root key |
 | WP-04 | in progress | [WP-04](WP-04.md). Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. The command palette offers what Qore understands (ADR-0016). Modules cannot offer commands |
-| WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette |
+| WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette; every page has the design language of Kaiwen |
 | WP-06 | in progress | [WP-06](WP-06.md). The microphone, the preparation of the sound and one model exist, with plain pages for commands and dictation (ADR-0019, ADR-0020). The user loads the model; without it none of this can be used. A real microphone was never tried |
-| WP-07 to WP-09 | not started | |
+| WP-07 | in progress | [WP-07](WP-07.md). First versions of Notes and Tasks work as isolated modules with test signatures. Nobody can install them before the root key exists |
+| WP-08 to WP-09 | not started | |
 
 ## Gates
 
@@ -62,6 +63,25 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-notes-tasks`, Windows 11, 2026-12-31, no CI:
+
+| Check | Result |
+|---|---|
+| `pnpm check`; tests of the modules | clean; 23 passed |
+| `clippy` and tests of `qne-module-cli`, the only changed Rust code | clean; 10 passed |
+| `packages.mjs` with the app of `feat/wp-05-design` | 16 of 16. After the fixes that followed the review only `personal` ran again, and passed |
+
+`feat/wp-05-design`, Windows 11, 2026-12-31, no CI:
+
+| Check | Result |
+|---|---|
+| `biome`, `tsc`, frontend tests | clean; 104 passed |
+| `isolation.mjs` | 16 of 16, after a fix: the first letter of a module, drawn beside its name, had become a part of the button's name. `api` expected the old background and passed with the new one |
+| `packages.mjs` | 15 of 15. `speech` first failed because its small test model was in no commit |
+| `smoke.mjs` with the release build | passed twice |
+
+The Rust code is the same as in pull request 38.
 
 `feat/wp-06-recogniser`, Windows 11, 2026-12-31, no CI:
 

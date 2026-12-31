@@ -66,7 +66,7 @@ export function ChangePassphrase() {
         spellCheck={false}
         aria-invalid={problem !== undefined && FIELD[problem] === name}
         aria-describedby={description}
-        className="rounded-md border border-control bg-background px-3 py-1.5"
+        className="field"
         value={typed[name]}
         onChange={(event) => setTyped({ ...typed, [name]: event.target.value })}
       />
@@ -74,8 +74,8 @@ export function ChangePassphrase() {
   );
 
   return (
-    <section className="grid gap-2 border-border border-b py-3">
-      <h2 className="font-medium">{t("passphrase.title")}</h2>
+    <section className="section">
+      <h2>{t("passphrase.title")}</h2>
       <p className="text-muted text-sm">{t("passphrase.meaning")}</p>
       <form ref={form} className="grid gap-2" onSubmit={submit}>
         {input("current", t("passphrase.current"))}
@@ -92,11 +92,7 @@ export function ChangePassphrase() {
           />
           {t("profile.show")}
         </label>
-        <button
-          type="submit"
-          aria-disabled={busy}
-          className="justify-self-start rounded-md border border-control px-3 py-1.5 hover:bg-surface"
-        >
+        <button type="submit" aria-disabled={busy} className="button justify-self-start">
           {t("passphrase.submit")}
         </button>
       </form>

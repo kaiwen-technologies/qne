@@ -1,0 +1,439 @@
+import { el, problem } from "./parts.js";
+import {
+  complete,
+  DONE,
+  doneKey,
+  group,
+  makeTask,
+  moment,
+  notice,
+  REPEATS,
+  TASK,
+  TELL,
+  today,
+} from "./tasks.js";
+import { TEXTS } from "./texts.js";
+
+/** @typedef {import("./tasks.js").Task} Task */
+/** @typedef {import("./tasks.js").Done} Done */
+
+/** How many finished ones are listed. All of them stay stored. */
+const SHOWN = 100;
+
+let { language } = await qne.ready;
+/** @type {Map<string, Task>} */
+const tasks = new Map();
+/** @type {Map<string, Done>} */
+const history = new Map();
+/** @type {string | undefined} The task that is being edited. */
+let editing;
+/** @type {Record<string, unknown> | undefined} What brings back the state before the last change. */
+let before;
+let day = today();
+let failed = false;
+/** Puts the texts of the fields into the present language. */
+let translate = () => {};
+let translateRow = () => {};
+
+const t = () => TEXTS[language];
+
+const heading = el("h1");
+const adding = el("div", { className: "row fields" });
+const said = el("p", { role: "status", className: "grow" });
+const undo = el("button", { type: "button", hidden: true, onclick: takeBack });
+const alert = el("p", { role: "alert" });
+const list = el("div");
+const doneTitle = el("summary");
+const doneList = el("ul");
+const done = el("details", {}, doneTitle, doneList);
+document.body.append(
+  el(
+    "main",
+    {},
+    heading,
+    adding,
+    alert,
+    el("div", { className: "row said" }, said, undo),
+    list,
+    done,
+  ),
+);
+
+/** Changes the lists as the storage was changed. `undefined` removes something.
+ * @param {Record<string, unknown>} changes */
+function apply(changes) {
+  for (const [key, value] of Object.entries(changes)) {
+    const [map, id] = key.startsWith(TASK)
+      ? [tasks, key.slice(TASK.length)]
+      : [history, key.slice(DONE.length)];
+    if (value === undefined) map.delete(id);
+    else map.set(id, /** @type {never} */ (value));
+  }
+}
+
+/** @param {Record<string, unknown>} changes */
+function current(changes) {
+  return Object.fromEntries(
+    Object.keys(changes).map((key) => [
+      key,
+      key.startsWith(TASK)
+        ? tasks.get(key.slice(TASK.length))
+        : history.get(key.slice(DONE.length)),
+    ]),
+  );
+}
+
+/** Everything that stores something runs one after the other, on what the last one left. */
+let queue = Promise.resolve();
+
+/** @template T
+ * @param {() => Promise<T>} work
+ * @returns {Promise<T>} */
+function inTurn(work) {
+  const result = queue.then(work);
+  queue = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+}
+
+/**
+ * Stores first, and shows it afterwards: what is on the page is what is kept.
+ * @param {() => { changes: Record<string, unknown>, message: string, undoable?: boolean } | undefined} make
+ *   Looks at the state when it is its turn. Nothing, if there is no longer anything to change.
+ */
+function change(make) {
+  return inTurn(async () => {
+    const wanted = make();
+    if (!wanted) return false;
+    const { changes, message, undoable = false } = wanted;
+    const ids = Object.keys(changes).flatMap((key) =>
+      key.startsWith(TASK) ? [key.slice(TASK.length)] : [],
+    );
+    alert.textContent = "";
+    try {
+      const tell = Object.fromEntries(ids.map((id) => [TELL + id, true]));
+      await qne.storage.write({ ...changes, ...tell });
+    } catch (error) {
+      alert.textContent = problem(error, language);
+      show();
+      return false;
+    }
+    before = undoable ? current(changes) : undefined;
+    apply(changes);
+    said.textContent = message;
+    undo.hidden = !undoable;
+    show();
+    for (const id of ids) inTurn(() => remind(id));
+    return true;
+  });
+}
+
+/** Asks Qne to remind at the time of the task, or no longer to.
+ * @param {string} id */
+async function remind(id) {
+  const task = tasks.get(id);
+  const at = task ? moment(task) : null;
+  const ahead = at !== null && at > Date.now();
+  try {
+    if (task && ahead) await qne.notifications.show({ ...notice(task.title), at, key: id });
+    else await qne.notifications.cancel(id);
+    await qne.storage.remove(TELL + id);
+  } catch {
+    // It is tried again at the next start.
+    if (ahead) alert.textContent = t().reminderFailed;
+  }
+}
+
+async function takeBack() {
+  const changes = before;
+  if (changes) await change(() => ({ changes, message: t().undone }));
+  heading.focus();
+}
+
+/** @param {string} id */
+function finish(id) {
+  return change(() => {
+    const task = tasks.get(id);
+    if (!task || task.done) return;
+    const { task: after, done } = complete(task);
+    const message =
+      done && after.date ? t().next(task.title, when(after)) : t().finished(task.title);
+    const changes = { [TASK + id]: after, ...(done && { [doneKey(done)]: done }) };
+    return { changes, message, undoable: true };
+  });
+}
+
+/** @param {string} id */
+function remove(id) {
+  return change(() => {
+    const task = tasks.get(id);
+    if (!task) return;
+    const changes = { [TASK + id]: undefined };
+    return { changes, message: t().removed(task.title), undoable: true };
+  });
+}
+
+/** Day and time in the user's words.
+ * @param {{ date: string | null, time?: string | null }} task */
+function when({ date, time }) {
+  if (!date) return "";
+  const text = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeZone: "UTC" }).format(
+    new Date(`${date}T00:00:00Z`),
+  );
+  return time ? `${text} ${time}` : text;
+}
+
+/** The fields of a new task or of one that is changed.
+ * @param {Element} place
+ * @param {Task} [task]
+ * @returns {() => void} Puts the texts into the present language. */
+function fields(place, task) {
+  const title = el("input", {
+    type: "text",
+    maxLength: 500,
+    className: "grow title",
+    value: task?.title ?? "",
+  });
+  const date = el("input", { type: "date", max: "9999-12-31", value: task?.date ?? "" });
+  const time = el("input", { type: "time", value: task?.time ?? "" });
+  const repeat = el(
+    "select",
+    {},
+    el("option", { value: "" }),
+    ...REPEATS.map((name) => el("option", { value: name })),
+  );
+  repeat.value = task?.repeat ?? "";
+  const ok = el("button", { type: "button", className: "primary", onclick: save });
+  const cancel = el("button", { type: "button", className: "quiet", onclick: close });
+  let busy = false;
+
+  async function save() {
+    if (busy) return;
+    if (!title.value.trim() || ((time.value || repeat.value) && !date.value)) {
+      const missing = title.value.trim() ? "needsDate" : "needsTitle";
+      alert.textContent = t()[missing];
+      (missing === "needsDate" ? date : title).focus();
+      return;
+    }
+    busy = true;
+    const written = {
+      title: title.value,
+      date: date.value,
+      time: time.value,
+      repeat: /** @type {never} */ (repeat.value),
+    };
+    const saved = await change(() => {
+      const made = makeTask(written, task && tasks.get(task.id));
+      return { changes: { [TASK + made.id]: made }, message: "" };
+    });
+    busy = false;
+    // What could not be stored stays in the fields.
+    if (!saved) return;
+    if (task) close();
+    else {
+      for (const field of [title, date, time, repeat]) field.value = "";
+      title.focus();
+    }
+  }
+
+  function close() {
+    if (!task) return;
+    editing = undefined;
+    show();
+    focusOn(task.id);
+  }
+
+  place.replaceChildren(title, date, time, repeat, ok, ...(task ? [cancel] : []));
+  // A frame in a sandbox has no forms, so Enter is ours.
+  for (const field of [title, date, time]) {
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) save();
+    });
+  }
+  const translate = () => {
+    const texts = t();
+    title.ariaLabel = title.placeholder = texts.what;
+    date.ariaLabel = texts.date;
+    time.ariaLabel = texts.time;
+    repeat.ariaLabel = texts.repeat;
+    for (const option of repeat.options)
+      option.textContent = texts.repeats[/** @type {"none"} */ (option.value || "none")];
+    ok.textContent = texts[task ? "save" : "add"];
+    cancel.textContent = texts.cancel;
+  };
+  translate();
+  return translate;
+}
+
+/** @param {string} selector */
+const inside = (selector) => /** @type {HTMLElement | null} */ (list.querySelector(selector));
+
+/** @param {string} id */
+const focusOn = (id) => inside(`[data-id="${CSS.escape(id)}"] button`)?.focus();
+
+/** @param {Task} task */
+function row(task) {
+  const texts = t();
+  if (editing === task.id) {
+    const place = el("li", { className: "row fields", "data-id": task.id });
+    translateRow = fields(place, task);
+    return place;
+  }
+  const about = [when(task), task.repeat && texts.repeats[task.repeat]].filter(Boolean).join(", ");
+  return el(
+    "li",
+    { className: "row task", "data-id": task.id },
+    el(
+      "label",
+      { className: "row grow" },
+      el("input", {
+        type: "checkbox",
+        onchange: (/** @type {{ currentTarget: HTMLInputElement }} */ { currentTarget }) => {
+          currentTarget.disabled = true;
+          finish(task.id);
+        },
+      }),
+      el(
+        "span",
+        { className: "grow" },
+        task.title,
+        about ? el("span", { className: "muted" }, about) : "",
+      ),
+    ),
+    el(
+      "button",
+      {
+        type: "button",
+        className: "quiet",
+        ariaLabel: `${texts.edit}: ${task.title}`,
+        onclick: () => {
+          editing = task.id;
+          show();
+          inside("input.title")?.focus();
+        },
+      },
+      texts.edit,
+    ),
+    el(
+      "button",
+      {
+        type: "button",
+        className: "quiet",
+        ariaLabel: `${texts.remove}: ${task.title}`,
+        onclick: () => remove(task.id),
+      },
+      texts.remove,
+    ),
+  );
+}
+
+/** Where the focus is in the list, to find it in the next one. */
+function focused() {
+  const active = /** @type {HTMLElement | null} */ (document.activeElement);
+  const item = active?.closest("li[data-id]");
+  if (!active || !item || !list.contains(item)) return;
+  const controls = "button, input, select";
+  const index = [...item.querySelectorAll(controls)].indexOf(active);
+  const text = active instanceof HTMLInputElement && active.type === "text" ? active : undefined;
+  const [start, end] = [text?.selectionStart ?? null, text?.selectionEnd ?? null];
+  return () => {
+    if (active.isConnected) {
+      active.focus();
+      text?.setSelectionRange(start, end);
+      return;
+    }
+    const id = CSS.escape(item.getAttribute("data-id") ?? "");
+    const again = list.querySelector(`[data-id="${id}"]`)?.querySelectorAll(controls)[index];
+    // It may be done or deleted.
+    const next = again ?? (undo.hidden ? heading : undo);
+    /** @type {HTMLElement} */ (next).focus();
+  };
+}
+
+function show() {
+  if (failed) return;
+  const refocus = focused();
+  const texts = t();
+  document.documentElement.lang = language;
+  heading.textContent = texts.title;
+  undo.textContent = texts.undo;
+  // What is being written stays.
+  const open = editing ? list.querySelector(".fields") : null;
+  const groups = Object.entries(group(tasks.values(), day)).filter(([, some]) => some.length);
+  list.replaceChildren(
+    ...groups.map(([name, some]) =>
+      el(
+        "section",
+        {},
+        el("h2", {}, texts.groups[/** @type {keyof typeof texts.groups} */ (name)]),
+        el(
+          "ul",
+          {},
+          ...some.map((task) =>
+            open && open.getAttribute("data-id") === task.id
+              ? /** @type {Node} */ (open)
+              : row(task),
+          ),
+        ),
+      ),
+    ),
+  );
+  if (!groups.length) list.append(el("p", { className: "muted" }, texts.empty));
+  refocus?.();
+
+  const finished = [...[...tasks.values()].filter((task) => task.done), ...history.values()].sort(
+    (a, b) => Number(b.done) - Number(a.done),
+  );
+  done.hidden = !finished.length;
+  doneTitle.textContent = `${texts.done} (${finished.length})`;
+  const date = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
+  doneList.replaceChildren(
+    ...finished
+      .slice(0, SHOWN)
+      .map((item) =>
+        el(
+          "li",
+          { className: "row task" },
+          el("span", { className: "grow" }, item.title),
+          el("span", { className: "muted" }, date.format(Number(item.done))),
+        ),
+      ),
+  );
+}
+
+qne.onContext((context) => {
+  ({ language } = context);
+  translate();
+  translateRow();
+  show();
+});
+// Another day may have begun.
+setInterval(() => {
+  if (day === today()) return;
+  day = today();
+  show();
+}, 30_000);
+
+heading.tabIndex = -1;
+show();
+try {
+  /** @type {Record<string, unknown>} */
+  const stored = {};
+  /** @type {string[]} */
+  const untold = [];
+  for await (const [key, value] of qne.storage.entries()) {
+    if (key.startsWith(TASK) || key.startsWith(DONE)) stored[key] = value;
+    else if (key.startsWith(TELL)) untold.push(key.slice(TELL.length));
+  }
+  apply(stored);
+  translate = fields(adding);
+  show();
+  for (const id of untold) inTurn(() => remind(id));
+} catch {
+  // Writing now could hide what is there.
+  failed = true;
+  list.replaceChildren();
+  alert.textContent = t().loadFailed;
+}

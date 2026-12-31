@@ -1,0 +1,99 @@
+main {
+  display: grid;
+  grid-template-columns: minmax(15rem, 22rem) 1fr;
+  height: 100vh;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  padding: 1.5rem 1rem 1rem 1.5rem;
+  border-right: 1px solid var(--border);
+}
+
+.side h1 {
+  flex: 1;
+  outline: none;
+  font-size: 1.75rem;
+}
+
+.side ul {
+  flex: 1;
+  overflow: auto;
+  margin-inline: -0.75rem;
+  padding: 0.25rem;
+}
+
+.note {
+  display: grid;
+  width: 100%;
+  border: 0;
+  text-align: left;
+}
+
+.note[aria-current] {
+  background: var(--surface);
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 1.5rem 2rem 1rem;
+}
+
+.editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 0;
+}
+
+#title,
+#text {
+  border-color: transparent;
+  padding-inline: 0.5rem;
+}
+
+#title {
+  font-family: "Funnel Display", "Segoe UI", system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+}
+
+#text {
+  flex: 1;
+  resize: none;
+}
+
+@media (width < 44rem) {
+  main {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .side {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding-right: 1.5rem;
+  }
+
+  .side ul {
+    max-height: 40vh;
+  }
+
+  #text {
+    min-height: 50vh;
+  }
+}

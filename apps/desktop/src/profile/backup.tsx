@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { type BackupProblem, backUp, backupProblem, pickBackup, restoreBackup } from "./api";
 import { Busy } from "./busy";
 
-const BUTTON = "rounded-md border border-control px-3 py-1.5 hover:bg-surface disabled:opacity-50";
+const BUTTON = "button";
 
 /** What happened last. A new element each time, so that the same message is read out again. */
 function useOutcome() {
@@ -39,8 +39,8 @@ export function MakeBackup() {
     setBusy(false);
   }
   return (
-    <section className="grid gap-2 border-border border-b py-3">
-      <h2 className="font-medium">{t("backup.make")}</h2>
+    <section className="section">
+      <h2>{t("backup.make")}</h2>
       <p className="text-muted text-sm">{t("backup.makeMeaning")}</p>
       <button
         type="button"
@@ -96,8 +96,8 @@ export function RestoreBackup({ replaces, onDone }: RestoreProps) {
   }
 
   return (
-    <section className="grid gap-2 border-border border-b py-3">
-      <h2 className="font-medium">{t("backup.restore")}</h2>
+    <section className="section">
+      <h2>{t("backup.restore")}</h2>
       <p className="text-muted text-sm">{t("backup.restoreMeaning")}</p>
       <button
         type="button"
@@ -115,7 +115,7 @@ export function RestoreBackup({ replaces, onDone }: RestoreProps) {
             id={`${id}-passphrase`}
             type="password"
             autoComplete="off"
-            className="rounded-md border border-control bg-background px-3 py-1.5"
+            className="field"
             value={passphrase}
             onChange={(event) => setPassphrase(event.target.value)}
           />
