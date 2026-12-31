@@ -92,7 +92,8 @@ async function check({ send, evaluate }, app) {
     { purpose: "command", language: "en" }).catch((error) => error)`;
   assert.equal(await evaluate(listen), "noModel");
 
-  const [current, ...next] = (await evaluate(labels)).slice(2, 5);
+  // After theme, language and what happens when the window is closed.
+  const [current, ...next] = (await evaluate(labels)).slice(3, 6);
   await evaluate(fill(current, "something else"));
   for (const label of next) await evaluate(fill(label, CHANGED));
   await evaluate(submit);

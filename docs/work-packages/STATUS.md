@@ -74,7 +74,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | `clippy`, also with `dev-modules`; `cargo test --workspace` | clean; all passed. The tests that need a model, a certificate or the registry are left out here |
 | `packages.mjs`, with the new scenario `hidden` | 17 of 17 |
 | `isolation.mjs` | 16 of 16 |
-| `smoke.mjs`, installer | only on CI |
+| `smoke.mjs` with the release build | passed twice, after a fix of the test itself, which knew neither the new settings nor the new field |
+| Installer | only on CI |
 
 Another AI agent reviewed each of the four parts. What it found is fixed; the fixes were not reviewed again.
 
