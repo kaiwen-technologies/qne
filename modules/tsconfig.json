@@ -12,8 +12,8 @@
     "noUnusedParameters": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "rootDirs": ["shared/ui", "notes/ui", "tasks/ui"],
+    "rootDirs": ["shared/ui", "habits/ui", "notes/ui", "tasks/ui"],
     "types": ["@qne/module-sdk"]
   },
-  "include": ["shared/ui", "notes/ui", "tasks/ui"]
+  "include": ["shared/ui", "habits/ui", "notes/ui", "tasks/ui"]
 }

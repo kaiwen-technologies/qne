@@ -1,4 +1,5 @@
-import { el, problem } from "./parts.js";
+import { today } from "./days.js";
+import { el, problem, turns } from "./parts.js";
 import {
   complete,
   DONE,
@@ -10,7 +11,6 @@ import {
   REPEATS,
   TASK,
   TELL,
-  today,
 } from "./tasks.js";
 import { TEXTS } from "./texts.js";
 
@@ -83,20 +83,7 @@ function current(changes) {
   );
 }
 
-/** Everything that stores something runs one after the other, on what the last one left. */
-let queue = Promise.resolve();
-
-/** @template T
- * @param {() => Promise<T>} work
- * @returns {Promise<T>} */
-function inTurn(work) {
-  const result = queue.then(work);
-  queue = result.then(
-    () => {},
-    () => {},
-  );
-  return result;
-}
+const inTurn = turns();
 
 /**
  * Stores first, and shows it afterwards: what is on the page is what is kept.

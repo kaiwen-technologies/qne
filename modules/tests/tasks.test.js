@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { complete, group, makeTask, moment, nextDate, today } from "../tasks/ui/tasks.js";
+import { today } from "../shared/ui/days.js";
+import { complete, group, makeTask, moment, nextDate } from "../tasks/ui/tasks.js";
 
 const task = (fields) => makeTask({ title: "Something", ...fields });
 

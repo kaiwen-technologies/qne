@@ -60,6 +60,22 @@ export function ask({ title, meaning, cancel, confirm }) {
   });
 }
 
+/** Runs what stores something one after the other, each on what the last one left. */
+export function turns() {
+  let queue = Promise.resolve();
+  /** @template T
+   * @param {() => Promise<T>} work
+   * @returns {Promise<T>} */
+  return (work) => {
+    const result = queue.then(work);
+    queue = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  };
+}
+
 const PROBLEMS = /** @type {const} */ ({
   en: {
     full: "There is no room for more. Your last change is not saved.",
