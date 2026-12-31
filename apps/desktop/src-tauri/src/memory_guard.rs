@@ -83,6 +83,13 @@ impl Guard {
         (self.lock().renderers.values()).any(|(_, owner)| owner.is_some())
     }
 
+    /// Ends what still runs for modules, because the window is gone, and forgets the rest.
+    pub fn end_all(&self) {
+        let all = std::mem::take(&mut *self.lock());
+        let modules = (all.renderers.values()).filter(|(_, owner)| owner.is_some());
+        modules.for_each(|(process, _)| process.end());
+    }
+
     fn lock(&self) -> MutexGuard<'_, Processes> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

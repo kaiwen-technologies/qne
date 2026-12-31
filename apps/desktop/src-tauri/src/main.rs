@@ -21,6 +21,7 @@ mod speech;
 mod speech_model;
 mod storage;
 mod toast;
+mod tray;
 mod updater;
 
 use std::{
@@ -168,6 +169,8 @@ fn main() {
             updater::install_qne_update,
             preferences::load_preferences,
             preferences::change_preferences,
+            tray::starts_with_windows,
+            tray::start_with_windows,
             storage::profile_status,
             storage::create_profile,
             storage::recover_profile,
@@ -203,7 +206,6 @@ fn main() {
                 None => app.path().app_local_data_dir()?,
             };
             let claim = single_instance::claim_or_exit(&directory)?;
-            let data = directory.clone();
             let modules = modules()?;
             modules.restore_choices(choices::Choices::load(&directory, choices::NETWORK));
             let storage = Arc::new(storage::Storage::with_work(directory.join("profile"), {
@@ -247,18 +249,34 @@ fn main() {
             app.manage(memory_guard::Guard::default());
             // Now jobs find the modules and the network.
             storage.wake();
-            shell_window::open(app, data)?;
+            tray::on_menu(app.handle());
+            if let Err(error) = tray::update(app.handle()) {
+                eprintln!("there is no icon beside the clock: {error}");
+            }
+            // Windows started it, and the user did not ask for a window. Without an open profile there
+            // is nothing to do in the background, and only the window can ask for the passphrase.
+            let hidden = std::env::args_os().any(|argument| argument == tray::BACKGROUND)
+                && storage.status() == storage::Status::Open
+                && tray::stays(app.handle());
+            if !hidden {
+                shell_window::open(app.handle())?;
+            }
             // Only now, so that a call that came earlier finds a window.
             claim.hold(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("the Qne window could not be started")
-        .run(|app, event| {
-            if let (tauri::RunEvent::Exit, Some(storage)) =
-                (event, app.try_state::<Arc<storage::Storage>>())
-            {
-                storage.close();
+        .run(|app, event| match event {
+            // Without a code it is because the last window was closed.
+            tauri::RunEvent::ExitRequested {
+                code: None, api, ..
+            } if tray::stays(app) => api.prevent_exit(),
+            tauri::RunEvent::Exit => {
+                if let Some(storage) = app.try_state::<Arc<storage::Storage>>() {
+                    storage.close();
+                }
             }
+            _ => {}
         });
 }

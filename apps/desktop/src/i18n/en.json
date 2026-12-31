@@ -352,5 +352,12 @@
     "meaning": "Qne contains free software that other people made. Here are their names and licences.",
     "show": "Show the list",
     "failed": "The list could not be opened."
+  },
+  "background": {
+    "title": "In the background",
+    "stays": "Keep running when the window is closed",
+    "meaning": "Reminders and notifications only come while Qne is running. In the background it has an icon beside the clock, where you can open or quit it. Its window and all modules are closed then, and the microphone is off.",
+    "starts": "Start in the background when I sign in to Windows",
+    "failed": "This did not work. Try again."
   }
 }

@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tauri::{AppHandle, Manager as _, Runtime};
+use tauri::{AppHandle, Manager as _};
 use windows::{
     Win32::{
         Foundation::{HANDLE, WAIT_OBJECT_0},
@@ -21,6 +21,8 @@ use windows::{
     },
     core::{HSTRING, h},
 };
+
+use crate::shell_window;
 
 const LANG_TURKISH: u32 = 0x1f;
 /// How long a second Qne waits for the first, which may be busy, or just closing.
@@ -84,16 +86,15 @@ impl Claim {
     }
 
     /// Holds the claim until the process ends, and shows the window whenever Qne is started again.
-    pub fn hold<R: Runtime>(self, app: AppHandle<R>) {
+    pub fn hold(self, app: AppHandle) {
         thread::spawn(move || {
             // Moves all of it: a closure takes only the fields it names, and would free the lock.
             let claim = self;
             while claim.called.wait(INFINITE) {
+                shell_window::show(&app);
                 let Some(window) = app.get_webview_window("main") else {
                     continue;
                 };
-                let _ = window.unminimize();
-                let _ = window.set_focus();
                 // Asks the window's thread, so there is no answer while it hangs.
                 if window.is_minimized().is_ok() {
                     let _ = claim.shown.set();

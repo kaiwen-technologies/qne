@@ -33,7 +33,7 @@ Option 3.
 
 - A module cannot compute anything in the background. What a fetch brought is looked at when the module is opened. A notification that depends on the answer is not possible.
 - Repeating reminders, snoozing, quiet hours and time zones are not part of this. A module can schedule the next ones itself, up to the limit.
-- Reminders do not appear while Qne is closed. That needs a tray icon and starting with Windows, both optional in the specification and not built.
+- Reminders do not appear while Qne is closed. That needs a tray icon and starting with Windows, both optional in the specification. [ADR-0021](0021-running-without-a-window.md) adds them.
 - Windows shows notifications only for a program that it knows, which the installer has to register. Until then this part can be tested only with a registration made for the test.
 
 ## What would reverse this

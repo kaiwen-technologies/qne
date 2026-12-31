@@ -25,6 +25,8 @@ fn main() {
         "install_qne_update",
         "load_preferences",
         "change_preferences",
+        "starts_with_windows",
+        "start_with_windows",
         "profile_status",
         "create_profile",
         "recover_profile",

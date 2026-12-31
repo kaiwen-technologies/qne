@@ -352,5 +352,12 @@
     "meaning": "Qne, başkalarının yaptığı özgür yazılımlar içerir. Adları ve lisansları burada.",
     "show": "Listeyi göster",
     "failed": "Liste açılamadı."
+  },
+  "background": {
+    "title": "Arka planda",
+    "stays": "Pencere kapanınca çalışmaya devam et",
+    "meaning": "Hatırlatmalar ve bildirimler yalnız Qne çalışırken gelir. Qne arka plandayken saatin yanında bir simgesi olur; oradan açabilir ya da tamamen kapatabilirsiniz. O sırada penceresi ve bütün modüller kapalıdır, mikrofon da kapalıdır.",
+    "starts": "Windows'ta oturum açtığımda arka planda başla",
+    "failed": "Bu işe yaramadı. Yeniden deneyin."
   }
 }

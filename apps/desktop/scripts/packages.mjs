@@ -1,7 +1,7 @@
 // Installs, updates and removes signed modules in the real window, without restarting Qne.
 // Usage: node scripts/packages.mjs <qne-desktop.exe built with the dev-modules feature> [scenario...]
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -14,6 +14,7 @@ import {
   HEADING,
   liveProfile,
   PROFILE,
+  powershell,
   run,
   targets,
   temporaryDirectory,
@@ -952,6 +953,90 @@ const scenarios = {
         await journal.run(`return document.querySelector("li textarea").value`),
         "Bugün güneşli",
       );
+    });
+  },
+
+  /** Without its window Qne goes on, nothing of WebView2 is left, and it can come back. */
+  async hidden(port) {
+    const { registry, env } = prepare();
+    const LATER = "test.later";
+    const permissions = [{ capability: "notifications.show", reasonKey: "module.name" }];
+    registry.add(LATER, "1.0.0", { manifest: { permissions } });
+    registry.publish();
+    const close = (app) => powershell(`(Get-Process -Id ${app.pid}).CloseMainWindow() | Out-Null`);
+    const children = (app) =>
+      powershell(`@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${app.pid}").Count`);
+    /** Started again, as from the start menu. Uses the data of the one that runs. */
+    const again = async () => {
+      const second = spawn(exe, [], { stdio: "ignore", env: { ...process.env, ...env } });
+      const code = await Promise.race([
+        new Promise((resolve) => second.once("exit", resolve)),
+        sleep(15_000, "still running"),
+      ]);
+      second.kill();
+      assert.equal(code, 0, "the second Qne ends");
+      const shell = await connect(port, "page", "tauri.localhost");
+      await until("the page is back", () => shell.evaluate(HEADING));
+      return shell;
+    };
+
+    await run(exe, port, env, async (first, app) => {
+      const { act, openAndRead } = drive(first, port);
+      await act(`Install ${LATER}`, "status", "was installed");
+      const change = { closing: "stays" };
+      await first.evaluate(`window.__TAURI_INTERNALS__.invoke("change_preferences",
+        { change: ${JSON.stringify(change)} })`);
+      await openAndRead("Test later", LATER);
+      const frame = await connect(port, "iframe", `qne-module.${LATER}.i`);
+      await frame.evaluate(`qne.notifications.show({ title: "Later", at: Date.now() + 6000 })`);
+      close(app); // With the module open.
+      await until("the window is gone", async () => (await targets(port)).length === 0);
+      await until("WebView2 is gone", () => children(app) === "0");
+      await sleep(6000);
+      assert.equal(app.exitCode, null, "Qne goes on");
+      const used = powershell(`(Get-Process -Id ${app.pid}).PrivateMemorySize64`);
+      console.log(`hidden: ${(Number(used) / 2 ** 20).toFixed(1)} MB private`);
+
+      const shell = await again();
+      const { has, openAndRead: openAgain, leave } = drive(shell, port);
+      await until("the reminder came meanwhile", () => has("Notifications, 1 unread"));
+      await openAgain("Test later", LATER);
+      await leave();
+
+      await shell.evaluate(`window.__TAURI_INTERNALS__.invoke("change_preferences",
+        { change: { closing: "ends" } })`);
+      close(app);
+      await until("Qne ends", () => app.exitCode !== null);
+      assert.equal(app.exitCode, 0);
+    });
+
+    /** As Windows starts it when the user signs in. */
+    const signIn = async (test) => {
+      const app = spawn(exe, ["--background"], {
+        stdio: "ignore",
+        env: {
+          ...process.env,
+          WEBVIEW2_USER_DATA_FOLDER: temporaryDirectory("webview"),
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+          ...env,
+        },
+      });
+      try {
+        await test(app);
+      } finally {
+        app.kill();
+      }
+      await until("the port is free", async () => (await targets(port)).length === 0);
+    };
+    const preferences = join(env.QNE_DATA_DIR, "preferences.json");
+    await signIn(() => connect(port, "page", "tauri.localhost")); // Nobody asked for the background.
+    const chosen = { ...JSON.parse(readFileSync(preferences, "utf8")), closing: "stays" };
+    writeFileSync(preferences, JSON.stringify(chosen));
+    await signIn(async (app) => {
+      await sleep(5000);
+      assert.equal(app.exitCode, null);
+      assert.deepEqual([children(app), await targets(port)], ["0", []], "no window");
+      await again();
     });
   },
 

@@ -1,13 +1,16 @@
 //! The main window, with the WebView restrictions required by ADR-0007.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    sync::{Arc, Mutex, PoisonError},
+    thread,
+};
 
 use tauri::{
-    App, Manager as _, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Manager as _, WebviewUrl, WebviewWindowBuilder, WindowEvent,
     webview::{NewWindowResponse, PageLoadEvent},
 };
 
-use crate::{leave_key, memory_guard, modules::Modules, speech::Speech};
+use crate::{leave_key, memory_guard, modules::Modules, preferences, speech::Speech, updater};
 
 /// WebRTC ignores the content security policy, so it is removed from every frame.
 const REMOVE_WEBRTC: &str =
@@ -31,8 +34,27 @@ fn browser_args() -> String {
     args
 }
 
-pub fn open(app: &App, data: PathBuf) -> tauri::Result<()> {
-    let handle = app.handle().clone();
+/// Brings the window to the front, or opens it again. Not on the window's thread, which has to
+/// answer meanwhile.
+pub fn show(app: &AppHandle) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    } else if let Err(error) = open(app) {
+        eprintln!("the window could not be opened: {error}");
+    }
+}
+
+pub fn show_soon(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || show(&app));
+}
+
+pub fn open(app: &AppHandle) -> tauri::Result<()> {
+    let data = app.state::<preferences::Directory>().0.clone();
+    let handle = app.clone();
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
         .title("Qne")
         // Two Qne with different data must not share WebView2's processes either.
@@ -62,6 +84,17 @@ pub fn open(app: &App, data: PathBuf) -> tauri::Result<()> {
         })
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;
+    let closed = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            // Qne may go on without it. Nothing of a module may.
+            closed.state::<Modules>().close_all();
+            closed.state::<Arc<Speech>>().cancel();
+            // Its installer would start Qne again, with a window.
+            updater::cancel_qne_update(closed.state());
+            closed.state::<memory_guard::Guard>().end_all();
+        }
+    });
     memory_guard::install(&window)?;
     leave_key::install(&window)
 }

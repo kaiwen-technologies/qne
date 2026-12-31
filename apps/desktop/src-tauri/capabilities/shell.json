@@ -27,6 +27,8 @@
     "allow-install-qne-update",
     "allow-load-preferences",
     "allow-change-preferences",
+    "allow-starts-with-windows",
+    "allow-start-with-windows",
     "allow-profile-status",
     "allow-create-profile",
     "allow-recover-profile",

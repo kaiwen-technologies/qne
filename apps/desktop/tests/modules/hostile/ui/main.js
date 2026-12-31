@@ -93,6 +93,8 @@ globalThis.attack = async (ports) => {
         ["uninstall_module", { id: "test.counter" }],
         ["load_preferences", {}],
         ["change_preferences", change],
+        ["starts_with_windows", {}],
+        ["start_with_windows", { on: true }],
         ["plugin:event|listen", { event: "x", target: { kind: "Any" }, handler: 1 }],
         ["plugin:window|close", { label: "main" }],
         ["plugin:webview|create_webview_window", { options: { label: "x", url: base } }],

@@ -10,6 +10,8 @@ export interface Preferences {
   updates: "automatic" | "manual";
   /** Whether "comma" becomes a sign in dictation, and sentences begin with a capital. */
   punctuation: "spoken" | "off";
+  /** What happens when the window is closed. */
+  closing: "ends" | "stays";
 }
 
 export const DEFAULTS: Preferences = {
@@ -17,6 +19,7 @@ export const DEFAULTS: Preferences = {
   language: null,
   updates: "automatic",
   punctuation: "spoken",
+  closing: "ends",
 };
 
 /** Falls back to the defaults, because the app must start even when the file is unreadable. */

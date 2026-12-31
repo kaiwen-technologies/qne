@@ -8,7 +8,9 @@ use std::{
 };
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
-use tauri::State;
+use tauri::{AppHandle, State};
+
+use crate::tray;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -35,6 +37,16 @@ enum Updates {
     Manual,
 }
 
+/// What happens when the window is closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Closing {
+    #[default]
+    Ends,
+    /// Qne goes on without a window, so that reminders come.
+    Stays,
+}
+
 /// Whether "comma" is written as a sign in dictation, and sentences begin with a capital.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,6 +68,8 @@ pub struct Preferences {
     updates: Updates,
     #[serde(deserialize_with = "known_or_default")]
     punctuation: Punctuation,
+    #[serde(deserialize_with = "known_or_default")]
+    closing: Closing,
 }
 
 /// One value that this version does not know must not reset the others.
@@ -82,6 +96,12 @@ pub fn looks_for_updates(directory: &Path) -> bool {
     load(directory).is_ok_and(|preferences| preferences.updates == Updates::Automatic)
 }
 
+/// Whether Qne goes on without its window. If the choice cannot be read, it does what is expected of
+/// every program.
+pub fn stays(directory: &Path) -> bool {
+    load(directory).is_ok_and(|preferences| preferences.closing == Closing::Stays)
+}
+
 #[allow(unsafe_code)]
 fn windows_is_turkish() -> bool {
     const PRIMARY: u16 = 0x3ff;
@@ -98,6 +118,7 @@ pub struct Change {
     language: Option<Language>,
     updates: Option<Updates>,
     punctuation: Option<Punctuation>,
+    closing: Option<Closing>,
 }
 
 /// The directory that holds the preferences file.
@@ -111,8 +132,16 @@ pub fn load_preferences(directory: State<'_, Directory>) -> Result<Preferences, 
 }
 
 #[tauri::command]
-pub fn change_preferences(directory: State<'_, Directory>, change: Change) -> Result<(), String> {
-    apply(&directory.0, change).map_err(|error| error.to_string())
+pub fn change_preferences(
+    app: AppHandle,
+    directory: State<'_, Directory>,
+    change: Change,
+) -> Result<(), String> {
+    apply(&directory.0, change).map_err(|error| error.to_string())?;
+    if change.closing.is_some() || change.language.is_some() {
+        tray::update(&app).map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// Changes only what was asked. If the file cannot be read, nothing is written, because that
@@ -126,6 +155,7 @@ fn apply(directory: &Path, change: Change) -> io::Result<()> {
             language: change.language.or(current.language),
             updates: change.updates.unwrap_or(current.updates),
             punctuation: change.punctuation.unwrap_or(current.punctuation),
+            closing: change.closing.unwrap_or(current.closing),
         },
     )
 }
@@ -174,6 +204,7 @@ mod tests {
         language: Some(Language::Tr),
         updates: Updates::Manual,
         punctuation: Punctuation::Off,
+        closing: Closing::Stays,
     };
 
     #[test]
@@ -208,7 +239,7 @@ mod tests {
         let file = root.path().join("preferences.json");
         fs::write(
             file,
-            r#"{"theme":"purple","language":"tr","updates":"manual","punctuation":"off","later":1}"#,
+            r#"{"theme":"purple","language":"tr","updates":"manual","punctuation":"off","closing":"stays","later":1}"#,
         )
         .unwrap();
         let expected = Preferences {

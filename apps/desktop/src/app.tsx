@@ -242,6 +242,7 @@ export function App({ initial, profile = "open" }: AppProps) {
         <Settings
           theme={preferences.theme}
           updates={preferences.updates}
+          closing={preferences.closing}
           update={update}
           speech={speech}
           onChange={change}
