@@ -11,12 +11,16 @@ let calls: string[];
 let model: SpeechModel;
 let load: { done: () => void; failed: (problem: string) => void };
 let progress: Progress | null;
+let words: { heard: string; written: string }[];
+let written: unknown[];
 let end: { said: (text: string) => void; failed: (problem: string) => void };
 
 const count = (command: string) => calls.filter((call) => call === command).length;
 
 beforeEach(async () => {
   calls = [];
+  words = [];
+  written = [];
   model = {
     name: "listener",
     author: "Somebody",
@@ -36,7 +40,7 @@ beforeEach(async () => {
     addEventListener() {},
     removeEventListener() {},
   }));
-  mockIPC((command) => {
+  mockIPC((command, args) => {
     calls.push(command);
     if (command === "app_info") return { version: "1.2.3" };
     if (command === "list_modules") return { store: false, catalog: null, modules: [] };
@@ -52,6 +56,18 @@ beforeEach(async () => {
       return new Promise((said, failed) => {
         end = { said, failed };
       });
+    if (command === "write_down") {
+      written.push(args);
+      return (args as { heard: string }).heard.replace("quen", "Qne");
+    }
+    if (command === "list_words") return words;
+    if (command === "teach_word") {
+      const word = args as (typeof words)[number];
+      if (word.heard === "bad") throw "invalid";
+      words = [...words, word];
+    }
+    if (command === "forget_word")
+      words = words.filter((word) => word.heard !== (args as { heard: string }).heard);
     if (command === "cancel_listening") end.failed("cancelled");
   });
   await act(() => i18n.changeLanguage("en"));
@@ -227,4 +243,39 @@ test("leaving the page closes the microphone", async () => {
   await screen.findByText("The microphone is on. Qne is listening.");
   await userEvent.click(screen.getByRole("button", { name: "Back to home" }));
   expect(count("cancel_listening")).toBe(1);
+});
+
+test("what was heard is written down as the user wants it", async () => {
+  const field = await openDictation();
+  await userEvent.type(field, "One. ");
+  await userEvent.click(screen.getByRole("button", { name: "Start dictating" }));
+  await act(async () => end.said("quen ışık"));
+  await waitFor(() => expect(field).toHaveValue("One. Qne ışık"));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Write the punctuation that I say" }));
+  await userEvent.click(field);
+  await userEvent.click(screen.getByRole("button", { name: "Start dictating" }));
+  await act(async () => end.said(", two"));
+  await waitFor(() => expect(field).toHaveValue("One. Qne ışık, two"));
+  expect(written).toEqual([
+    { heard: "quen ışık", punctuation: true, begins: true },
+    { heard: ", two", punctuation: false, begins: false },
+  ]);
+});
+
+test("a word can be taught and forgotten", async () => {
+  await openDictation();
+  await userEvent.type(await screen.findByLabelText("What Qne writes"), "bad");
+  await userEvent.type(screen.getByLabelText("What it should be"), "Qne{Enter}");
+  expect(await screen.findByRole("alert")).toHaveTextContent("cannot be taught");
+  // What was typed is still there to be corrected.
+  const heard = screen.getByLabelText("What Qne writes");
+  await userEvent.clear(heard);
+  await userEvent.type(heard, "quen{Enter}");
+  await screen.findByText("Qne instead of quen");
+  expect(screen.getByText("Qne will write Qne now.")).toHaveAttribute("role", "status");
+  expect(heard).toHaveValue("");
+  await waitFor(() => expect(heard).toHaveFocus());
+  await userEvent.click(screen.getByRole("button", { name: "Forget Qne instead of quen" }));
+  await waitFor(() => expect(screen.queryByText("Qne instead of quen")).toBeNull());
+  expect(screen.getByRole("heading", { name: "Your own words" })).toHaveFocus();
 });

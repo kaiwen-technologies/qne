@@ -48,6 +48,20 @@ export const stopListening = () => invoke<void>("stop_listening");
 /** Closes the microphone and forgets what was said. */
 export const cancelListening = () => invoke<void>("cancel_listening");
 
+/** A word that the user taught Qne. */
+export interface Word {
+  heard: string;
+  written: string;
+}
+
+export const listWords = () => invoke<Word[]>("list_words");
+/** Rejects with "full" or "invalid" if it cannot be taught. */
+export const teachWord = (word: Word) => invoke<void>("teach_word", { ...word });
+export const forgetWord = (heard: string) => invoke<void>("forget_word", { heard });
+/** What was heard, with the user's words and the signs. */
+export const writeDown = (heard: string, how: { punctuation: boolean; begins: boolean }) =>
+  invoke<string>("write_down", { heard, ...how });
+
 export function speechProblem(error: unknown): SpeechProblem {
   return PROBLEMS.find((known) => known === error) ?? "failed";
 }

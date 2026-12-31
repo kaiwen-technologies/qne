@@ -30,6 +30,7 @@ export const TEXTS = {
     /** @param {string} title */
     removed: (title) => `Deleted: ${title}`,
     undone: "Undone.",
+    oneAtATime: "Save or cancel this one first.",
     needsTitle: "Write what you have to do.",
     needsDate: "A time or a repetition needs a date.",
     reminderFailed: "The task is saved, but Qne cannot remind you of it.",
@@ -66,6 +67,7 @@ export const TEXTS = {
     /** @param {string} title */
     removed: (title) => `Silindi: ${title}`,
     undone: "Geri alındı.",
+    oneAtATime: "Önce bunu kaydedin ya da vazgeçin.",
     needsTitle: "Ne yapmanız gerektiğini yazın.",
     needsDate: "Saat ya da tekrar için bir tarih gerekir.",
     reminderFailed: "Görev kaydedildi, ama Qne bunu hatırlatamıyor.",

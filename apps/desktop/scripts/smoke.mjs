@@ -81,7 +81,8 @@ async function check({ send, evaluate }, app) {
     { change: { theme: "purple" } }).then(() => false, () => true)`);
   assert.ok(refused, "an unknown value is refused");
   const file = readFileSync(join(dataDirectory, "preferences.json"), "utf8");
-  assert.deepEqual(JSON.parse(file), { ...chosen, updates: "automatic" });
+  const others = { updates: "automatic", punctuation: "spoken", closing: "ends" };
+  assert.deepEqual(JSON.parse(file), { ...chosen, ...others });
   // There is no root key for Qne itself yet, so a release must not look for updates (ADR-0018).
   assert.equal(await evaluate('window.__TAURI_INTERNALS__.invoke("qne_update")'), null);
   // Until the user loads the speech model nothing may open the microphone (ADR-0019, ADR-0020).
@@ -91,7 +92,8 @@ async function check({ send, evaluate }, app) {
     { purpose: "command", language: "en" }).catch((error) => error)`;
   assert.equal(await evaluate(listen), "noModel");
 
-  const [current, ...next] = (await evaluate(labels)).slice(2, 5);
+  // After theme, language and what happens when the window is closed.
+  const [current, ...next] = (await evaluate(labels)).slice(3, 6);
   await evaluate(fill(current, "something else"));
   for (const label of next) await evaluate(fill(label, CHANGED));
   await evaluate(submit);

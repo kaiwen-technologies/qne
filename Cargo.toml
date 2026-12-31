@@ -26,6 +26,7 @@ ed25519-dalek = "3"
 flate2 = "1"
 getrandom = "0.4"
 qne-background = { path = "crates/background" }
+qne-dictation = { path = "crates/dictation" }
 qne-core = { path = "crates/core" }
 qne-jobs = { path = "crates/jobs" }
 qne-module-data = { path = "crates/module-data" }

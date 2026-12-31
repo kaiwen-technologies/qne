@@ -152,11 +152,12 @@ pub struct Storage {
 
 type MakeRegistry = dyn Fn() -> Registry + Send + Sync;
 
-fn schemas() -> [Schema; 3] {
+fn schemas() -> [Schema; 4] {
     [
         qne_module_data::SCHEMA,
         qne_jobs::SCHEMA,
         qne_background::SCHEMA,
+        qne_dictation::SCHEMA,
     ]
 }
 
@@ -454,7 +455,7 @@ impl Storage {
         }
     }
 
-    fn profile(&self) -> Option<Arc<Profile>> {
+    pub fn profile(&self) -> Option<Arc<Profile>> {
         match &*self.state.read().unwrap_or_else(PoisonError::into_inner) {
             State::Open { profile, .. } => Some(profile.clone()),
             State::None | State::Locked | State::Unusable => None,

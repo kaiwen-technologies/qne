@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeft } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { BackgroundSection } from "./background";
 import { LANGUAGES, type Language } from "./i18n";
+import { LicencesSection } from "./licences";
 import type { Preferences } from "./preferences";
 import { MakeBackup, RestoreBackup } from "./profile/backup";
 import { ChangePassphrase } from "./profile/change-passphrase";
@@ -15,13 +17,14 @@ import type { QneUpdateState } from "./update/use-qne-update";
 interface Props {
   theme: Theme;
   updates: Preferences["updates"];
+  closing: Preferences["closing"];
   update: QneUpdateState;
   speech: SpeechModelState;
   onChange: (changed: Partial<Preferences>) => void;
   onClose: () => void;
 }
 
-export function Settings({ theme, updates, update, speech, onChange, onClose }: Props) {
+export function Settings({ theme, updates, closing, update, speech, onChange, onClose }: Props) {
   const { t } = useTranslation();
   const heading = useRef<HTMLHeadingElement>(null);
   const [version, setVersion] = useState<string | null>();
@@ -51,11 +54,13 @@ export function Settings({ theme, updates, update, speech, onChange, onClose }: 
       <div className="mb-8">
         <Appearance theme={theme} onChange={onChange} />
       </div>
+      <BackgroundSection closing={closing} onChange={onChange} />
       <ChangePassphrase />
       <MakeBackup />
       <RestoreBackup replaces onDone={onClose} />
       <SpeechModelSection speech={speech} />
       <QneUpdate update={update} updates={updates} onChange={onChange} />
+      <LicencesSection />
       {version !== undefined && (
         <p className="flex justify-between border-border border-t py-4">
           <span>{t("settings.version")}</span>

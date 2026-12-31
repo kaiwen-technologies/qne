@@ -242,13 +242,21 @@ export function App({ initial, profile = "open" }: AppProps) {
         <Settings
           theme={preferences.theme}
           updates={preferences.updates}
+          closing={preferences.closing}
           update={update}
           speech={speech}
           onChange={change}
           onClose={home}
         />
       )}
-      {page.at === "dictation" && <DictationPage speech={speech} onClose={home} />}
+      {page.at === "dictation" && (
+        <DictationPage
+          speech={speech}
+          punctuation={preferences.punctuation}
+          onChange={change}
+          onClose={home}
+        />
+      )}
       {page.at === "notifications" && (
         <NotificationsPage
           list={list}

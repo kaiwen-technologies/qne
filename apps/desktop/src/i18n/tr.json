@@ -322,6 +322,42 @@
         "failed": "Bu işe yaramadı. Yeniden deneyin.",
         "remove": "Konuşma modeli silinemedi. Yeniden deneyin."
       }
+    },
+    "punctuation": {
+      "title": "Noktalama",
+      "spoken": "Söylediğim noktalama işaretlerini yaz",
+      "meaning": "“Nokta”, “virgül”, “soru işareti”, “iki nokta”, “ünlem işareti” ya da “yeni satır” dediğinizde Qne işareti yazar ve cümlelere büyük harfle başlar. İşaretleri kendisi tahmin etmez."
+    },
+    "words": {
+      "title": "Kendi sözcükleriniz",
+      "meaning": "Qne'nin tanımadığı adları ona öğretebilirsiniz. Önce sözcüğü dikteyle söyleyin, sonra Qne'nin ne yazdığını ve doğrusunu buraya girin. Bunlar şifreli profilinizde saklanır ve yedeklerinizde bulunur.",
+      "heard": "Qne'nin yazdığı",
+      "written": "Doğrusu",
+      "teach": "Öğret",
+      "entry": "{{heard}} yerine {{written}}",
+      "forget": "Unut",
+      "forgetLabel": "Unut: {{heard}} yerine {{written}}",
+      "taught": "Qne artık {{word}} yazacak.",
+      "forgotten": "{{word}} unutuldu.",
+      "problems": {
+        "load": "Sözcükleriniz okunamadı.",
+        "full": "Daha fazla sözcük saklanamaz. Önce birini silin.",
+        "invalid": "Bu öğretilemez. İki alan da dolu olmalı ve Qne'nin yazdığı en çok altı sözcük olabilir.",
+        "failed": "Bu işe yaramadı. Yeniden deneyin."
+      }
     }
+  },
+  "licences": {
+    "title": "Başkalarının yazılımları",
+    "meaning": "Qne, başkalarının yaptığı özgür yazılımlar içerir. Adları ve lisansları burada.",
+    "show": "Listeyi göster",
+    "failed": "Liste açılamadı."
+  },
+  "background": {
+    "title": "Arka planda",
+    "stays": "Pencere kapanınca çalışmaya devam et",
+    "meaning": "Hatırlatmalar ve bildirimler yalnız Qne çalışırken gelir. Qne arka plandayken saatin yanında bir simgesi olur; oradan açabilir ya da tamamen kapatabilirsiniz. O sırada penceresi ve bütün modüller kapalıdır, mikrofon da kapalıdır.",
+    "starts": "Windows'ta oturum açtığımda arka planda başla",
+    "failed": "Bu işe yaramadı. Yeniden deneyin."
   }
 }

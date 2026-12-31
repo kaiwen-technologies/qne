@@ -3,13 +3,15 @@
 
 use std::{collections::VecDeque, sync::Mutex};
 
-use tauri::{AppHandle, Manager as _};
+use tauri::AppHandle;
 use windows::{
     Data::Xml::Dom::XmlDocument,
     Foundation::TypedEventHandler,
     UI::Notifications::{ToastNotification, ToastNotificationManager, ToastTemplateType},
     core::{HSTRING, h},
 };
+
+use crate::shell_window;
 
 /// Clicks on older ones do nothing.
 const KEPT: usize = 20;
@@ -71,10 +73,7 @@ fn show(app: &AppHandle, toast: &Toast) -> windows::core::Result<ToastNotificati
     let shown = ToastNotification::CreateToastNotification(&toast.document()?)?;
     let clicked = app.clone();
     shown.Activated(&TypedEventHandler::new(move |_, _| {
-        if let Some(window) = clicked.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        }
+        shell_window::show_soon(&clicked);
         Ok(())
     }))?;
     let id = HSTRING::from(app.config().identifier.as_str());

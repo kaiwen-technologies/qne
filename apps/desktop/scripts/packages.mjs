@@ -1,7 +1,7 @@
 // Installs, updates and removes signed modules in the real window, without restarting Qne.
 // Usage: node scripts/packages.mjs <qne-desktop.exe built with the dev-modules feature> [scenario...]
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -14,6 +14,7 @@ import {
   HEADING,
   liveProfile,
   PROFILE,
+  powershell,
   run,
   targets,
   temporaryDirectory,
@@ -849,6 +850,9 @@ const scenarios = {
     const NOTES = "official.notes";
     const TASKS = "official.tasks";
     const HABITS = "official.habits";
+    const JOURNAL = "official.journal";
+    const FOCUS = "official.focus";
+    const GOALS = "official.goals";
     /** Finds elements in a module as a user does. */
     const use = async (port, id) => {
       const frame = await connect(port, "iframe", `qne-module.${id}.i`);
@@ -871,7 +875,7 @@ const scenarios = {
 
     await run(exe, port, env, async (shell) => {
       const { has, press, act, leave } = drive(shell, port);
-      for (const id of [NOTES, TASKS, HABITS])
+      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS, GOALS])
         await act(`Install ${id}`, "status", "was installed");
       await press("Notes");
       const notes = await use(port, NOTES);
@@ -894,6 +898,34 @@ const scenarios = {
       await habits.shows("1 day in a row");
       await leave();
 
+      await press("Journal");
+      const journal = await use(port, JOURNAL);
+      await journal.shows("Nothing was written on this day.");
+      await journal.run(`button("New entry").click(); type("li textarea", "Bugün güneşli");`);
+      await journal.shows("Saved");
+      await leave();
+
+      await press("Focus");
+      const focus = await use(port, FOCUS);
+      await focus.shows("No work was recorded today.");
+      await focus.run(`document.querySelector("details").open = true;
+        const field = document.querySelector("[type=number]"); field.value = "1";
+        field.dispatchEvent(new Event("change"));`);
+      await focus.shows("1:00");
+      await focus.run(`type(".what", "Rapor"); button("Start working").click();`);
+      await focus.shows("Work, Rapor");
+      await leave();
+
+      await press("Goals");
+      const goals = await use(port, GOALS);
+      await goals.shows("You have no goals yet.");
+      await goals.run(`const [title, target] = document.querySelectorAll(".fields input");
+        title.value = "Kitap oku"; target.value = "12"; button("Add").click();`);
+      await goals.shows("0 of 12, 0%");
+      await goals.run(`type(".amount", "3"); button("Add progress: Kitap oku").click();`);
+      await goals.shows("3 of 12, 25%");
+      await leave();
+
       await press("Tasks");
       const tasks = await use(port, TASKS);
       await tasks.shows("Nothing to do.");
@@ -908,9 +940,9 @@ const scenarios = {
       await tasks.shows("Çiçekleri sula");
       await leave();
       const reminded = Date.now() + 75_000;
-      while (Date.now() < reminded && !(await has("Notifications, 1 unread"))) await sleep(1000);
-      assert.ok(await has("Notifications, 1 unread"), "the reminder comes while it is closed");
-      await press("Notifications, 1 unread");
+      while (Date.now() < reminded && !(await has("Notifications, 2 unread"))) await sleep(1000);
+      assert.ok(await has("Notifications, 2 unread"), "both come while the modules are closed");
+      await press("Notifications, 2 unread");
       await press("Open Tasks: Çiçekleri sula");
       const again = await use(port, TASKS);
       await again.shows("Every week");
@@ -936,6 +968,107 @@ const scenarios = {
       await leave();
       await press("Habits");
       await (await use(port + 20, HABITS)).shows("1 day in a row");
+      await leave();
+      await press("Journal");
+      const journal = await use(port + 20, JOURNAL);
+      await journal.shows("Template");
+      assert.equal(
+        await journal.run(`return document.querySelector("li textarea").value`),
+        "Bugün güneşli",
+      );
+      await leave();
+      await press("Focus");
+      const focus = await use(port + 20, FOCUS);
+      await focus.shows("The time to work is over.");
+      await focus.shows("Rapor");
+      await focus.shows("1 min");
+      await leave();
+      await press("Goals");
+      await (await use(port + 20, GOALS)).shows("3 of 12, 25%");
+    });
+  },
+
+  /** Without its window Qne goes on, nothing of WebView2 is left, and it can come back. */
+  async hidden(port) {
+    const { registry, env } = prepare();
+    const LATER = "test.later";
+    const permissions = [{ capability: "notifications.show", reasonKey: "module.name" }];
+    registry.add(LATER, "1.0.0", { manifest: { permissions } });
+    registry.publish();
+    const close = (app) => powershell(`(Get-Process -Id ${app.pid}).CloseMainWindow() | Out-Null`);
+    const children = (app) =>
+      powershell(`@(Get-CimInstance Win32_Process -Filter "ParentProcessId=${app.pid}").Count`);
+    /** Started again, as from the start menu. Uses the data of the one that runs. */
+    const again = async () => {
+      const second = spawn(exe, [], { stdio: "ignore", env: { ...process.env, ...env } });
+      const code = await Promise.race([
+        new Promise((resolve) => second.once("exit", resolve)),
+        sleep(15_000, "still running"),
+      ]);
+      second.kill();
+      assert.equal(code, 0, "the second Qne ends");
+      const shell = await connect(port, "page", "tauri.localhost");
+      await until("the page is back", () => shell.evaluate(HEADING));
+      return shell;
+    };
+
+    await run(exe, port, env, async (first, app) => {
+      const { act, openAndRead } = drive(first, port);
+      await act(`Install ${LATER}`, "status", "was installed");
+      const change = { closing: "stays" };
+      await first.evaluate(`window.__TAURI_INTERNALS__.invoke("change_preferences",
+        { change: ${JSON.stringify(change)} })`);
+      await openAndRead("Test later", LATER);
+      const frame = await connect(port, "iframe", `qne-module.${LATER}.i`);
+      await frame.evaluate(`qne.notifications.show({ title: "Later", at: Date.now() + 6000 })`);
+      close(app); // With the module open.
+      await until("the window is gone", async () => (await targets(port)).length === 0);
+      await until("WebView2 is gone", () => children(app) === "0");
+      await sleep(6000);
+      assert.equal(app.exitCode, null, "Qne goes on");
+      const used = powershell(`(Get-Process -Id ${app.pid}).PrivateMemorySize64`);
+      console.log(`hidden: ${(Number(used) / 2 ** 20).toFixed(1)} MB private`);
+
+      const shell = await again();
+      const { has, openAndRead: openAgain, leave } = drive(shell, port);
+      await until("the reminder came meanwhile", () => has("Notifications, 1 unread"));
+      await openAgain("Test later", LATER);
+      await leave();
+
+      await shell.evaluate(`window.__TAURI_INTERNALS__.invoke("change_preferences",
+        { change: { closing: "ends" } })`);
+      close(app);
+      await until("Qne ends", () => app.exitCode !== null);
+      assert.equal(app.exitCode, 0);
+    });
+
+    /** As Windows starts it when the user signs in. */
+    const signIn = async (test) => {
+      const app = spawn(exe, ["--background"], {
+        stdio: "ignore",
+        env: {
+          ...process.env,
+          WEBVIEW2_USER_DATA_FOLDER: temporaryDirectory("webview"),
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+          ...env,
+        },
+      });
+      try {
+        await test(app);
+      } finally {
+        app.kill();
+      }
+      await until("the port is free", async () => (await targets(port)).length === 0);
+    };
+    const preferences = join(env.QNE_DATA_DIR, "preferences.json");
+    await signIn(() => connect(port, "page", "tauri.localhost")); // Nobody asked for the background.
+    const chosen = { ...JSON.parse(readFileSync(preferences, "utf8")), closing: "stays" };
+    writeFileSync(preferences, JSON.stringify(chosen));
+    await signIn(async (app) => {
+      await sleep(5000);
+      assert.equal(app.exitCode, null);
+      assert.deepEqual([children(app), await targets(port)], ["0", []], "no window");
+      await again();
     });
   },
 
@@ -1175,6 +1308,12 @@ const scenarios = {
       await listening();
       await shell.evaluate("void document.querySelector('dialog').close()");
       await until("closing ends it", async () => (await invoke("listening")) === null);
+
+      // The user's own words are in the profile, and the signs are written.
+      assert.equal(await invoke("teach_word", { heard: "kay ven", written: "Kaiwen" }), null);
+      const how = { heard: "kay ven comma it works", punctuation: true };
+      assert.equal(await invoke("write_down", { ...how, begins: true }), "Kaiwen, it works");
+      assert.equal((await invoke("list_words")).length, 1);
 
       // Nobody asks how it is going, so nobody shows it. The first question is after the time.
       await shell.evaluate(`void window.__TAURI_INTERNALS__.invoke("listen",

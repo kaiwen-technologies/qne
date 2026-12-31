@@ -35,6 +35,8 @@ beforeEach(() => {
       remove: async (key) => change(key, undefined),
       write: async (changes) => {
         await undefined;
+        const { length } = JSON.stringify(Object.entries(changes));
+        if (length > 60_000) throw Object.assign(new Error(), { code: "too-long" });
         for (const [key, value] of Object.entries(changes)) change(key, value);
       },
       async *entries(prefix = "") {
@@ -293,4 +295,243 @@ test("both follow the language", async () => {
   expect(document.querySelector("h1").textContent).toBe("Görevler");
   expect(document.querySelector("input.title").placeholder).toBe("Ne yapmanız gerekiyor?");
   expect(document.documentElement.lang).toBe("tr");
+});
+
+test("a day of the journal has several entries, which can be found and brought back", async () => {
+  stored.set("template", "Grateful for: ");
+  await import("../journal/ui/main.js");
+  const marked = () => document.querySelectorAll(".day.written").length;
+  press("New entry");
+  const field = () => document.querySelector("li textarea");
+  expect(field().value).toBe("Grateful for: ");
+  expect([stored.size, marked()]).toEqual([1, 0]); // Nothing was written yet.
+  press("Today");
+  expect(field()).toBeNull();
+
+  press("New entry");
+  type("li textarea", "<img src=x> sunshine");
+  await vi.waitFor(() => expect(first("entry:")).toMatchObject({ mood: null }));
+  expect(marked()).toBe(1);
+  expect(document.querySelector("img")).toBeNull();
+  const mood = document.querySelector("li select");
+  mood.value = "4";
+  mood.dispatchEvent(new Event("change"));
+  await vi.waitFor(() => expect(first("entry:")).toMatchObject({ mood: 4 }));
+  press("New entry");
+  expect(document.querySelectorAll("li textarea")).toHaveLength(2);
+
+  type("[type=search]", "SUNSHINE");
+  expect(document.querySelectorAll(".found")).toHaveLength(1);
+  document.querySelector(".found").click();
+  expect(document.querySelectorAll("li textarea")).toHaveLength(1);
+
+  document.querySelector("li button").click();
+  await vi.waitFor(() => expect(first("entry:")).toBeUndefined());
+  expect(marked()).toBe(0);
+  press("Undo");
+  await vi.waitFor(() => expect(first("entry:")).toMatchObject({ mood: 4 }));
+
+  press("Month after");
+  press("Month after");
+  const day = document.querySelector(".day:not(.other)");
+  day.click();
+  expect(document.body.textContent).toContain("still to come");
+  expect(buttons().map((b) => b.textContent)).not.toContain("New entry");
+});
+
+test("the journal goes on to the next day, but not while somebody writes", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 1, 23, 59) });
+  try {
+    await import("../journal/ui/main.js");
+    press("New entry");
+    type("li textarea", "late");
+    document.querySelector("li textarea").focus();
+    vi.setSystemTime(new Date(2027, 0, 2, 0, 5));
+    vi.advanceTimersByTime(30_000);
+    expect(document.querySelector("h2").textContent).toContain("January 1");
+    expect(document.querySelector(".today").textContent).toBe("2");
+    document.querySelector("h2").focus();
+    press("New entry");
+    expect(document.querySelector("h2").textContent).toContain("January 2");
+    type("li textarea", "early");
+    await vi.waitFor(() => expect(stored.size).toBe(2));
+    expect([...stored.values()].map(({ date, text }) => `${date} ${text}`).sort()).toEqual([
+      "2027-01-01 late",
+      "2027-01-02 early",
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("only one habit is edited at a time, so that no text is lost", async () => {
+  for (const id of ["a", "b"])
+    stored.set(`habit:${id}`, { id, title: id, goal: 7, created: 1, archived: false });
+  await import("../habits/ui/main.js");
+  press("Edit: a");
+  const field = () => document.querySelector("li input.title");
+  field().value = "changed";
+  press("Edit: b");
+  expect(field().value).toBe("changed");
+  expect(document.activeElement).toBe(field());
+  expect(alert()).toContain("first");
+});
+
+test("work ends by itself, also while the module is closed", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 1, 9, 0) });
+  try {
+    await import("../focus/ui/main.js");
+    type(".what", "Report");
+    press("Start working");
+    await vi.waitFor(() => expect(reminders.has("end")).toBe(true));
+    expect(reminders.get("end")).toEqual({
+      at: stored.get("now").begun + 25 * 60_000,
+      title: "The time to work is over.",
+    });
+    vi.setSystemTime(new Date(2027, 0, 1, 9, 10));
+    press("Pause");
+    await vi.waitFor(() => expect(reminders.has("end")).toBe(false));
+    press("Continue");
+    await vi.waitFor(() => expect(reminders.has("end")).toBe(true));
+    say({ language: "tr" });
+    await vi.waitFor(() => expect(reminders.get("end").title).toBe("Çalışma süresi bitti."));
+
+    // Opened again, long after the end.
+    vi.clearAllTimers();
+    vi.setSystemTime(new Date(2027, 0, 1, 11, 0));
+    vi.resetModules();
+    document.body.replaceChildren();
+    await import("../focus/ui/main.js");
+    await vi.waitFor(() => expect(stored.has("now")).toBe(false));
+    expect(first("session:2027-01-01:")).toMatchObject({ what: "Report", minutes: 25 });
+    expect(document.querySelector("[role=status]").textContent).toBe("The time to work is over.");
+    // Qne may not have shown it yet.
+    expect(reminders.has("end")).toBe(true);
+    press("Start the short break");
+    await vi.waitFor(() => expect(stored.get("now")).toMatchObject({ kind: "short", minutes: 5 }));
+    press("Stop");
+    await vi.waitFor(() => expect(stored.has("now")).toBe(false));
+    expect(stored.size).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an end that cannot be stored is not tried again every second", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 1, 9, 0) });
+  try {
+    await import("../focus/ui/main.js");
+    press("Start working");
+    await vi.waitFor(() => expect(reminders.has("end")).toBe(true));
+    const write = vi.spyOn(qne.storage, "write");
+    refuse = "full";
+    vi.advanceTimersByTime(25 * 60_000 + 20_000);
+    await vi.waitFor(() => expect(alert()).toContain("no room"));
+    expect(write).toHaveBeenCalledTimes(1);
+    refuse = undefined;
+    vi.advanceTimersByTime(30_000);
+    await vi.waitFor(() => expect(first("session:")).toMatchObject({ minutes: 25 }));
+    expect(write).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("work that is stopped is kept, and nothing tells of its end any more", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 1, 9, 0) });
+  try {
+    await import("../focus/ui/main.js");
+    const field = document.querySelector(".what");
+    field.focus();
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await vi.waitFor(() => expect(document.activeElement.textContent).toBe("Pause"));
+    // The clock is set back, which gives no time back.
+    vi.advanceTimersByTime(10 * 60_000);
+    vi.setSystemTime(new Date(2027, 0, 1, 8, 0));
+    vi.advanceTimersByTime(1000);
+    await vi.waitFor(() => expect(stored.get("now").left).toBeLessThan(16 * 60_000));
+    // The module was ended after it had stored, but before it could cancel.
+    const { cancel } = qne.notifications;
+    qne.notifications.cancel = () => new Promise(() => {});
+    press("Stop");
+    await vi.waitFor(() => expect(stored.has("now")).toBe(false));
+    expect(first("session:").minutes).toBe(10);
+    expect(reminders.has("end")).toBe(true);
+    vi.clearAllTimers();
+    vi.resetModules();
+    document.body.replaceChildren();
+    qne.notifications.cancel = cancel;
+    await import("../focus/ui/main.js");
+    await vi.waitFor(() => expect(reminders.has("end")).toBe(false));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a double click starts work and does not pause it at once", async () => {
+  await import("../focus/ui/main.js");
+  press("Start working");
+  press("Start working");
+  await vi.waitFor(() => expect(stored.has("now")).toBe(true));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(stored.get("now").since).not.toBe(null);
+});
+
+test("a task that is being edited is not lost when another is opened", async () => {
+  const task = { date: null, time: null, repeat: null, day: null, created: 1, done: null };
+  for (const id of ["a", "b"]) stored.set(`task:${id}`, { ...task, id, title: id });
+  await import("../tasks/ui/main.js");
+  press("Edit: a");
+  const field = () => document.querySelector("li input.title");
+  field().value = "changed";
+  press("Edit: b");
+  expect(field().value).toBe("changed");
+  expect(alert()).toContain("first");
+});
+
+test("progress brings a goal to its end", async () => {
+  await import("../goals/ui/main.js");
+  const inputs = () => document.querySelectorAll("main > .fields input");
+  const [title, target, unit] = inputs();
+  title.value = "Read";
+  target.value = "many";
+  press("Add");
+  expect(alert()).toContain("number");
+  expect(document.activeElement).toBe(target);
+  target.value = "2,5";
+  unit.value = "books";
+  press("Add");
+  await vi.waitFor(() => expect(first("goal:")).toMatchObject({ target: 2.5, unit: "books" }));
+  type(".amount", "1");
+  document.querySelector(".amount").focus();
+  press("Add progress: Read");
+  press("Add progress: Read"); // A double click adds it once.
+  await vi.waitFor(() => expect(document.body.textContent).toContain("1 of 2.5 books, 40%"));
+  expect([...stored.keys()].filter((key) => key.startsWith("step:"))).toHaveLength(1);
+  expect(document.activeElement).toBe(document.querySelector(".amount"));
+  expect(document.activeElement.value).toBe("");
+
+  refuse = "full";
+  type(".amount", "1.5");
+  press("Add progress: Read");
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  refuse = undefined;
+  say({ language: "en" }); // Everything is drawn anew.
+  expect(document.querySelector(".amount").value).toBe("1.5");
+  press("Add progress: Read");
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=status]").textContent).toBe("Reached: Read"),
+  );
+  // More than fit into one call.
+  const id = first("goal:").id;
+  for (let i = 0; i < 1200; i++)
+    stored.set(`step:${id}:${crypto.randomUUID()}`, { amount: 1, date: "2027-01-01", at: i });
+  vi.resetModules();
+  document.body.replaceChildren();
+  await import("../goals/ui/main.js");
+  press("Finish: Read");
+  await vi.waitFor(() => expect(first("goal:").done).toBeGreaterThan(0));
+  press("Delete for good: Read");
+  press("Delete for good");
+  await vi.waitFor(() => expect(stored.size).toBe(0));
 });
