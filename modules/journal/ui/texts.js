@@ -11,6 +11,7 @@ export const TEXTS = {
     nothing: "Nothing found.",
     more: "Show more",
     empty: "Nothing was written on this day.",
+    yearsBefore: "On this day in earlier years",
     ahead: "This day is still to come.",
     text: "Text",
     /** @param {string} time */
@@ -43,6 +44,7 @@ export const TEXTS = {
     nothing: "Sonuç yok.",
     more: "Daha fazla göster",
     empty: "Bu günde kayıt yok.",
+    yearsBefore: "Önceki yıllarda bu gün",
     ahead: "Bu gün henüz gelmedi.",
     text: "Metin",
     /** @param {string} time */

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { find, moveMonth, newEntry, ofDay, weeksOf } from "../journal/ui/store.js";
+import { find, moveMonth, newEntry, ofDay, weeksOf, yearsBefore } from "../journal/ui/store.js";
 
 test("an entry belongs to the chosen day, with the time of now", () => {
   const entry = newEntry("2026-12-30", "a", new Date(2026, 11, 31, 9, 5));
@@ -15,6 +15,19 @@ test("a day is in the order of the time, and a search has the last first", () =>
   ];
   expect(ofDay(all, "2027-01-02").map(({ text }) => text)).toEqual(["Kahvaltı", "Akşam yürüyüşü"]);
   expect(find(all, "YURUYUS").map(({ date }) => date)).toEqual(["2027-01-02", "2027-01-01"]);
+});
+
+test("a day has the texts of the same day in earlier years", () => {
+  const all = [
+    ["2025-01-02", "first"],
+    ["2026-01-02", "second"],
+    ["2026-01-02", " "], // Only a mood.
+    ["2026-02-02", "another month"],
+    ["2027-01-02", "today"],
+    ["2028-01-02", "later"],
+  ].map(([date, text]) => newEntry(date, text));
+  const texts = yearsBefore(all, "2027-01-02").map(({ text }) => text);
+  expect(texts).toEqual(["second", "first"]);
 });
 
 test("a month is shown in whole weeks from Monday", () => {

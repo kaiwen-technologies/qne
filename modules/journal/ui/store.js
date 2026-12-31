@@ -46,6 +46,14 @@ const inOrder = (a, b) =>
 export const ofDay = (entries, date) =>
   [...entries].filter((entry) => entry.date === date).sort(inOrder);
 
+/** Texts of the same day in earlier years, the last year first.
+ * @param {Iterable<Entry>} entries
+ * @param {string} date */
+export const yearsBefore = (entries, date) =>
+  [...entries]
+    .filter((one) => one.date < date && one.date.slice(4) === date.slice(4) && one.text.trim())
+    .sort((a, b) => b.date.localeCompare(a.date) || inOrder(a, b));
+
 /** The last ones first.
  * @param {Iterable<Entry>} entries
  * @param {string} query */

@@ -2,13 +2,13 @@
 
 The single source of truth for progress. States: not started, in progress, blocked, evidence recorded, closed. Only the owner closes a work package or gate.
 
-Last updated: 2026-12-31.
+Last updated: 2027-01-01.
 
 ## Pull requests
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 59 | 60. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 60 | 61. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-journal-years`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 100 tests of the modules and `personal` in `packages.mjs` passed; `personal` does not try the entries of earlier years. These were seen in a browser, also 320 pixels wide. Not reviewed by another agent.
 
 `feat/wp-07-goal-periods`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. The 98 tests of the modules and `personal` in `packages.mjs` passed; `personal` does not try goals that begin again. These were seen in a browser, also 320 pixels wide. Another AI agent read it and found nothing serious. The tests that it missed were added. What it said of a week that can fall below zero after a correction was left: the page shows what was added.
 

@@ -535,6 +535,36 @@ test("the journal goes on to the next day, but not while somebody writes", async
   }
 });
 
+test("a day of the journal shows what was written in earlier years", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 2, 10, 0) });
+  try {
+    const entry = {
+      id: "a",
+      date: "2026-01-02",
+      time: "09:00",
+      mood: null,
+      created: 1,
+      changed: 1,
+    };
+    stored.set("entry:2026-01-02:a", { ...entry, text: "First <b>snow</b>" });
+    await import("../journal/ui/main.js");
+    const past = () => document.querySelector("section");
+    expect(past().hidden).toBe(false);
+    expect(past().textContent).toContain("On this day in earlier yearsFirst <b>snow</b>");
+    expect(document.querySelector("li textarea")).toBeNull();
+    type("[type=search]", "snow");
+    expect(past().hidden).toBe(true);
+    type("[type=search]", "");
+    past().querySelector("button").click();
+    expect(document.querySelector("h2").textContent).toContain("January 2, 2026");
+    expect(document.activeElement).toBe(document.querySelector("h2"));
+    expect(document.querySelector("li textarea").value).toBe("First <b>snow</b>");
+    expect(past().hidden).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("only one habit is edited at a time, so that no text is lost", async () => {
   for (const id of ["a", "b"])
     stored.set(`habit:${id}`, { id, title: id, goal: 7, created: 1, archived: false });
