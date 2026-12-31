@@ -130,3 +130,21 @@ test("the trash is emptied in one step", async () => {
   await saver.remove(Array.from({ length: 30 }, (_, n) => String(n)));
   expect(calls).toEqual([30]);
 });
+
+test("whoever leaves while something is written does not wait for the pause", async () => {
+  const { storage, written, answer } = slow();
+  const saver = new Saver(storage, () => {});
+  saver.save("one", note({ text: "a" }));
+  saver.save("one", note({ text: "ab" }));
+  saver.hurry();
+  vi.useFakeTimers(); // A pause would never end.
+  try {
+    answer();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(written).toEqual(["a", "ab"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -16,6 +16,7 @@ export const TEXTS = {
     archived: "Archived",
     empty: "You have no habits yet.",
     needsTitle: "Write what you want to do.",
+    oneAtATime: "Save or cancel this one first.",
     /** @param {number} done
      * @param {number} goal */
     week: (done, goal) => `this week ${done} of ${goal}`,
@@ -54,6 +55,7 @@ export const TEXTS = {
     archived: "Arşiv",
     empty: "Henüz alışkanlığınız yok.",
     needsTitle: "Ne yapmak istediğinizi yazın.",
+    oneAtATime: "Önce bunu kaydedin ya da vazgeçin.",
     /** @param {number} done
      * @param {number} goal */
     week: (done, goal) => `bu hafta ${done}/${goal}`,

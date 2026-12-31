@@ -25,6 +25,10 @@ let { language } = await qne.ready;
 let entries = new Map();
 let day = today();
 let month = day.slice(0, 7);
+/** Whether the day of today is wanted, also when the next one begins. */
+let following = true;
+/** @type {"saving" | "saved" | { error: unknown, key?: string } | undefined} */
+let saving;
 let loaded = false;
 /** A new one that nothing was written into. It is not kept.
  * @type {string | undefined} */
@@ -97,6 +101,13 @@ document.body.append(
 );
 
 const saver = new Saver(qne.storage, (now) => {
+  saving = now;
+  showState();
+});
+
+function showState() {
+  const now = saving;
+  if (!now) return;
   const error = typeof now === "object";
   state.textContent = error ? "" : t()[now];
   // It may be of a day that is not open.
@@ -104,7 +115,7 @@ const saver = new Saver(qne.storage, (now) => {
   const name = other ? `${say(other.date, { dateStyle: "long" })}, ${other.time}: ` : "";
   alert.textContent = error ? name + problem(now.error, language) : "";
   retry.hidden = !error;
-});
+}
 
 /** @param {number} by */
 function turn(by) {
@@ -114,6 +125,7 @@ function turn(by) {
 
 /** @param {string} date */
 function go(date) {
+  following = date === today();
   day = date;
   month = date.slice(0, 7);
   search.value = "";
@@ -127,12 +139,20 @@ function leaveFresh() {
   fresh = undefined;
 }
 
+/** Goes on to the next day after midnight, unless the user is still writing. */
+function followToday() {
+  if (following && day !== today() && !search.value && !list.contains(document.activeElement)) {
+    go(today());
+  }
+}
+
 function forget() {
   deleted = undefined;
   undo.hidden = true;
 }
 
 function add() {
+  followToday();
   leaveFresh();
   const entry = newEntry(day, template.value);
   fresh = keyOf(entry);
@@ -323,8 +343,24 @@ function one(entry) {
     type: "time",
     value: entry.time,
     // Its place in the day is looked up again only later, so that it does not jump away.
-    onchange: () => time.value && change(key, { time: time.value.slice(0, 5) }),
+    onchange: () => {
+      if (!time.value) return;
+      const now = time.value.slice(0, 5);
+      change(key, { time: now });
+      text.ariaLabel = t().textAt(now);
+      gone.ariaLabel = t().deleteAt(now);
+    },
   });
+  const gone = el(
+    "button",
+    {
+      type: "button",
+      className: "quiet",
+      ariaLabel: texts.deleteAt(entry.time),
+      onclick: () => remove(key),
+    },
+    texts.delete,
+  );
   return el(
     "li",
     { className: "entry", "data-key": key },
@@ -334,16 +370,7 @@ function one(entry) {
       el("label", { className: "row" }, texts.time, time),
       el("label", { className: "row" }, texts.mood, mood),
       el("span", { className: "grow" }),
-      el(
-        "button",
-        {
-          type: "button",
-          className: "quiet",
-          ariaLabel: texts.deleteAt(entry.time),
-          onclick: () => remove(key),
-        },
-        texts.delete,
-      ),
+      gone,
     ),
     text,
   );
@@ -365,8 +392,10 @@ function update() {
   templateMeaning.textContent = texts.templateMeaning;
   template.ariaLabel = texts.template;
   more.hidden = !loaded;
+  showState();
   showCalendar();
   showDay();
+  if (deleted) status.textContent = texts.deleted;
 }
 
 // Whoever closes the module clicks beside it first.
@@ -376,6 +405,11 @@ qne.onContext((context) => {
   ({ language } = context);
   update();
 });
+setInterval(() => {
+  followToday();
+  // The mark of today moves.
+  if (!calendar.querySelector(`.today[data-date="${today()}"]`)) showCalendar();
+}, 30_000);
 update();
 try {
   const kept = await load(qne.storage);

@@ -15,6 +15,8 @@ export class Saver {
   #waiting = new Map();
   #running = false;
   #hurry = () => {};
+  /** Until everything is written. */
+  #hurried = false;
   #storage;
   #onState;
 
@@ -48,6 +50,7 @@ export class Saver {
 
   /** Writes what waits without the rest of the pause. */
   hurry() {
+    this.#hurried = this.#running;
     this.#hurry();
   }
 
@@ -89,7 +92,7 @@ export class Saver {
         }
         problem = { error, key: some[0]?.[0] };
       }
-      if (this.#next(failed).length) {
+      if (this.#next(failed).length && !this.#hurried) {
         await new Promise((done) => {
           this.#hurry = () => done(undefined);
           setTimeout(done, PAUSE);
@@ -97,6 +100,7 @@ export class Saver {
       }
     }
     this.#running = false;
+    this.#hurried = false;
     this.#onState(failed.size && problem ? problem : "saved");
   }
 }
