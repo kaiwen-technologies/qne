@@ -250,6 +250,46 @@ test("tasks that cannot be read are not written over", async () => {
   expect(buttons()).toHaveLength(0);
 });
 
+test("tasks say how long they take, alone and together", async () => {
+  const task = { date: null, time: null, repeat: null, day: null, done: null };
+  stored.set("task:old", { ...task, id: "old", title: "Old", created: 1 });
+  await import("../tasks/ui/main.js");
+  const someday = () => document.querySelector("h2").textContent.replaceAll("\u00a0", " ");
+  expect(someday()).toBe("Without a date");
+  for (const [title, minutes] of [
+    ["Call", "30"],
+    ["Write", "90"],
+  ]) {
+    type("input.title", title);
+    type(".minutes", minutes);
+    press("Add");
+    await vi.waitFor(() => expect(document.querySelector("section").textContent).toContain(title));
+  }
+  expect(document.querySelector(".minutes").value).toBe("");
+  expect(someday()).toBe("Without a date at least 2 hr");
+  expect(document.querySelector("section").textContent).toContain("1 hr 30 min");
+  say({ language: "tr", theme: "dark" });
+  expect(someday()).toMatch(/^Tarihsiz en az 2 sa\.?$/);
+  say({ language: "en", theme: "dark" });
+  press("Edit: Write");
+  expect(document.querySelector("li .minutes").value).toBe("90");
+  type("li .minutes", "");
+  press("Save");
+  await vi.waitFor(() => expect(someday()).toBe("Without a date at least 30 min"));
+  press("Delete: Old");
+  press("Delete: Write");
+  await vi.waitFor(() => expect(someday()).toBe("Without a date about 30 min"));
+});
+
+test("the time of a group counts tasks that are not drawn yet", async () => {
+  const task = { date: null, time: null, repeat: null, day: null, done: null, minutes: 60 };
+  for (let i = 0; i < 120; i++)
+    stored.set(`task:${i}`, { ...task, id: `${i}`, title: `${i}`, created: i });
+  await import("../tasks/ui/main.js");
+  expect(document.querySelectorAll("li[data-id]")).toHaveLength(100);
+  expect(document.querySelector("h2").textContent).toContain("about 120");
+});
+
 test("a habit is added, marked, archived and deleted with its days", async () => {
   await import("../habits/ui/main.js");
   type("input.title", "Read");

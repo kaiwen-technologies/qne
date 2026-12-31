@@ -82,5 +82,9 @@ test("the steps of a repeating task are to be done again, and stay when it is ch
     { title: "one", done: false },
   ]);
   expect(makeTask({ title: "other" }, weekly).steps).toBe(steps);
+  const long = { ...weekly, minutes: 45 };
+  expect(makeTask({ title: "other" }, long).minutes).toBe(45);
+  expect(makeTask({ title: "other", minutes: 0 }, long).minutes).toBeNull();
+  expect(complete(long, new Date("2027-01-05T10:00")).task.minutes).toBe(45);
   expect(complete({ ...task({}), steps }).task.steps).toBe(steps);
 });
