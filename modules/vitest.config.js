@@ -4,6 +4,8 @@ const shared = new URL("./shared/ui/", import.meta.url).pathname.replace(/^\/(?=
 
 export default defineConfig({
   // In a package the shared files lie beside the module's own.
-  resolve: { alias: [{ find: /^\.\/(days|saver|parts|text)\.js$/, replacement: `${shared}$1.js` }] },
+  resolve: {
+    alias: [{ find: /^\.\/(days|saver|parts|text)\.js$/, replacement: `${shared}$1.js` }],
+  },
   test: { environment: "jsdom", include: ["tests/*.test.js"] },
 });
