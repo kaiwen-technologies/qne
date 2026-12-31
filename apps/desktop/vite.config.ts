@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
   server: { host: "127.0.0.1", port: 1420, strictPort: true },
-  build: { target: "chrome120" },
+  // Every file stays a file: the security policy lets no font come from inside a style sheet.
+  build: { target: "chrome120", assetsInlineLimit: 0 },
   test: {
     environment: "jsdom",
     setupFiles: "src/test-setup.ts",

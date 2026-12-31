@@ -10,12 +10,21 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@fontsource-variable/funnel-display':
+        specifier: 6.0.0
+        version: 6.0.0
+      '@fontsource-variable/funnel-sans':
+        specifier: 6.0.0
+        version: 6.0.0
       '@tauri-apps/api':
         specifier: ^2.13.0
         version: 2.13.0
       i18next:
         specifier: ^27.2.16
         version: 27.2.16(typescript@7.1.2)
+      lucide-react:
+        specifier: ^1.96.0
+        version: 1.96.0(@types/react@19.3.4)(react@19.3.1)
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -168,6 +177,12 @@ packages:
     peerDependenciesMeta:
       '@noble/hashes':
         optional: true
+
+  '@fontsource-variable/funnel-display@6.0.0':
+    resolution: {integrity: sha512-HZdY0e1CNfIlcMlWEswgf525tqmY3w5yZg0eGyT/3TNxoCBcng9jZ8DPCkyXNxcSQdk7FPziCoEnQxW1pCrHRQ==}
+
+  '@fontsource-variable/funnel-sans@6.0.0':
+    resolution: {integrity: sha512-Rlcyi9vW8TyhTAjmdEKugd8e0WWBA8UXsZARHTpbGqQehP+YQdQ0Z85PtsflCwARoS76a8RHgu/WZ66Lkf3Otg==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -895,6 +910,15 @@ packages:
     resolution: {integrity: sha512-Heyr7jU6mBSH7OHibrSrq9YqnGbWmIoYpJgGwhht+5bKBRHK1yPNf/OFk+1MnWTewID1IoALBqctcte5zvu/Kw==}
     engines: {node: 20 || >=22}
 
+  lucide-react@1.96.0:
+    resolution: {integrity: sha512-ctA7nWIg+xWPGZZDZbvoQuwelmaE0jFLu4NDujKRCLvIH49gV7K/IC0ed+B45YeKo3Gxkd7cEnbups/9k07hhw==}
+    peerDependencies:
+      '@types/react': '*'
+      react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+
   lz-string@1.5.0:
     resolution: {integrity: sha512-h5bgJWpxJNswbU7qCrV0tIKQCaS3blPDrqKWx+QxzuzL1zGUzij9XCWLrSLsJPu5t+eWA/ycetzYAO5IOMcWAQ==}
     hasBin: true
@@ -1212,6 +1236,10 @@ snapshots:
     optional: true
 
   '@exodus/bytes@1.16.0': {}
+
+  '@fontsource-variable/funnel-display@6.0.0': {}
+
+  '@fontsource-variable/funnel-sans@6.0.0': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
@@ -1710,6 +1738,12 @@ snapshots:
       lightningcss-win32-x64-msvc: 1.33.0
 
   lru-cache@11.6.6: {}
+
+  lucide-react@1.96.0(@types/react@19.3.4)(react@19.3.1):
+    dependencies:
+      react: 19.3.1
+    optionalDependencies:
+      '@types/react': 19.3.4
 
   lz-string@1.5.0: {}
 

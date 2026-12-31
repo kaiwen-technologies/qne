@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Module, moduleName } from "../modules/api";
@@ -58,15 +59,16 @@ export function NotificationsPage({ list, modules, load, onOpen, onClose }: Prop
     ? [...new Set([...known.texts, ...known.items.map((item) => item.module)])].sort()
     : [];
   return (
-    <main className="mx-auto grid max-w-3xl gap-4 p-6">
+    <main className="page grid gap-4">
       <button
         type="button"
-        className="justify-self-start rounded-md px-3 py-1.5 hover:bg-surface"
+        className="button-quiet -ml-3 mb-4 justify-self-start"
         onClick={onClose}
       >
+        <ArrowLeft aria-hidden="true" size={18} />
         {t("notifications.back")}
       </button>
-      <h1 ref={heading} tabIndex={-1} className="font-semibold text-xl outline-none">
+      <h1 ref={heading} tabIndex={-1} className="page-title">
         {t("notifications.title")}
       </h1>
       {list === "failed" && <p role="alert">{t("notifications.loadFailed")}</p>}
@@ -77,22 +79,22 @@ export function NotificationsPage({ list, modules, load, onOpen, onClose }: Prop
           <p className="text-muted text-sm">{t("notifications.kept")}</p>
           <button
             type="button"
-            className="justify-self-start rounded-md border border-control px-3 py-1.5"
+            className="button justify-self-start"
             onClick={() => remove(newest.id, true)}
           >
             {t("notifications.removeAll")}
           </button>
-          <ul className="grid gap-3">
+          <ul className="grid">
             {known.items.map((item) => {
               const module = find(item.module);
               return (
-                <li key={item.id} className="grid gap-1 rounded-md border border-border p-3">
+                <li key={item.id} className="grid gap-1 border-border border-t py-4">
                   {/* The module chose its name, but not its id. */}
                   <p className="text-muted text-sm">
-                    {name(item.module)} · {item.module} · {time.format(item.shown)}
-                    {item.missed && ` · ${t("notifications.missed")}`}
+                    {name(item.module)} ({item.module}), {time.format(item.shown)}
+                    {item.missed && `, ${t("notifications.missed")}`}
                   </p>
-                  <h2 className="break-words font-medium">{item.title}</h2>
+                  <h2 className="break-words text-lg">{item.title}</h2>
                   {item.body && <p className="whitespace-pre-wrap break-words">{item.body}</p>}
                   <div className="flex gap-2">
                     {module?.status === "ready" && (
@@ -102,7 +104,7 @@ export function NotificationsPage({ list, modules, load, onOpen, onClose }: Prop
                           name: name(item.module),
                           title: item.title,
                         })}
-                        className="rounded-md border border-control px-3 py-1.5"
+                        className="button"
                         onClick={() => onOpen(module)}
                       >
                         {t("notifications.open")}
@@ -111,7 +113,7 @@ export function NotificationsPage({ list, modules, load, onOpen, onClose }: Prop
                     <button
                       type="button"
                       aria-label={t("notifications.removeLabel", { title: item.title })}
-                      className="rounded-md px-3 py-1.5 hover:bg-surface"
+                      className="button-quiet"
                       onClick={() => remove(item.id, false)}
                     >
                       {t("notifications.remove")}
@@ -124,8 +126,8 @@ export function NotificationsPage({ list, modules, load, onOpen, onClose }: Prop
         </>
       )}
       {known && about.length > 0 && (
-        <section className="grid gap-2">
-          <h2 className="font-medium">{t("notifications.windows")}</h2>
+        <section className="section">
+          <h2>{t("notifications.windows")}</h2>
           <p className="text-muted text-sm">{t("notifications.windowsMeaning")}</p>
           {about.map((id) => (
             <label key={id} className="flex items-center gap-3">

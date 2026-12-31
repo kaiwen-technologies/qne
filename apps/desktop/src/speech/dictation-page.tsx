@@ -1,3 +1,4 @@
+import { ArrowLeft, Mic } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ListeningPanel } from "./listening-panel";
@@ -49,39 +50,39 @@ export function DictationPage({ speech, onClose }: Props) {
   useEffect(() => heading.current?.focus(), []);
 
   return (
-    <main className="mx-auto max-w-xl p-6">
+    <main className="page">
       <button
         type="button"
-        className="mb-4 rounded-md px-3 py-1.5 hover:bg-surface"
+        className="button-quiet -ml-3 mb-4 justify-self-start"
         onClick={onClose}
       >
+        <ArrowLeft aria-hidden="true" size={18} />
         {t("settings.back")}
       </button>
-      <h1 ref={heading} tabIndex={-1} className="mb-4 font-semibold text-xl outline-none">
+      <h1 ref={heading} tabIndex={-1} className="page-title mb-6">
         {t("speech.dictation")}
       </h1>
-      <p id={`${id}-meaning`} className="mb-4 text-muted">
+      <p id={`${id}-meaning`} className="mb-6 max-w-prose text-muted">
         {t("speech.meaning")}
       </p>
       {offered && <SpeechModelSection speech={speech} />}
-      <label htmlFor={id}>{t("speech.text")}</label>
+      <label htmlFor={id} className="font-medium">
+        {t("speech.text")}
+      </label>
       <textarea
         ref={field}
         id={id}
         aria-describedby={`${id}-meaning`}
-        rows={10}
+        rows={12}
         // Changing it now would move the place where the text goes.
         readOnly={listening.active}
-        className="mt-1 w-full rounded-md border border-control bg-background px-3 py-2"
+        className="mt-1 field w-full"
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
       {speech.installed && !listening.active && (
-        <button
-          type="button"
-          className="mt-2 rounded-md border border-control px-3 py-1.5 hover:bg-surface"
-          onClick={start}
-        >
+        <button type="button" className="button-primary mt-3" onClick={start}>
+          <Mic aria-hidden="true" size={18} />
           {t("speech.start")}
         </button>
       )}

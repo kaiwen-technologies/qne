@@ -85,7 +85,7 @@ test("they are listed as text, are then read, and lead to their module", async (
   await userEvent.click(await button("Notifications, 2 unread"));
   expect(screen.getByRole("heading", { name: "Notifications" })).toHaveFocus();
   expect(screen.getByRole("heading", { name: "<b>Bold</b>" })).toBeInTheDocument();
-  expect(await screen.findByText(/One · test.one · .*missed/)).toBeInTheDocument();
+  expect(await screen.findByText(/One \(test\.one\), .*missed/)).toBeInTheDocument();
   await waitFor(() => expect(items.every((i) => i.read)).toBe(true));
   // While the page is open.
   items = [item(3, "Third"), ...items];

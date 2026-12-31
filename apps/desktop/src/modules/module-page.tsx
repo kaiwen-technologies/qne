@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -80,13 +81,14 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
           ref={back}
           type="button"
           aria-keyshortcuts="F6"
-          className="rounded-md px-3 py-1.5 hover:bg-surface"
+          className="button-quiet"
           onClick={onClose}
         >
+          <ArrowLeft aria-hidden="true" size={18} />
           {t("module.back")}
         </button>
         <p className="shrink-0 text-muted text-sm">{t("module.leaveHint")}</p>
-        <h1 ref={heading} tabIndex={-1} className="truncate font-semibold text-lg outline-none">
+        <h1 ref={heading} tabIndex={-1} className="truncate text-lg outline-none">
           {name}
         </h1>
         {/* The module chose its own name; its ID is what a signature will cover. */}
@@ -100,7 +102,7 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
           <button
             ref={retry}
             type="button"
-            className="rounded-md border border-control px-3 py-1.5 hover:bg-surface"
+            className="button"
             onClick={() => {
               setProblem(undefined);
               setHidden(false);
@@ -114,7 +116,7 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
           {module.undoable && (
             <button
               type="button"
-              className="rounded-md border border-control px-3 py-1.5 hover:bg-surface"
+              className="button"
               onClick={() => undoUpdate(module.id).then(onClose, () => setUndoFailed(true))}
             >
               {t("module.undo")}
@@ -129,7 +131,7 @@ export function ModulePage({ module, onClose }: { module: Module; onClose: () =>
               <p>{t("module.hidden")}</p>
               <button
                 type="button"
-                className="rounded-md border border-control px-3 py-1.5 hover:bg-surface"
+                className="button"
                 onClick={() => {
                   setHidden(false);
                   // This button disappears; the module is next after the heading.

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ArrowLeft } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LANGUAGES, type Language } from "./i18n";
@@ -35,25 +36,28 @@ export function Settings({ theme, updates, update, speech, onChange, onClose }: 
   }, []);
 
   return (
-    <main className="mx-auto max-w-xl p-6">
+    <main className="page">
       <button
         type="button"
-        className="mb-4 rounded-md px-3 py-1.5 hover:bg-surface"
+        className="button-quiet -ml-3 mb-4 justify-self-start"
         onClick={onClose}
       >
+        <ArrowLeft aria-hidden="true" size={18} />
         {t("settings.back")}
       </button>
-      <h1 ref={heading} tabIndex={-1} className="mb-4 font-semibold text-xl outline-none">
+      <h1 ref={heading} tabIndex={-1} className="page-title mb-6">
         {t("settings.title")}
       </h1>
-      <Appearance theme={theme} onChange={onChange} />
+      <div className="mb-8">
+        <Appearance theme={theme} onChange={onChange} />
+      </div>
       <ChangePassphrase />
       <MakeBackup />
       <RestoreBackup replaces onDone={onClose} />
       <SpeechModelSection speech={speech} />
       <QneUpdate update={update} updates={updates} onChange={onChange} />
       {version !== undefined && (
-        <p className="flex justify-between py-3">
+        <p className="flex justify-between border-border border-t py-4">
           <span>{t("settings.version")}</span>
           <span className="text-muted">{version ?? t("settings.versionUnavailable")}</span>
         </p>
@@ -103,11 +107,11 @@ interface SelectProps {
 function Select({ label, value, onChange, children }: SelectProps) {
   const id = useId();
   return (
-    <div className="flex items-center justify-between border-border border-b py-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-border border-t py-3">
       <label htmlFor={id}>{label}</label>
       <select
         id={id}
-        className="rounded-md border border-control bg-background px-3 py-1.5"
+        className="field select"
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >

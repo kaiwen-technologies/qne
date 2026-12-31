@@ -20,7 +20,7 @@ export function Busy() {
     <dialog
       ref={dialog}
       aria-label={t("backup.busy")}
-      className="m-auto rounded-lg border border-control bg-background p-6 text-foreground backdrop:bg-black/50"
+      className="dialog m-auto p-6"
       onCancel={(event) => event.preventDefault()}
       // Pressing Escape twice closes it all the same.
       onClose={() => !done.current && dialog.current?.showModal()}

@@ -58,14 +58,14 @@ export function ProfilePage({ status, appearance, onDone }: Props) {
     type: shown ? "text" : "password",
     autoComplete: "off",
     spellCheck: false,
-    className: "rounded-md border border-control bg-background px-3 py-1.5",
+    className: "field",
     value,
     onChange: (event: { target: { value: string } }) => change(event.target.value),
   });
 
   return (
-    <main className="mx-auto grid max-w-xl gap-3 px-6 py-4">
-      <h1 ref={heading} tabIndex={-1} className="font-semibold text-xl outline-none">
+    <main className="page grid gap-4">
+      <h1 ref={heading} tabIndex={-1} className="page-title">
         {t(`profile.${status}.title`)}
       </h1>
       {status === "none" && <section>{appearance}</section>}
@@ -106,11 +106,7 @@ export function ProfilePage({ status, appearance, onDone }: Props) {
               {t(`profile.problems.${problem}`, { count: MIN_PASSPHRASE })}
             </p>
           )}
-          <button
-            type="submit"
-            aria-disabled={busy}
-            className="justify-self-start rounded-md border border-control px-3 py-1.5 hover:bg-surface"
-          >
+          <button type="submit" aria-disabled={busy} className="button-primary justify-self-start">
             {t(busy ? "profile.busy" : `profile.${status}.submit`)}
           </button>
         </form>
@@ -120,11 +116,7 @@ export function ProfilePage({ status, appearance, onDone }: Props) {
       {(status !== "none" || problem === "failed") && (
         <div className="grid gap-2 border-border border-t pt-4">
           <p className="text-muted text-sm">{t("profile.withoutMeaning")}</p>
-          <button
-            type="button"
-            className="justify-self-start rounded-md px-3 py-1.5 hover:bg-surface"
-            onClick={onDone}
-          >
+          <button type="button" className="justify-self-start button-quiet" onClick={onDone}>
             {t("profile.without")}
           </button>
         </div>

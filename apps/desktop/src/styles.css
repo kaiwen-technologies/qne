@@ -1,27 +1,32 @@
 @import "tailwindcss";
+@import "@fontsource-variable/funnel-sans/wght.css";
+@import "@fontsource-variable/funnel-display/wght.css";
 
 /* Semantic tokens. Components use these names, never raw colours. `border` only divides areas;
    what can be used has a `control` border, which everybody has to be able to see. */
 :root {
   color-scheme: light;
   --background: #ffffff;
-  --surface: #f5f5f5;
-  --foreground: #111111;
-  --muted: #595959;
-  --border: #d4d4d4;
-  --control: #767676;
-  --focus: #111111;
+  --surface: #f4f4f4;
+  --foreground: #0f0f0f;
+  --muted: #555555;
+  --border: #dedede;
+  --control: #747474;
+  --focus: #3465c4;
+  /* The shape of one part of the Kaiwen mark. Only what is large or pressed has it. */
+  --blade: 0.625rem clamp(2.5rem, 6vw, 5rem) 0.625rem clamp(2.5rem, 6vw, 5rem);
+  --blade-small: 0.25rem 0.875rem 0.25rem 0.875rem;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --background: #0f0f0f;
-  --surface: #1c1c1c;
-  --foreground: #f5f5f5;
-  --muted: #a6a6a6;
-  --border: #3a3a3a;
-  --control: #8a8a8a;
-  --focus: #f5f5f5;
+  --background: #000000;
+  --surface: #141414;
+  --foreground: #f2f2f2;
+  --muted: #a4a4a4;
+  --border: #2e2e2e;
+  --control: #7a7a7a;
+  --focus: #7ea6ee;
 }
 
 @theme inline {
@@ -31,17 +36,253 @@
   --color-muted: var(--muted);
   --color-border: var(--border);
   --color-control: var(--control);
+  --font-sans: "Funnel Sans Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Funnel Display Variable", var(--font-sans);
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+@layer base {
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    line-height: 1.6;
+    overflow-wrap: break-word;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+
+  input[type="checkbox"] {
+    flex: none;
+    width: 1.125rem;
+    height: 1.125rem;
+    accent-color: var(--foreground);
+  }
+
+  progress,
+  meter {
+    height: 0.5rem;
+    accent-color: var(--foreground);
+  }
+
+  meter::-webkit-meter-bar {
+    height: 0.25rem;
+    border: 0;
+    background: var(--border);
+  }
+  meter::-webkit-meter-optimum-value {
+    background: var(--foreground);
+  }
+
+  /* Thin and without arrow buttons. */
+  ::-webkit-scrollbar {
+    width: 0.625rem;
+    height: 0.625rem;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 1rem;
+    background: var(--control) padding-box;
+  }
+}
+
+@layer components {
+  .button,
+  .button-primary,
+  .button-quiet {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 1.125rem;
+    border: 1px solid transparent;
+    border-radius: var(--blade-small);
+    font-weight: 500;
+    line-height: 1.25;
+    transition:
+      background-color 120ms,
+      opacity 120ms;
+  }
+
+  .button {
+    border-color: var(--control);
+  }
+
+  .button-primary {
+    background: var(--foreground);
+    color: var(--background);
+  }
+
+  .button-quiet {
+    padding-inline: 0.75rem;
+  }
+
+  :is(.button, .button-quiet):hover {
+    background: var(--surface);
+  }
+
+  .button-primary:hover {
+    background: color-mix(in oklab, var(--foreground) 85%, var(--background));
+  }
+
+  :is(.button, .button-primary, .button-quiet):is(:disabled, [aria-disabled="true"]) {
+    opacity: 0.5;
+  }
+
+  .field {
+    min-height: 2.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--control);
+    border-radius: 0.375rem;
+    background: var(--background);
+  }
+
+  /* The list that opens looks like the rest of Qne, and stays a real one for the keyboard. */
+  .select {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 13rem;
+    justify-content: space-between;
+    cursor: pointer;
+  }
+  .select,
+  .select::picker(select) {
+    appearance: base-select;
+  }
+  .select::picker(select) {
+    margin-block: 0.375rem;
+    padding: 0.25rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--background);
+    color: var(--foreground);
+    box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.16);
+  }
+  .select::picker-icon {
+    content: "";
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-top: -0.25rem;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    rotate: 45deg;
+  }
+  .select option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 2.75rem;
+    padding: 0.375rem 0.75rem;
+    border-radius: 0.375rem;
+    &:is(:hover, :focus-visible) {
+      background: var(--surface);
+    }
+    &:checked {
+      font-weight: 600;
+    }
+    &::checkmark {
+      content: "";
+      order: 1;
+      width: 0.625rem;
+      height: 0.875rem;
+      border-radius: 1px 5px 1px 5px;
+      background: currentColor;
+    }
+  }
+
+  .page {
+    width: 100%;
+    max-width: 64rem;
+    margin-inline: auto;
+    padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem;
+  }
+
+  .page-title {
+    font-size: clamp(1.75rem, 1.35rem + 1.7vw, 2.5rem);
+    line-height: 1.12;
+    outline: none;
+  }
+
+  /* What it is about on the left, what can be done on the right. */
+  .section {
+    display: grid;
+    gap: 0.75rem;
+    padding-block: 2rem;
+    border-top: 1px solid var(--border);
+    > h2 {
+      font-size: 1.375rem;
+      outline: none;
+    }
+    > :is(.button, .button-primary) {
+      justify-self: start;
+    }
+  }
+  @media (width >= 48rem) {
+    .section {
+      grid-template-columns: 5fr 7fr;
+      column-gap: 2.5rem;
+      > * {
+        grid-column: 2;
+      }
+      > h2 {
+        grid-column: 1;
+        grid-row: 1 / span 2;
+      }
+    }
+  }
+
+  .dialog {
+    border: 1px solid var(--border);
+    border-radius: 0.625rem;
+    background: var(--background);
+    color: var(--foreground);
+    box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 0.24);
+    &::backdrop {
+      background: rgb(0 0 0 / 0.5);
+    }
+  }
+
+  .marker {
+    display: grid;
+    flex: none;
+    place-content: center;
+    width: 2.5rem;
+    height: 2.75rem;
+    border-radius: 0.25rem 0.875rem 0.25rem 0.875rem;
+    background: var(--foreground);
+    color: var(--background);
+    font-family: var(--font-display);
+    font-weight: 600;
+  }
 }
 
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* It fills the top of its dialog, which would cut off a line around it. */
+[role="combobox"]:focus-visible {
+  outline-offset: -2px;
 }
 
 @media (prefers-reduced-motion: reduce) {

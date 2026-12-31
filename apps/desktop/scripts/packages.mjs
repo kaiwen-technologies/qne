@@ -805,7 +805,7 @@ const scenarios = {
       await until("both are listed", () => contains(shell, "It is soon"));
       assert.ok(await contains(shell, "<i>Now</i>"), "as text");
       // The names of the modules are loaded on their own.
-      await until("the host says from whom", () => contains(shell, "Test later · test.later"));
+      await until("the host says from whom", () => contains(shell, "Test later (test.later)"));
       assert.ok(!(await contains(shell, "It is cancelled")));
       await press("Open Test later: It is soon");
       const stored = "qne.storage.get('answer').then((a) => a.status + a.body)";
@@ -823,7 +823,7 @@ const scenarios = {
       const { has, press, act } = drive(shell, port + 20);
       await press("Notifications, 1 unread");
       await until("it is listed", () => contains(shell, "It was missed"));
-      assert.ok(await contains(shell, "· missed"));
+      assert.ok(await contains(shell, ", missed"));
       await press("Remove It was missed");
       await until("it is gone", async () => !(await contains(shell, "It was missed")));
       await press("Back to home");

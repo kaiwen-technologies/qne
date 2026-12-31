@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -45,15 +46,16 @@ export function NetworkPage({ module, onClose }: { module: Module; onClose: () =
   }
 
   return (
-    <main className="mx-auto grid max-w-3xl gap-4 p-6">
+    <main className="page grid gap-4">
       <button
         type="button"
-        className="justify-self-start rounded-md px-3 py-1.5 hover:bg-surface"
+        className="button-quiet -ml-3 mb-4 justify-self-start"
         onClick={onClose}
       >
+        <ArrowLeft aria-hidden="true" size={18} />
         {t("network.back")}
       </button>
-      <h1 ref={heading} tabIndex={-1} className="font-semibold text-xl outline-none">
+      <h1 ref={heading} tabIndex={-1} className="page-title">
         {t("network.title", { name: moduleName(module, i18n.language) })}
       </h1>
       {/* The module chose its name, but not this. */}
@@ -74,8 +76,8 @@ export function NetworkPage({ module, onClose }: { module: Module; onClose: () =
           {access.lost && <p>{t("network.lost")}</p>}
           {!access.saved && <p role="alert">{t("network.unsaved")}</p>}
           {refused && <p role="alert">{t("network.refused")}</p>}
-          <section className="grid gap-2">
-            <h2 className="font-medium">{t("network.hosts")}</h2>
+          <section className="section">
+            <h2>{t("network.hosts")}</h2>
             <ul className="list-disc pl-6">
               {access.hosts.map((host) => (
                 <li key={host}>{host}</li>
@@ -83,8 +85,8 @@ export function NetworkPage({ module, onClose }: { module: Module; onClose: () =
             </ul>
             <p className="text-muted text-sm">{t("network.meaning")}</p>
           </section>
-          <section className="grid gap-2">
-            <h2 className="font-medium">{t("network.history")}</h2>
+          <section className="section">
+            <h2>{t("network.history")}</h2>
             <p className="text-muted text-sm">{t("network.historyLimits")}</p>
             {access.records.length === 0 ? (
               <p>{t("network.historyEmpty")}</p>
