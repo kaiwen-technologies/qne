@@ -306,6 +306,13 @@ test("a habit can have a goal for a month", async () => {
 
   press("Edit: Swim");
   expect(times("li").value).toBe("10");
+  say({ language: "tr", theme: "dark" });
+  expect(times("li").closest("label").textContent).toBe("Kaç gün");
+  expect(document.querySelector("li select").selectedOptions[0].textContent).toBe(
+    "Ayda birkaç gün",
+  );
+  say({ language: "en", theme: "dark" });
+  expect(times("li").value).toBe("10");
   type("li select", "4");
   press("Save");
   await vi.waitFor(() => expect(first("habit:")).toMatchObject({ goal: 4, per: "week" }));

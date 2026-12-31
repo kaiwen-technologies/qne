@@ -1,5 +1,13 @@
 import { expect, test } from "vitest";
-import { makeHabit, monthKey, plan, recentWeeks, sofar, streak } from "../habits/ui/habits.js";
+import {
+  makeHabit,
+  monthKey,
+  needed,
+  plan,
+  recentWeeks,
+  sofar,
+  streak,
+} from "../habits/ui/habits.js";
 import { count, uncount, weekday } from "../shared/ui/days.js";
 
 // 2027-01-04 was a Monday.
@@ -66,6 +74,12 @@ test("a goal can be for a month or a year", () => {
     Array.from({ length: 28 }, (_, day) => uncount(count("2027-02-01") + day)),
   );
   expect(streak(february, { goal: 31, per: "month" }, "2027-02-28")).toBe(1);
+  expect(needed({ goal: 31, per: "month" }, "2027-02-28")).toBe(28);
+  expect(needed({ goal: 366, per: "year" }, "2028-02-29")).toBe(366);
+  const leap = new Set(Array.from({ length: 366 }, (_, day) => uncount(count("2028-01-01") + day)));
+  expect(streak(leap, { goal: 366, per: "year" }, "2028-12-31")).toBe(1);
+  leap.delete("2028-02-29");
+  expect(streak(leap, { goal: 366, per: "year" }, "2028-12-31")).toBe(0);
   // Seven days a month are not every day.
   expect(streak(february, { goal: 7, per: "month" }, "2027-02-28")).toBe(1);
   expect(makeHabit({ title: "a", goal: 40, per: "month" }).goal).toBe(31);
@@ -78,4 +92,16 @@ test("once the goal of a month is reached, it reminds again in the next one", ()
   const done = new Set(["2027-01-02", "2027-01-03"]);
   const days = [...plan([one], () => done, now).keys()].map((key) => key.slice(-5));
   expect(days).toEqual(["02-01", "02-02", "02-03"]);
+});
+
+test("once the goal of a year is reached, it reminds again in the next one", () => {
+  const now = new Date(2026, 11, 29, 10, 0);
+  const one = { ...makeHabit({ title: "a", goal: 1, per: "year", reminder: "20:00" }), id: "a" };
+  const days = [...plan([one], () => new Set(["2026-03-01"]), now).keys()];
+  expect(days.map((key) => key.slice(-10))).toEqual([
+    "2027-01-01",
+    "2027-01-02",
+    "2027-01-03",
+    "2027-01-04",
+  ]);
 });

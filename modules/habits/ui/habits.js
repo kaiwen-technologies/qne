@@ -86,11 +86,16 @@ function within(done, [first, next]) {
   return days;
 }
 
-/** Whether the goal is reached. In a month with fewer days than the goal, all of them are enough.
+/** In a month with fewer days than the goal, all of them are enough.
+ * @param {Goal} goal
+ * @param {[number, number]} days */
+const enough = ({ goal }, [first, next]) => Math.min(goal, next - first);
+
+/** Whether the goal is reached.
  * @param {Set<string>} done
  * @param {Goal} goal
  * @param {[number, number]} days */
-const reached = (done, { goal }, days) => within(done, days) >= Math.min(goal, days[1] - days[0]);
+const reached = (done, goal, days) => within(done, days) >= enough(goal, days);
 
 /** Whether each day counts, and not each week, month or year.
  * @param {Goal} goal */
@@ -140,6 +145,11 @@ export function plan(habits, doneDays, now = new Date()) {
   }
   return wanted;
 }
+
+/** How many days are enough in the present week, month or year.
+ * @param {Goal} goal
+ * @param {string} today */
+export const needed = (goal, today) => enough(goal, around(goal.per ?? "week", count(today)));
 
 /** On how many days it was done in the present week, month or year.
  * @param {Set<string>} done
