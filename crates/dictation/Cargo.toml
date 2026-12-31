@@ -1,0 +1,19 @@
+[package]
+name = "qne-dictation"
+description = "How dictated words are written down, and the words that the user taught Qne"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+qne-storage.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

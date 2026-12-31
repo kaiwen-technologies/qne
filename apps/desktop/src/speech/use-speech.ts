@@ -17,12 +17,13 @@ const LOOK = 150;
 
 /**
  * Listens for whoever uses it, and no longer than that is shown. `onEnd` gets what was said, or an
- * empty text.
+ * empty text. `write` may turn what was heard into something better first.
  */
 export function useListening(
   purpose: Purpose,
   speech: SpeechModelState,
   onEnd: (text: string) => void,
+  write?: (heard: string) => Promise<string>,
 ) {
   const { i18n } = useTranslation();
   const [progress, setProgress] = useState<Progress>();
@@ -77,6 +78,8 @@ export function useListening(
     try {
       text = await listen(purpose, i18n.resolvedLanguage ?? "en");
       if (!text) problem = "nothing";
+      // What was heard is better than nothing.
+      else if (write) text = await write(text).catch(() => text);
     } catch (error) {
       problem = error;
     }

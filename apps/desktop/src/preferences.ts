@@ -8,9 +8,16 @@ export interface Preferences {
   language: Language | null;
   /** When Qne looks for a new version of itself. */
   updates: "automatic" | "manual";
+  /** Whether "comma" becomes a sign in dictation, and sentences begin with a capital. */
+  punctuation: "spoken" | "off";
 }
 
-export const DEFAULTS: Preferences = { theme: "system", language: null, updates: "automatic" };
+export const DEFAULTS: Preferences = {
+  theme: "system",
+  language: null,
+  updates: "automatic",
+  punctuation: "spoken",
+};
 
 /** Falls back to the defaults, because the app must start even when the file is unreadable. */
 export function loadPreferences(): Promise<Preferences> {

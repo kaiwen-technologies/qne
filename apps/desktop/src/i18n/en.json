@@ -322,6 +322,29 @@
         "failed": "This did not work. Try again.",
         "remove": "The speech model could not be removed. Try again."
       }
+    },
+    "punctuation": {
+      "title": "Punctuation",
+      "spoken": "Write the punctuation that I say",
+      "meaning": "When you say “full stop”, “comma”, “question mark”, “colon”, “exclamation mark” or “new line”, Qne writes the sign, and it begins sentences with a capital. It does not guess signs by itself."
+    },
+    "words": {
+      "title": "Your own words",
+      "meaning": "You can teach Qne names that it does not know. Dictate the word first, then enter here what Qne wrote and what it should be. These are kept in your encrypted profile and are part of your backups.",
+      "heard": "What Qne writes",
+      "written": "What it should be",
+      "teach": "Teach",
+      "entry": "{{written}} instead of {{heard}}",
+      "forget": "Forget",
+      "forgetLabel": "Forget {{word}}",
+      "taught": "Qne will write {{word}} now.",
+      "forgotten": "{{word}} was forgotten.",
+      "problems": {
+        "load": "Your words could not be read.",
+        "full": "No more words can be kept. Remove one first.",
+        "invalid": "This cannot be taught. Both fields need text, and what Qne writes can be at most six words.",
+        "failed": "This did not work. Try again."
+      }
     }
   }
 }

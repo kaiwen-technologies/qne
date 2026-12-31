@@ -4,6 +4,7 @@ mod background;
 mod backup;
 mod choices;
 mod commands;
+mod dictation;
 mod download;
 mod leave_key;
 mod library;
@@ -185,6 +186,10 @@ fn main() {
             speech::listening,
             speech::stop_listening,
             speech::cancel_listening,
+            dictation::list_words,
+            dictation::teach_word,
+            dictation::forget_word,
+            dictation::write_down,
             backup::back_up,
             backup::pick_backup,
             backup::restore_backup

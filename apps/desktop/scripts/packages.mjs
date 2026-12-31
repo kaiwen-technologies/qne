@@ -1176,6 +1176,12 @@ const scenarios = {
       await shell.evaluate("void document.querySelector('dialog').close()");
       await until("closing ends it", async () => (await invoke("listening")) === null);
 
+      // The user's own words are in the profile, and the signs are written.
+      assert.equal(await invoke("teach_word", { heard: "kay ven", written: "Kaiwen" }), null);
+      const how = { heard: "kay ven comma it works", punctuation: true, turkish: false };
+      assert.equal(await invoke("write_down", { ...how, begins: true }), "Kaiwen, it works");
+      assert.equal((await invoke("list_words")).length, 1);
+
       // Nobody asks how it is going, so nobody shows it. The first question is after the time.
       await shell.evaluate(`void window.__TAURI_INTERNALS__.invoke("listen",
         { purpose: "dictation", language: "en" }).then((text) => { window.ended = text; })`);

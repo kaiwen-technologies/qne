@@ -248,7 +248,14 @@ export function App({ initial, profile = "open" }: AppProps) {
           onClose={home}
         />
       )}
-      {page.at === "dictation" && <DictationPage speech={speech} onClose={home} />}
+      {page.at === "dictation" && (
+        <DictationPage
+          speech={speech}
+          punctuation={preferences.punctuation}
+          onChange={change}
+          onClose={home}
+        />
+      )}
       {page.at === "notifications" && (
         <NotificationsPage
           list={list}

@@ -322,6 +322,29 @@
         "failed": "Bu işe yaramadı. Yeniden deneyin.",
         "remove": "Konuşma modeli silinemedi. Yeniden deneyin."
       }
+    },
+    "punctuation": {
+      "title": "Noktalama",
+      "spoken": "Söylediğim noktalama işaretlerini yaz",
+      "meaning": "“Nokta”, “virgül”, “soru işareti”, “iki nokta”, “ünlem işareti” ya da “yeni satır” dediğinizde Qne işareti yazar ve cümlelere büyük harfle başlar. İşaretleri kendisi tahmin etmez."
+    },
+    "words": {
+      "title": "Kendi sözcükleriniz",
+      "meaning": "Qne'nin tanımadığı adları ona öğretebilirsiniz. Önce sözcüğü dikteyle söyleyin, sonra Qne'nin ne yazdığını ve doğrusunu buraya girin. Bunlar şifreli profilinizde saklanır ve yedeklerinizde bulunur.",
+      "heard": "Qne'nin yazdığı",
+      "written": "Doğrusu",
+      "teach": "Öğret",
+      "entry": "{{heard}} yerine {{written}}",
+      "forget": "Unut",
+      "forgetLabel": "{{word}} sözcüğünü unut",
+      "taught": "Qne artık {{word}} yazacak.",
+      "forgotten": "{{word}} unutuldu.",
+      "problems": {
+        "load": "Sözcükleriniz okunamadı.",
+        "full": "Daha fazla sözcük saklanamaz. Önce birini silin.",
+        "invalid": "Bu öğretilemez. İki alan da dolu olmalı ve Qne'nin yazdığı en çok altı sözcük olabilir.",
+        "failed": "Bu işe yaramadı. Yeniden deneyin."
+      }
     }
   }
 }

@@ -3031,6 +3031,7 @@ dependencies = [
  "cpal",
  "qne-background",
  "qne-core",
+ "qne-dictation",
  "qne-jobs",
  "qne-module-data",
  "qne-package-manager",
@@ -3056,6 +3057,17 @@ dependencies = [
  "webpki-roots",
  "webview2-com",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "qne-dictation"
+version = "0.0.0"
+dependencies = [
+ "qne-storage",
+ "rusqlite",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

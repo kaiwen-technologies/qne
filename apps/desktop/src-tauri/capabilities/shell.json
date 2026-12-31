@@ -45,6 +45,10 @@
     "allow-listening",
     "allow-stop-listening",
     "allow-cancel-listening",
+    "allow-list-words",
+    "allow-teach-word",
+    "allow-forget-word",
+    "allow-write-down",
     "allow-back-up",
     "allow-pick-backup",
     "allow-restore-backup"

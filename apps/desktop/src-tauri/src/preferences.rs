@@ -35,6 +35,15 @@ enum Updates {
     Manual,
 }
 
+/// Whether "comma" is written as a sign in dictation, and sentences begin with a capital.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Punctuation {
+    #[default]
+    Spoken,
+    Off,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -45,6 +54,8 @@ pub struct Preferences {
     language: Option<Language>,
     #[serde(deserialize_with = "known_or_default")]
     updates: Updates,
+    #[serde(deserialize_with = "known_or_default")]
+    punctuation: Punctuation,
 }
 
 /// One value that this version does not know must not reset the others.
@@ -86,6 +97,7 @@ pub struct Change {
     theme: Option<Theme>,
     language: Option<Language>,
     updates: Option<Updates>,
+    punctuation: Option<Punctuation>,
 }
 
 /// The directory that holds the preferences file.
@@ -113,6 +125,7 @@ fn apply(directory: &Path, change: Change) -> io::Result<()> {
             theme: change.theme.unwrap_or(current.theme),
             language: change.language.or(current.language),
             updates: change.updates.unwrap_or(current.updates),
+            punctuation: change.punctuation.unwrap_or(current.punctuation),
         },
     )
 }
@@ -160,6 +173,7 @@ mod tests {
         theme: Theme::Dark,
         language: Some(Language::Tr),
         updates: Updates::Manual,
+        punctuation: Punctuation::Off,
     };
 
     #[test]
@@ -194,7 +208,7 @@ mod tests {
         let file = root.path().join("preferences.json");
         fs::write(
             file,
-            r#"{"theme":"purple","language":"tr","updates":"manual","later":1}"#,
+            r#"{"theme":"purple","language":"tr","updates":"manual","punctuation":"off","later":1}"#,
         )
         .unwrap();
         let expected = Preferences {

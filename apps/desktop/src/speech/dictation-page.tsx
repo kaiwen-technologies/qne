@@ -1,19 +1,24 @@
 import { ArrowLeft, Mic } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { Preferences } from "../preferences";
+import { writeDown } from "./api";
 import { ListeningPanel } from "./listening-panel";
+import { OwnWords } from "./own-words";
 import { SpeechModelSection } from "./speech-model-section";
 import { useListening } from "./use-speech";
 import type { SpeechModelState } from "./use-speech-model";
 
 interface Props {
   speech: SpeechModelState;
+  punctuation: Preferences["punctuation"];
+  onChange: (changed: Partial<Preferences>) => void;
   onClose: () => void;
 }
 
 /** Turns speech into text that the user can correct and copy. Nothing is saved. */
-export function DictationPage({ speech, onClose }: Props) {
-  const { t } = useTranslation();
+export function DictationPage({ speech, punctuation, onChange, onClose }: Props) {
+  const { t, i18n } = useTranslation();
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -25,16 +30,25 @@ export function DictationPage({ speech, onClose }: Props) {
   const place = useRef({ from: 0, to: 0 });
   /** Where the cursor belongs once the text is there. */
   const cursor = useRef<number>(undefined);
-  const listening = useListening("dictation", speech, (said) => {
+  const insert = (said: string) => {
     field.current?.focus();
     if (!said) return;
     const left = text.slice(0, place.current.from);
     const right = text.slice(place.current.to);
-    const gap = (a: string, b: string) => (a && b && !/\s$/.test(a) && !/^\s/.test(b) ? " " : "");
+    const gap = (a: string, b: string) =>
+      a && b && !/\s$/.test(a) && !/^[\s.,;:!?…]/.test(b) ? " " : "";
     const start = left + gap(left, said) + said;
     cursor.current = start.length;
     setText(start + gap(said, right) + right);
-  });
+  };
+  const write = (heard: string) =>
+    writeDown(heard, {
+      punctuation: punctuation === "spoken",
+      // Somebody who reads Qne in English may still speak Turkish.
+      turkish: i18n.resolvedLanguage === "tr" || /[çğışöü]/.test(heard),
+      begins: /(^|[.!?…\n])\s*$/.test(text.slice(0, place.current.from)),
+    });
+  const listening = useListening("dictation", speech, insert, write);
   useLayoutEffect(() => {
     if (cursor.current === undefined || !text) return;
     field.current?.setSelectionRange(cursor.current, cursor.current);
@@ -87,6 +101,25 @@ export function DictationPage({ speech, onClose }: Props) {
         </button>
       )}
       <ListeningPanel listening={listening} />
+      {speech.installed && (
+        <div className="mt-10">
+          <section className="section">
+            <h2>{t("speech.punctuation.title")}</h2>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={punctuation === "spoken"}
+                onChange={(event) =>
+                  onChange({ punctuation: event.target.checked ? "spoken" : "off" })
+                }
+              />
+              {t("speech.punctuation.spoken")}
+            </label>
+            <p className="text-muted text-sm">{t("speech.punctuation.meaning")}</p>
+          </section>
+          <OwnWords />
+        </div>
+      )}
     </main>
   );
 }
