@@ -76,17 +76,27 @@ function rust() {
     all.flatMap(({ texts }) => texts).find((text) => text.trimStart().startsWith(start));
   const apache = standard("Apache License");
   const mozilla = standard("Mozilla Public License Version 2.0");
+  const own = (file) => readFileSync(join(DESKTOP, "licences", file), "utf8").trim();
   for (const one of all) {
     if (one.texts.length) continue;
     const sibling = all.find(
       (a) => a.texts.length && a.repository === one.repository && a.license === one.license,
     );
-    const own = TEXTS[one.repository];
-    if (own) one.texts = [readFileSync(join(DESKTOP, "licences", own), "utf8").trim()];
+    const file = TEXTS[one.repository];
+    if (file) one.texts = [own(file)];
     else if (sibling) one.texts = sibling.texts;
     else if (/Apache-2\.0/.test(one.license) && !/ AND /.test(one.license)) one.texts = [apache];
     else if (one.license === "MPL-2.0") one.texts = [mozilla];
   }
+  // Its loader is a finished library inside the package webview2-com-sys.
+  const { version } = all.find(({ name }) => name === "webview2-com-sys");
+  all.push({
+    name: "Microsoft WebView2 SDK",
+    version: `in webview2-com-sys ${version}`,
+    license: "BSD-3-Clause",
+    repository: "https://www.nuget.org/packages/Microsoft.Web.WebView2",
+    texts: [own("webview2-sdk.txt")],
+  });
   all.push({
     name: "Rust standard library",
     version: execFileSync("rustc", ["--version"], { cwd, encoding: "utf8" }).split(" ")[1],
