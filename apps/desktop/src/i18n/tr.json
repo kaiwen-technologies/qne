@@ -346,5 +346,11 @@
         "failed": "Bu işe yaramadı. Yeniden deneyin."
       }
     }
+  },
+  "licences": {
+    "title": "Başkalarının yazılımları",
+    "meaning": "Qne, başkalarının yaptığı özgür yazılımlar içerir. Adları ve lisansları burada.",
+    "show": "Listeyi göster",
+    "failed": "Liste açılamadı."
   }
 }

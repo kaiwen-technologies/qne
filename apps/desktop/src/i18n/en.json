@@ -346,5 +346,11 @@
         "failed": "This did not work. Try again."
       }
     }
+  },
+  "licences": {
+    "title": "Software by others",
+    "meaning": "Qne contains free software that other people made. Here are their names and licences.",
+    "show": "Show the list",
+    "failed": "The list could not be opened."
   }
 }

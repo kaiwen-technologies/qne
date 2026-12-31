@@ -3,6 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LANGUAGES, type Language } from "./i18n";
+import { LicencesSection } from "./licences";
 import type { Preferences } from "./preferences";
 import { MakeBackup, RestoreBackup } from "./profile/backup";
 import { ChangePassphrase } from "./profile/change-passphrase";
@@ -56,6 +57,7 @@ export function Settings({ theme, updates, update, speech, onChange, onClose }: 
       <RestoreBackup replaces onDone={onClose} />
       <SpeechModelSection speech={speech} />
       <QneUpdate update={update} updates={updates} onChange={onChange} />
+      <LicencesSection />
       {version !== undefined && (
         <p className="flex justify-between border-border border-t py-4">
           <span>{t("settings.version")}</span>
