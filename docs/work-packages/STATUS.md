@@ -8,13 +8,13 @@ Last updated: 2026-12-31.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 38, 40, 41 | 39, 42 to 46. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 46 | 47. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
 The owner approved these merges on 2026-12-28. The code of each `main` was the same as what CI had tested on the last pull request.
 
-On 2026-12-31 the owner allowed merging without asking for that night, as long as CI has passed. Pull requests 38 (`4e6546b`), 40 (`69915f4`) and 41 (`ee3e672`) were merged after CI had passed on each. The runs on `main` after 38 and 40 were cancelled by the next merge, so only a later run says something about them. Pull request 39 failed once on CI: after Qne had updated itself, the uninstaller left the program. The cause is not known; the test now waits for the end of the processes and tells what is left.
+On 2026-12-31 the owner allowed merging without asking for that night, as long as CI has passed. Pull requests 38 (`4e6546b`), 40 (`69915f4`) and 41 (`ee3e672`) were merged after CI had passed on each. The runs on `main` after 38 and 40 were cancelled by the next merge; the one after 41 passed ([run 52893252575](https://github.com/kaiwen-technologies/qne/actions/runs/52893252575)). Pull request 46 (`312450e`) brought 39 and 42 to 45 with it, after all six had passed, and CI on `main` passed ([run 52900723206](https://github.com/kaiwen-technologies/qne/actions/runs/52900723206)). That took 56 minutes instead of about 25, because the caches of the pull requests had pushed out the build cache of `main`; pull request 47 lets only `main` save one. Pull request 39 failed once on CI: after Qne had updated itself, the uninstaller left the program. The cause is not known; the test now waits for the end of the processes and tells what is left.
 
 Pull request 37 was merged as `f5ee378`, and CI on `main` passed ([run 52870552096](https://github.com/kaiwen-technologies/qne/actions/runs/52870552096)).
 
