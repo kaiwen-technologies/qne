@@ -361,7 +361,7 @@ const scenarios = {
         return [theme, language, color].join(); })()`;
       const write = `qne.clipboard.writeText("Qne test").then(() => "written", (e) => e.code)`;
       const without = await open(shell, port, "test.counter");
-      assert.equal(await without.evaluate(look), "dark,en,#0f0f0f", "it knows how Qne looks");
+      assert.equal(await without.evaluate(look), "dark,en,#000", "it knows how Qne looks");
       assert.equal(await without.evaluate(write), "denied", "without the permission");
       // More at once than the shell accepts: they wait their turn, and the module stays.
       const burst = `Promise.all(Array.from({ length: 25 }, () => ${write})).then((all) =>
