@@ -42,6 +42,11 @@ export const TEXTS = {
     /** @param {string} name */
     askFolder: (name) => `Delete the folder “${name}”?`,
     folderMeaning: "Its notes stay. They are without a folder afterwards.",
+    box: "Add a box to tick",
+    list: "To tick",
+    /** @param {number} done
+     * @param {number} all */
+    boxes: (done, all) => `${done} of ${all} done`,
     linkHint: "Write [[title]] to link to another note.",
     linksTo: "Links to",
     linkedFrom: "Linked from",
@@ -109,6 +114,11 @@ export const TEXTS = {
     /** @param {string} name */
     askFolder: (name) => `“${name}” klasörü silinsin mi?`,
     folderMeaning: "İçindeki notlar kalır, yalnızca klasörsüz olur.",
+    box: "Onay kutusu ekle",
+    list: "İşaretlenecekler",
+    /** @param {number} done
+     * @param {number} all */
+    boxes: (done, all) => `${all} satırdan ${done} tamam`,
     linkHint: "Başka bir nota bağlamak için [[başlık]] yazın.",
     linksTo: "Bağlantılar",
     linkedFrom: "Buraya bağlananlar",

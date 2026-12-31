@@ -1,6 +1,8 @@
 import { ask, askText, el, lengthen, problem } from "./parts.js";
 import { Saver } from "./saver.js";
 import {
+  addBox,
+  boxesIn,
   FOLDER,
   find,
   isWorthKeeping,
@@ -11,6 +13,7 @@ import {
   NOWHERE,
   nameOf,
   newNote,
+  nextBox,
   putAway,
   readTags,
   versionKey,
@@ -24,6 +27,9 @@ import { TEXTS } from "./texts.js";
 
 /** What fits into one call to Qne, unless it is full of quotation marks. */
 const LONGEST = 50_000;
+
+/** How many lines to tick are listed below the text. */
+const MOST_BOXES = 200;
 
 let { language } = await qne.ready;
 /** @type {Map<string, Note>} */
@@ -62,6 +68,10 @@ const tagsLabel = el("label", { htmlFor: "tags", className: "muted" });
 const place = el("select", { id: "place", onchange: move });
 const placeLabel = el("label", { htmlFor: "place", className: "muted" });
 const placeRow = el("div", { className: "row" }, placeLabel, place);
+const boxesTitle = el("p", { className: "muted" });
+const boxesList = el("ul", { onchange: tick });
+const boxes = el("div", { className: "boxes" }, boxesTitle, boxesList);
+const box = el("button", { type: "button", className: "quiet", onclick: putBox });
 const linked = el("div", { className: "linked" });
 const pin = el("button", { type: "button", className: "quiet", onclick: togglePin });
 const template = el("button", { type: "button", className: "quiet", onclick: toggleTemplate });
@@ -79,11 +89,12 @@ const editor = el(
   { className: "editor", hidden: true },
   title,
   text,
+  boxes,
   linked,
   tagsLabel,
   tags,
   placeRow,
-  el("div", { className: "row" }, copy, pin, template, older, remove, forever),
+  el("div", { className: "row" }, copy, box, pin, template, older, remove, forever),
   versions,
 );
 document.body.append(
@@ -249,6 +260,69 @@ function showFolders() {
   removeFolder.textContent = texts.removeFolder;
   folderRow.hidden = trash || !loaded;
   folderTools.hidden = trash || !folders.has(folder);
+}
+
+/** Changes the text as if the user had typed it, so that Ctrl+Z works.
+ * @param {{ from: number, to: number, put: string }} change */
+function typeIn({ from, to, put }) {
+  if (text.value.length - (to - from) + put.length > LONGEST) return;
+  text.focus();
+  text.setSelectionRange(from, to);
+  // Old, but nothing newer keeps what can be undone.
+  if (document.execCommand?.(put ? "insertText" : "delete", false, put)) return;
+  text.setRangeText(put, from, to, "end");
+  edit();
+}
+
+function putBox() {
+  if (open && !trash) typeIn(addBox(text.value, text.selectionStart));
+}
+
+text.addEventListener("keydown", (event) => {
+  const { key, shiftKey, ctrlKey, altKey, metaKey, isComposing } = event;
+  if (key !== "Enter" || shiftKey || ctrlKey || altKey || metaKey || isComposing || trash) return;
+  if (text.selectionStart !== text.selectionEnd) return;
+  const next = nextBox(text.value, text.selectionStart);
+  if (!next) return;
+  event.preventDefault();
+  typeIn(next);
+});
+
+/** Writes into the text what was ticked in the list below it.
+ * @param {Event} event */
+function tick({ target }) {
+  if (!(target instanceof HTMLInputElement) || !open || trash) return;
+  const one = boxesIn(text.value)[Number(target.dataset.index)];
+  if (!one) return;
+  text.setRangeText(target.checked ? "x" : " ", one.at, one.at + 1, "preserve");
+  edit();
+}
+
+/** The lines of the open note that can be ticked. The list has them in the order of the text. */
+function showBoxes() {
+  const all = open && !trash ? boxesIn(open.text) : [];
+  boxes.hidden = !all.length;
+  const done = all.filter((one) => one.done).length;
+  boxesTitle.textContent = t().boxes(done, all.length);
+  boxesList.ariaLabel = t().list;
+  const shown = all.slice(0, MOST_BOXES);
+  const rows = [...boxesList.querySelectorAll("label")];
+  // Rows are used again, so that the focus stays where it is.
+  shown.forEach(({ title, done }, index) => {
+    const row =
+      rows[index] ??
+      el(
+        "label",
+        { className: "row" },
+        el("input", { type: "checkbox", "data-index": index }),
+        el("span", { className: "grow" }),
+      );
+    if (!rows[index]) boxesList.append(el("li", {}, row));
+    const [field, name] = row.children;
+    if (field instanceof HTMLInputElement) field.checked = done;
+    if (name && name.textContent !== title) name.textContent = title;
+  });
+  for (const row of rows.slice(shown.length)) row.parentElement?.remove();
 }
 
 /** The notes to which the open one links, and those that link to it. */
@@ -567,6 +641,8 @@ function update() {
   tagsLabel.textContent = texts.tags;
   pin.textContent = open?.pinned ? texts.unpin : texts.pin;
   pin.hidden = trash;
+  box.textContent = texts.box;
+  box.hidden = trash;
   template.textContent = open?.template ? texts.noTemplate : texts.makeTemplate;
   template.hidden = trash;
   copy.textContent = texts.copy;
@@ -597,6 +673,7 @@ function update() {
   choose.hidden = Boolean(open) || trash || failed;
   editor.hidden = !open;
   showFolders();
+  showBoxes();
   showLinks();
   showList();
 }
