@@ -288,6 +288,9 @@ test("a duration in the title of a new task is offered", async () => {
   expect(offer().textContent).toBe("Use “Write report”: 30 min");
   type(".minutes", "5"); // Already chosen.
   expect(offer()).toBeUndefined();
+  type("input.title", "Dentist 5 January 2099");
+  expect(offer().textContent).toBe("Use “Dentist”: Jan 5, 2099, 5 min"); // The day is still offered.
+  type("input.title", "Write report 30 min");
   type(".minutes", "");
   offer().click();
   expect(document.querySelector(".minutes").value).toBe("30");

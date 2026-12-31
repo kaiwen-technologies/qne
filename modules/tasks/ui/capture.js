@@ -142,7 +142,7 @@ const RULES = [
   ],
   [/^(?:for )?(\d{1,3}) ?(?:dk|dakika|min|mins|minutes?)$/, (_, number) => lasting(Number(number))],
   [
-    /^(?:for )?(\d{1,2})(?:[.,](5))? ?(?:saat|hours?|hr|hrs)(?: (\d{1,2}) ?(?:dk|dakika|min|mins|minutes?))?$/,
+    /^(?:for )?(\d{1,2})(?:[.,](5))? ?(?:saat|sa|hours?|hrs?|h)(?: (\d{1,2}) ?(?:dk|dakika|min|mins|minutes?))?$/,
     (_, hours, half, minutes = "0") =>
       half && minutes !== "0"
         ? undefined
@@ -152,9 +152,15 @@ const RULES = [
   [/^(?:bir bucuk saat)$/, () => lasting(90)],
   [/^(?:bir saat|(?:for )?(?:an|one) hour)$/, () => lasting(60)],
 ];
-/** Before a duration these give it another meaning, as in "in 30 minutes" or "günde 1 saat". */
+/** Before a duration these give it another meaning, as in "in 30 minutes", "günde 1 saat" or
+ * "1 hour 15 minutes", which cannot be chosen. */
 const NOT_LASTING = new Set(
-  "in within after every last first least most her gunde haftada son ilk az fazla".split(" "),
+  (
+    "in within after every each per once twice of over than last next first least most about around " +
+    "her gunde haftada ayda yilda son ilk az cok fazla yaklasik and or ve veya ya ila ile " +
+    "saat sa hour hours hr hrs h " +
+    "bir iki uc dort bes alti yedi sekiz dokuz on yirmi otuz kirk elli altmis yetmis seksen doksan"
+  ).split(" "),
 );
 /** After these the rest of the title would mean something else, as in "every 2 weeks", "last Friday"
  * or "15:00 - 16:00". */
@@ -209,7 +215,12 @@ export function capture(text, at = new Date()) {
     const found = last(plain.slice(0, end), now);
     if (!found) break;
     const { day, time, repeat, on, minutes } = found.part;
-    if (minutes && NOT_LASTING.has(plain[end - found.length - 1] ?? "")) break;
+    if (minutes) {
+      const before = plain[end - found.length - 1] ?? "";
+      const another =
+        NOT_LASTING.has(before) || OPEN.has(before) || /^\d+(?:sa|saat|h|hrs?)$/.test(before);
+      if (another || /[-–—]$/.test(before)) break;
+    }
     // The second day or time is part of the title, and so is all before it.
     if (
       (time && all.time) ||

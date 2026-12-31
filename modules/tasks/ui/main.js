@@ -437,11 +437,14 @@ function fields(place, task) {
   let offered;
   let busy = false;
 
-  /** What the end of the title of a new task means, while no day is chosen. */
-  const found = () =>
-    task || date.value || time.value || repeat.value || minutes.value
-      ? undefined
-      : capture(title.value);
+  /** What the end of the title of a new task means, while no day is chosen. A duration that is chosen
+   * already is kept. */
+  function found() {
+    if (task || date.value || time.value || repeat.value) return;
+    const some = capture(title.value);
+    if (!minutes.value) return some;
+    return some?.date ? { ...some, minutes: Number(minutes.value) } : undefined;
+  }
 
   function suggest() {
     const some = found();

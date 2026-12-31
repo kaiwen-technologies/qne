@@ -100,6 +100,13 @@ test("a duration at the end is found, with or without a day", () => {
     ["Call 15min", "Call|||15"],
     ["İlaç her 30 dk yarın", "İlaç her 30 dk|01-07||0"],
     ["Dişçi yarın", "Dişçi|01-07||0"],
+    ["Rapor 1 sa 30 dk", "Rapor|||90"],
+    ["Report 1h 30 min", "Report|||90"],
+    // What is not taken as a duration does not hide the day.
+    ["Rapor - 30 dk yarın", "Rapor - 30 dk|01-07||0"],
+    ["Koşu sabah 30 dk yarın", "Koşu sabah 30 dk|01-07||0"],
+    ["Set timer to 30 min today", "Set timer to 30 min|01-06||0"],
+    ["Rapor 1 saat 15 dk yarın", "Rapor 1 saat 15 dk|01-07||0"],
   ])
     expect(all(text), text).toBe(expected);
   for (const text of [
@@ -111,6 +118,14 @@ test("a duration at the end is found, with or without a day", () => {
     "En az 1 saat",
     "30 dk",
     "Ara 2 saat sonra",
+    "Rapor 1 saat 15 dk",
+    "Report 1h 15 min",
+    "Rapor 1 saat ve 30 dk",
+    "Read a quarter of an hour",
+    "Drink water once an hour",
+    "Plan the next 30 minutes",
+    "Rapor 2 veya 3 saat",
+    "Ders yirmi bir saat",
   ])
     expect(all(text), text).toBeUndefined();
 });

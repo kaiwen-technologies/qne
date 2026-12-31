@@ -66,7 +66,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
-`feat/wp-07-capture-durations`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. The 96 tests of the modules and `personal` in `packages.mjs` passed. Not reviewed by another agent.
+`feat/wp-07-capture-durations`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. The 96 tests of the modules and `personal` in `packages.mjs` passed. Another AI agent found that "1 saat 15 dk" was read as 15 minutes and that some offers of a day were lost; these and its smaller findings are fixed, and the fixes were not reviewed again.
 
 `feat/wp-07-task-durations`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. The 94 tests of the modules and `personal` in `packages.mjs` passed; `personal` does not try durations. Another AI agent found an unclear Turkish word and that a sum looked complete when some tasks had no estimate; both are fixed, and the fixes were not reviewed again.
 
