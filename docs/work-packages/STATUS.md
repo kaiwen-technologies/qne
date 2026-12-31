@@ -8,11 +8,13 @@ Last updated: 2026-12-31.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 37 | none. 3 and 5 were closed without merging, because 6 contains them |
-| qore | 1 to 5 | none |
+| qne | 1, 2, 4, 6 to 38, 40, 41 | 39, 42 to 45. 3 and 5 were closed without merging, because 6 contains them |
+| qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
 The owner approved these merges on 2026-12-28. The code of each `main` was the same as what CI had tested on the last pull request.
+
+On 2026-12-31 the owner allowed merging without asking for that night, as long as CI has passed. Pull requests 38 (`4e6546b`), 40 (`69915f4`) and 41 (`ee3e672`) were merged after CI had passed on each. The runs on `main` after 38 and 40 were cancelled by the next merge, so only a later run says something about them. Pull request 39 failed once on CI: after Qne had updated itself, the uninstaller left the program. The cause is not known; the test now waits for the end of the processes and tells what is left.
 
 Pull request 37 was merged as `f5ee378`, and CI on `main` passed ([run 52870552096](https://github.com/kaiwen-technologies/qne/actions/runs/52870552096)).
 
@@ -39,9 +41,9 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 | WP-02 | in progress | [WP-02](WP-02.md). Theme and language are saved. The first start makes an encrypted profile with a recovery passphrase; later starts open it without asking. Modules store their data in it. The job workers run what modules ask for (WP-03). Backup and restore work with plain pages ([ADR-0014](../adr/0014-backups.md)). The passphrase can be changed by whoever knows the current one |
 | WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011). Notifications and requests in the background work, with a plain page (ADR-0015). Real modules wait for the root key |
 | WP-04 | in progress | [WP-04](WP-04.md). Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. The command palette offers what Qore understands (ADR-0016). Modules cannot offer commands |
-| WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette; every page has the design language of Kaiwen |
-| WP-06 | in progress | [WP-06](WP-06.md). The microphone, the preparation of the sound and one model exist, with plain pages for commands and dictation (ADR-0019, ADR-0020). The user loads the model; without it none of this can be used. A real microphone was never tried |
-| WP-07 | in progress | [WP-07](WP-07.md). First versions of Notes, Tasks and Habits work as isolated modules with test signatures. Nobody can install them before the root key exists |
+| WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette; every page has the design language of Kaiwen; the licences of others; Qne can go on without its window (ADR-0021) |
+| WP-06 | in progress | [WP-06](WP-06.md). The microphone, the preparation of the sound and one model exist, with plain pages for commands and dictation (ADR-0019, ADR-0020). The user loads the model; without it none of this can be used. Dictation knows spoken signs and the user's own words. A real microphone was never tried |
+| WP-07 | in progress | [WP-07](WP-07.md). First versions of Notes, Tasks, Habits and Journal work as isolated modules with test signatures. Nobody can install them before the root key exists |
 | WP-08 to WP-09 | not started | |
 
 ## Gates
@@ -56,13 +58,25 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G04 | in progress | Registry pull request 2: validators and a separate signing step | Upload, SBOM and provenance; the plan may not enforce branch and environment protection |
 | G05 | in progress | Both sample modules packed by the registry install in the package manager; a tampered one is refused | Store display fields missing from the catalog contract |
 | G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Fencing of external effects is left to handlers |
-| G07 | in progress | Process-tree meter and first numbers in the isolation and WP-01 reports | Clean-machine baseline, soak and scale runs. The 100 MB background target is at risk: 5 modules used 130 MB |
-| G08 | in progress | Qore pull request 2: rule-based results only | No wrong execution in the author's own corpus since a rule that was written after seeing the four cases; a larger corpus from other people; embeddings were not tried |
+| G07 | in progress | Process-tree meter and first numbers in the isolation and WP-01 reports | Clean-machine baseline, soak and scale runs. The 100 MB background target is at risk: 5 modules used 130 MB. Without its window Qne used 8 to 9 MB of private memory (`hidden` in `packages.mjs`) |
+| G08 | in progress | Qore pull request 2: rule-based results only | No wrong execution in the author's own corpus since a rule that was written after seeing the four cases; a larger corpus from other people; three embedding models were measured and none is recommended (Qore's ADR-0004) |
 | G09 | in progress | [ADR-0020](../adr/0020-speech-model.md): one model measured with 1,390 recordings | Free speech, noise, a real microphone, more people; the origin of the training data |
 | G10-G13 | not started | - | Not WP-00 blockers |
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-05-background`, which contains `feat/wp-06-writing`, `feat/wp-07-journal` and `feat/wp-09-licences`, Windows 11, 2026-12-31, no CI:
+
+| Check | Result |
+|---|---|
+| `pnpm check`; frontend tests; tests of the modules | clean; 111 passed; 36 passed |
+| `clippy`, also with `dev-modules`; `cargo test --workspace` | clean; all passed. The tests that need a model, a certificate or the registry are left out here |
+| `packages.mjs`, with the new scenario `hidden` | 17 of 17 |
+| `isolation.mjs` | 16 of 16 |
+| `smoke.mjs`, installer | only on CI |
+
+Another AI agent reviewed each of the four parts. What it found is fixed; the fixes were not reviewed again.
 
 `feat/wp-07-habits`, Windows 11, 2026-12-31, no CI: `pnpm check` clean; 29 tests of the modules and 10 of `qne-module-cli` passed; `personal` in `packages.mjs` passed with all three modules. No other window scenario ran, because nothing else changed. No separate review.
 
