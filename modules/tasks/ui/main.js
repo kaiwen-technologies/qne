@@ -6,12 +6,14 @@ import {
   DONE,
   doneKey,
   group,
+  LENGTHS,
   MOST_STEPS,
   makeTask,
   moment,
   REPEATS,
   TASK,
   TELL,
+  together,
 } from "./tasks.js";
 import { notice } from "./text.js";
 import { TEXTS } from "./texts.js";
@@ -386,6 +388,21 @@ function when({ date, time }) {
   return time ? `${text} ${time}` : text;
 }
 
+/** Hours and minutes in the user's words.
+ * @param {number} minutes */
+function long(minutes) {
+  const parts = /** @type {const} */ ([
+    ["hour", Math.floor(minutes / 60)],
+    ["minute", minutes % 60],
+  ]);
+  return parts
+    .filter(([, number]) => number)
+    .map(([unit, number]) =>
+      new Intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "short" }).format(number),
+    )
+    .join(" ");
+}
+
 /** The fields of a new task or of one that is changed.
  * @param {Element} place
  * @param {Task} [task]
@@ -406,6 +423,12 @@ function fields(place, task) {
     ...REPEATS.map((name) => el("option", { value: name })),
   );
   repeat.value = task?.repeat ?? "";
+  const minutes = el(
+    "select",
+    { className: "minutes" },
+    ...["", ...LENGTHS].map((value) => el("option", { value: String(value) })),
+  );
+  minutes.value = String(task?.minutes ?? "");
   const ok = el("button", { type: "button", className: "primary", onclick: save });
   const cancel = el("button", { type: "button", className: "quiet", onclick: close });
   const suggestion = el("button", { type: "button", hidden: true, onclick: take });
@@ -454,6 +477,7 @@ function fields(place, task) {
       date: date.value,
       time: time.value,
       repeat: /** @type {never} */ (repeat.value),
+      minutes: Number(minutes.value),
     };
     const saved = await change(() => {
       const made = makeTask(written, task && tasks.get(task.id));
@@ -467,7 +491,7 @@ function fields(place, task) {
     else {
       // The next one may have been begun meanwhile.
       if (title.value === written.title) {
-        for (const field of [title, date, time, repeat]) field.value = "";
+        for (const field of [title, date, time, repeat, minutes]) field.value = "";
         suggest();
       }
       title.focus();
@@ -481,7 +505,7 @@ function fields(place, task) {
     focusOn(task.id);
   }
 
-  place.replaceChildren(title, date, time, repeat, ok, ...(task ? [cancel] : [offer]));
+  place.replaceChildren(title, date, time, repeat, minutes, ok, ...(task ? [cancel] : [offer]));
   for (const field of [title, date, time, repeat]) field.addEventListener("input", suggest);
   // A frame in a sandbox has no forms, so Enter is ours.
   for (const field of [title, date, time]) {
@@ -497,6 +521,9 @@ function fields(place, task) {
     repeat.ariaLabel = texts.repeat;
     for (const option of repeat.options)
       option.textContent = texts.repeats[/** @type {"none"} */ (option.value || "none")];
+    minutes.ariaLabel = texts.long;
+    for (const option of minutes.options)
+      option.textContent = option.value ? long(Number(option.value)) : texts.noLength;
     ok.textContent = texts[task ? "save" : "add"];
     cancel.textContent = texts.cancel;
     suggest();
@@ -519,7 +546,13 @@ function row(task) {
     translateRow = fields(place, task);
     return place;
   }
-  const about = [when(task), task.repeat && texts.repeats[task.repeat]].filter(Boolean).join(", ");
+  const about = [
+    when(task),
+    task.repeat && texts.repeats[task.repeat],
+    task.minutes && long(task.minutes),
+  ]
+    .filter(Boolean)
+    .join(", ");
   return el(
     "li",
     { className: "row task", "data-id": task.id },
@@ -620,14 +653,19 @@ function show() {
   const shown = groups.flatMap(([name, some]) => {
     const kept = [editing, latest]; // Never left out.
     const part = some.filter((task) => left-- > 0 || kept.includes(task.id));
-    return part.length ? [/** @type {const} */ ([name, part])] : [];
+    return part.length ? [/** @type {const} */ ([name, part, together(some)])] : [];
   });
   list.replaceChildren(
-    ...shown.map(([name, some]) =>
+    ...shown.map(([name, some, minutes]) =>
       el(
         "section",
         {},
-        el("h2", {}, texts.groups[/** @type {keyof typeof texts.groups} */ (name)]),
+        el(
+          "h2",
+          {},
+          texts.groups[/** @type {keyof typeof texts.groups} */ (name)],
+          minutes > 0 && el("span", { className: "muted" }, ` ${long(minutes)}`),
+        ),
         el(
           "ul",
           {},

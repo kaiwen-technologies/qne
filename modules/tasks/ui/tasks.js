@@ -14,6 +14,7 @@ import { count, today, uncount, weekday } from "./days.js";
  * @property {number} created Milliseconds since 1970.
  * @property {number | null} done
  * @property {Step[]} [steps] Older tasks have none.
+ * @property {number | null} [minutes] How long it will take, as the user thinks.
  */
 /**
  * One time that a repeating task was done. It stays when the task goes on.
@@ -26,6 +27,8 @@ import { count, today, uncount, weekday } from "./days.js";
 
 /** @type {Repeat[]} */
 export const REPEATS = ["daily", "weekdays", "weekly", "monthly", "yearly"];
+/** How long a task can take, in minutes. */
+export const LENGTHS = [5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 360, 480];
 export const TASK = "task:";
 export const DONE = "done:";
 /** Kept with a change until Qne has been told of it. The module can be closed in between. */
@@ -78,11 +81,11 @@ export function moment({ date, time, done }) {
 export const MOST_STEPS = 50;
 
 /**
- * @param {{ title: string, date?: string | null, time?: string | null, repeat?: Repeat | null }} fields
+ * @param {{ title: string, date?: string | null, time?: string | null, repeat?: Repeat | null, minutes?: number | null }} fields
  * @param {Task} [before]
  * @returns {Task}
  */
-export function makeTask({ title, date, time, repeat }, before) {
+export function makeTask({ title, date, time, repeat, minutes }, before) {
   const kept = date || null;
   const same = kept !== null && before?.date === kept ? before.day : null;
   const day = same ?? (kept ? Number(kept.slice(8)) : null);
@@ -95,6 +98,7 @@ export function makeTask({ title, date, time, repeat }, before) {
     day,
     created: before?.created ?? Date.now(),
     done: before?.done ?? null,
+    minutes: (minutes === undefined ? before?.minutes : minutes) || null,
     ...(before?.steps && { steps: before.steps }),
   };
 }
@@ -116,6 +120,10 @@ export function complete(task, now = new Date()) {
 
 /** @param {Done} done */
 export const doneKey = ({ task, date }) => `${DONE}${task}:${date}`;
+
+/** How long all of them take together, as far as that is known.
+ * @param {Task[]} tasks */
+export const together = (tasks) => tasks.reduce((sum, { minutes }) => sum + (minutes ?? 0), 0);
 
 /** Those that are still to do, by when.
  * @param {Iterable<Task>} tasks

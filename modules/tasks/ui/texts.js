@@ -13,6 +13,8 @@ export const TEXTS = {
       monthly: "Every month",
       yearly: "Every year",
     },
+    long: "How long it takes",
+    noLength: "No duration",
     /** @param {string} title
      * @param {string} when */
     take: (title, when) => `Use “${title}” on ${when}`,
@@ -62,6 +64,8 @@ export const TEXTS = {
       monthly: "Her ay",
       yearly: "Her yıl",
     },
+    long: "Ne kadar sürer",
+    noLength: "Süresiz",
     /** @param {string} title
      * @param {string} when */
     take: (title, when) => `“${title}” için ${when} kullan`,
