@@ -151,12 +151,12 @@ export function addBox(text, at) {
   return { from, to: from + begin.length, put, cursor };
 }
 
+const LINK = /\[\[([^[\]\n]{1,200})\]\]/g;
+
 /** The names in `[[ ]]`, each once.
  * @param {string} text */
 export function linksIn(text) {
-  const names = [...text.matchAll(/\[\[([^[\]\n]{1,200})\]\]/g)].map(([, name = ""]) =>
-    name.trim(),
-  );
+  const names = [...text.matchAll(LINK)].map(([, name = ""]) => name.trim());
   const once = new Map(names.filter(Boolean).map((name) => [fold(name), name]));
   return [...once.values()];
 }
@@ -201,6 +201,27 @@ export function links(note, notes) {
     to: linksIn(note.text).map((link) => ({ name: link, note: found.get(fold(link)) })),
     from: from.sort((a, b) => b.changed - a.changed),
   };
+}
+
+/** The notes in the text of which `name` is linked.
+ * @param {string} name
+ * @param {Iterable<Note>} notes */
+export function linkingTo(name, notes) {
+  const sought = fold(name).trim();
+  return [...notes].filter((note) => !note.deleted && reading(note).links.has(sought));
+}
+
+/** Whether `[[name]]` is a link.
+ * @param {string} name */
+export const canBeLinked = (name) => linksIn(`[[${name}]]`)[0] === name.trim();
+
+/** The text with its links to `before` leading to `after`.
+ * @param {string} text
+ * @param {string} before
+ * @param {string} after */
+export function relink(text, before, after) {
+  const sought = fold(before).trim();
+  return text.replace(LINK, (link, name) => (fold(name).trim() === sought ? `[[${after}]]` : link));
 }
 
 /** @param {typeof qne.storage} storage */

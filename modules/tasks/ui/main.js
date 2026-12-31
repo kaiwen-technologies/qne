@@ -1,6 +1,6 @@
 import { capture } from "./capture.js";
 import { today } from "./days.js";
-import { askText, el, problem, turns } from "./parts.js";
+import { askText, el, lengthen, problem, turns } from "./parts.js";
 import {
   complete,
   DONE,
@@ -51,6 +51,7 @@ const said = el("p", { role: "status", className: "grow" });
 const undo = el("button", { type: "button", hidden: true, onclick: takeBack });
 const alert = el("p", { role: "alert" });
 const list = el("div");
+const further = lengthen(list, show, "li[data-id]");
 const doneTitle = el("summary");
 const doneList = el("ul");
 const done = el("details", {}, doneTitle, doneList);
@@ -63,6 +64,7 @@ document.body.append(
     alert,
     el("div", { className: "row said" }, said, undo),
     list,
+    el("div", { className: "row" }, further.button),
     done,
   ),
 );
@@ -606,9 +608,18 @@ function show() {
   undo.textContent = texts.undo;
   // What is being written stays.
   const open = editing ? list.querySelector(".fields") : null;
-  const groups = Object.entries(group(tasks.values(), day)).filter(([, some]) => some.length);
+  const groups = Object.entries(group(tasks.values(), day));
+  let left = further.limit();
+  const all = groups.reduce((sum, [, some]) => sum + some.length, 0);
+  further.button.textContent = texts.more;
+  further.button.hidden = all <= left;
+  const shown = groups.flatMap(([name, some]) => {
+    // The one that is being edited is never left out.
+    const part = some.filter((task) => left-- > 0 || task.id === editing);
+    return part.length ? [/** @type {const} */ ([name, part])] : [];
+  });
   list.replaceChildren(
-    ...groups.map(([name, some]) =>
+    ...shown.map(([name, some]) =>
       el(
         "section",
         {},
@@ -625,7 +636,7 @@ function show() {
       ),
     ),
   );
-  if (!groups.length) list.append(el("p", { className: "muted" }, texts.empty));
+  if (!all) list.append(el("p", { className: "muted" }, texts.empty));
   refocus?.();
 
   const finished = [...[...tasks.values()].filter((task) => task.done), ...history.values()].sort(

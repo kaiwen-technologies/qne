@@ -48,6 +48,10 @@ export const TEXTS = {
      * @param {number} all */
     boxes: (done, all) => `${done} of ${all} done`,
     linkHint: "Write [[title]] to link to another note.",
+    /** @param {string} name
+     * @param {number} count */
+    renew: (name, count) =>
+      `${count === 1 ? "1 note links" : `${count} notes link`} to “${name}”. Use the new title there`,
     linksTo: "Links to",
     linkedFrom: "Linked from",
     /** @param {string} name */
@@ -120,6 +124,9 @@ export const TEXTS = {
      * @param {number} all */
     boxes: (done, all) => `${all} satırdan ${done} tamam`,
     linkHint: "Başka bir nota bağlamak için [[başlık]] yazın.",
+    /** @param {string} name
+     * @param {number} count */
+    renew: (name, count) => `${count} not “${name}” başlığına bağlı. Orada yeni başlığı kullan`,
     linksTo: "Bağlantılar",
     linkedFrom: "Buraya bağlananlar",
     /** @param {string} name */

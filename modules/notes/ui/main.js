@@ -3,9 +3,11 @@ import { Saver } from "./saver.js";
 import {
   addBox,
   boxesIn,
+  canBeLinked,
   FOLDER,
   find,
   isWorthKeeping,
+  linkingTo,
   links,
   loadFolders,
   loadNotes,
@@ -16,6 +18,7 @@ import {
   nextBox,
   putAway,
   readTags,
+  relink,
   versionKey,
 } from "./store.js";
 import { fold } from "./text.js";
@@ -40,6 +43,8 @@ let open;
 let folders = new Map();
 /** Of which folder the notes are listed: an id, `NOWHERE`, or empty for all. */
 let folder = "";
+/** The name of the open note when it was opened. Others may still link to that. */
+let nameBefore = "";
 let trash = false;
 let failed = false;
 let loaded = false;
@@ -151,6 +156,7 @@ function go(toTrash) {
 /** @param {Note | undefined} note */
 function show(note) {
   open = note;
+  nameBefore = note ? nameOf(note) : "";
   versions.hidden = true;
   title.value = note?.title ?? "";
   text.value = note?.text ?? "";
@@ -329,6 +335,35 @@ function showBoxes() {
   for (const row of rows.slice(shown.length)) row.parentElement?.remove();
 }
 
+/** The notes that link to the name which the open one had, if no other note has it now. */
+function outdated() {
+  if (!open || trash || !nameBefore || !notes.has(open.id)) return [];
+  const name = nameOf(open);
+  if (fold(name) === fold(nameBefore) || !canBeLinked(name)) return [];
+  const taken = [...notes.values()].some(
+    (note) => !note.deleted && note.id !== open?.id && fold(nameOf(note)) === fold(nameBefore),
+  );
+  return taken ? [] : linkingTo(nameBefore, notes.values());
+}
+
+/** Lets those links lead to the open note again. */
+function renew() {
+  const some = outdated();
+  if (!open || !some.length) return;
+  const name = nameOf(open);
+  for (const note of some) {
+    const changed = { ...note, text: relink(note.text, nameBefore, name) };
+    notes.set(note.id, changed);
+    saver.save(NOTE + note.id, changed);
+    if (note.id !== open.id) continue;
+    open = changed;
+    text.value = changed.text;
+  }
+  nameBefore = name;
+  update();
+  text.focus();
+}
+
 /** The notes to which the open one links, and those that link to it. */
 function showLinks() {
   const { to, from } = open && !trash ? links(open, notes.values()) : { to: [], from: [] };
@@ -350,8 +385,15 @@ function showLinks() {
   };
   const button = (/** @type {string} */ name, /** @type {() => void} */ onclick) =>
     el("button", { type: "button", className: "quiet link", onclick }, name);
+  const old = outdated();
   linked.replaceChildren(
     ...[
+      old.length > 0 &&
+        el(
+          "div",
+          { className: "row" },
+          el("button", { type: "button", onclick: renew }, texts.renew(nameBefore, old.length)),
+        ),
       group(
         texts.linksTo,
         to.map(({ name, note }) =>

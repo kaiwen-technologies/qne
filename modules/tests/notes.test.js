@@ -2,8 +2,10 @@ import { expect, test, vi } from "vitest";
 import {
   addBox,
   boxesIn,
+  canBeLinked,
   find,
   isWorthKeeping,
+  linkingTo,
   links,
   linksIn,
   NOWHERE,
@@ -12,6 +14,7 @@ import {
   nextBox,
   putAway,
   readTags,
+  relink,
   VERSIONS,
 } from "../notes/ui/store.js";
 import { Saver } from "../shared/ui/saver.js";
@@ -297,4 +300,20 @@ test("lines to tick are found, and Enter goes on with them", () => {
   expect(after(addBox, "a\nMi|lk\nb")).toBe("a\n- [ ] Milk\nb");
   expect(after(addBox, "  - Mi|lk")).toBe("  - [ ] Milk");
   expect(after(addBox, "- [ ] Mi|lk\nb")).toBe("- [ ] Milk\n- [ ] \nb");
+});
+
+test("links get a new name wherever they are, and nothing else does", () => {
+  const text = "Işık [[Işık]] [[ isik ]] [[Işıklar]] $& [[IŞIK]]";
+  expect(relink(text, "ışık", "A $& B")).toBe(
+    "Işık [[A $& B]] [[A $& B]] [[Işıklar]] $& [[A $& B]]",
+  );
+  expect(["a", "a]b", "[[a]]", "", " "].map(canBeLinked)).toEqual([
+    true,
+    false,
+    false,
+    false,
+    false,
+  ]);
+  const [one, gone] = [note({ text }), note({ text, deleted: 1 })];
+  expect(linkingTo("isik", [one, gone, note({ text: "Işık" })])).toEqual([one]);
 });

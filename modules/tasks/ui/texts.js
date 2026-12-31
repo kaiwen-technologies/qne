@@ -31,6 +31,7 @@ export const TEXTS = {
     editStep: "Change the step",
     up: "Move up",
     groups: { overdue: "Overdue", today: "Today", later: "Later", someday: "Without a date" },
+    more: "Show more",
     done: "Done",
     empty: "Nothing to do.",
     /** @param {string} title */
@@ -79,6 +80,7 @@ export const TEXTS = {
     editStep: "Adımı değiştir",
     up: "Yukarı taşı",
     groups: { overdue: "Gecikmiş", today: "Bugün", later: "Daha sonra", someday: "Tarihsiz" },
+    more: "Daha fazla göster",
     done: "Tamamlanan",
     empty: "Yapılacak bir şey yok.",
     /** @param {string} title */
