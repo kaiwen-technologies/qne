@@ -3,9 +3,11 @@ import { Saver } from "./saver.js";
 import {
   addBox,
   boxesIn,
+  canBeLinked,
   FOLDER,
   find,
   isWorthKeeping,
+  linkingTo,
   links,
   loadFolders,
   loadNotes,
@@ -16,6 +18,7 @@ import {
   nextBox,
   putAway,
   readTags,
+  relink,
   versionKey,
 } from "./store.js";
 import { fold } from "./text.js";
@@ -27,6 +30,8 @@ import { TEXTS } from "./texts.js";
 
 /** What fits into one call to Qne, unless it is full of quotation marks. */
 const LONGEST = 50_000;
+/** The same with everything around the text, in the signs in which it is sent. */
+const ONE_CALL = 59_000;
 
 /** How many lines to tick are listed below the text. */
 const MOST_BOXES = 200;
@@ -40,6 +45,8 @@ let open;
 let folders = new Map();
 /** Of which folder the notes are listed: an id, `NOWHERE`, or empty for all. */
 let folder = "";
+/** The name of the open note when it was opened. Others may still link to that. */
+let nameBefore = "";
 let trash = false;
 let failed = false;
 let loaded = false;
@@ -150,6 +157,7 @@ function go(toTrash) {
 
 /** @param {Note | undefined} note */
 function show(note) {
+  if (note?.id !== open?.id) nameBefore = note ? nameOf(note) : "";
   open = note;
   versions.hidden = true;
   title.value = note?.title ?? "";
@@ -329,6 +337,82 @@ function showBoxes() {
   for (const row of rows.slice(shown.length)) row.parentElement?.remove();
 }
 
+/** The notes that link to the name which the open one had. None, if another note has that name now, or
+ * has the new one: the links would lead there. */
+function outdated() {
+  if (!open || trash || !nameBefore || !notes.has(open.id)) return [];
+  const name = nameOf(open);
+  const [before, after] = [nameBefore, name].map((one) => fold(one).trim());
+  if (before === after || !canBeLinked(name)) return [];
+  for (const note of notes.values()) {
+    if (note.deleted || note.id === open.id) continue;
+    const other = fold(nameOf(note)).trim();
+    if (other === before || other === after) return [];
+  }
+  return linkingTo(nameBefore, notes.values());
+}
+
+/** Whether it can be stored.
+ * @param {Note} note */
+const fits = (note) => note.text.length <= LONGEST && JSON.stringify(note).length < ONE_CALL;
+
+let renewing = false;
+
+/** Lets those links lead to the open note again. */
+async function renew() {
+  if (!open || renewing) return;
+  renewing = true;
+  const [before, name, { id }] = [nameBefore, nameOf(open), open];
+  const all = outdated().map((note) => ({
+    note,
+    changed: { ...note, text: relink(note.text, before, name) },
+  }));
+  const some = all.filter(({ changed }) => fits(changed));
+  alert.textContent = "";
+  try {
+    // Many at once, because the user can close the module at any time.
+    while (some.length) {
+      let length = 0;
+      const more = some.findIndex(({ changed }) => {
+        length += JSON.stringify(changed).length + 100;
+        return length > ONE_CALL;
+      });
+      const part = some.splice(0, more > 0 ? more : some.length);
+      // What waits to be written goes the usual way, or it would be written over this.
+      const [waiting, still] = [true, false].map((waits) =>
+        part.filter(
+          ({ note }) => waits === (note.id === id || Boolean(saver.waiting(NOTE + note.id))),
+        ),
+      );
+      for (const { note, changed } of waiting ?? []) {
+        notes.set(note.id, changed);
+        saver.save(NOTE + note.id, changed);
+        if (open?.id !== note.id) continue;
+        open = changed;
+        text.value = changed.text;
+      }
+      if (!still?.length) continue;
+      await qne.storage.write(
+        /** @type {Record<string, any>} */ (
+          Object.fromEntries(still.map(({ note, changed }) => [NOTE + note.id, changed]))
+        ),
+      );
+      // One that was changed meanwhile is written again as it is now.
+      for (const { note, changed } of still)
+        if (notes.get(note.id) === note) notes.set(note.id, changed);
+    }
+    const long = all.filter(({ changed }) => !fits(changed)).map(({ note }) => nameOf(note));
+    if (long.length) alert.textContent = t().tooLong(long.join(", "));
+    else if (open?.id === id && nameBefore === before) nameBefore = name;
+  } catch (error) {
+    // The offer stays for those that are left.
+    alert.textContent = problem(error, language);
+  }
+  renewing = false;
+  update();
+  if (open?.id === id) text.focus();
+}
+
 /** The notes to which the open one links, and those that link to it. */
 function showLinks() {
   const { to, from } = open && !trash ? links(open, notes.values()) : { to: [], from: [] };
@@ -350,8 +434,15 @@ function showLinks() {
   };
   const button = (/** @type {string} */ name, /** @type {() => void} */ onclick) =>
     el("button", { type: "button", className: "quiet link", onclick }, name);
+  const old = outdated();
   linked.replaceChildren(
     ...[
+      old.length > 0 &&
+        el(
+          "div",
+          { className: "row" },
+          el("button", { type: "button", onclick: renew }, texts.renew(nameBefore, old.length)),
+        ),
       group(
         texts.linksTo,
         to.map(({ name, note }) =>

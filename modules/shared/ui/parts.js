@@ -91,8 +91,9 @@ export const PART = 100;
 /** The button that shows more of a long list.
  * @param {HTMLElement} list
  * @param {() => void} draw Draws the list again, with `limit()` items.
+ * @param {string} [items] Finds them, if they are not the children of the list.
  * @returns {{ button: HTMLButtonElement, limit: () => number, reset: () => void }} */
-export function lengthen(list, draw) {
+export function lengthen(list, draw, items = ":scope > *") {
   let shown = PART;
   const button = el("button", {
     type: "button",
@@ -102,7 +103,7 @@ export function lengthen(list, draw) {
       shown += PART;
       draw();
       /** @type {HTMLElement | null | undefined} */ (
-        list.children[first]?.querySelector("button")
+        list.querySelectorAll(items)[first]?.querySelector("button")
       )?.focus();
     },
   });
