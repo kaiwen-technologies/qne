@@ -40,6 +40,8 @@ export const TEXTS = {
     today: (progress) => `today ${progress}`,
     /** @param {string} unit */
     oneMore: (unit) => `+1${unit && ` ${unit}`}`,
+    earlier: "Earlier days",
+    later: "Later days",
     reminder: "Reminder",
     /** @param {string} time */
     remindsAt: (time) => `reminder at ${time}`,
@@ -104,6 +106,8 @@ export const TEXTS = {
     today: (progress) => `bugün ${progress}`,
     /** @param {string} unit */
     oneMore: (unit) => `+1${unit && ` ${unit}`}`,
+    earlier: "Önceki günler",
+    later: "Sonraki günler",
     reminder: "Hatırlatma",
     /** @param {string} time */
     remindsAt: (time) => `hatırlatma ${time}`,

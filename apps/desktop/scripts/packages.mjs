@@ -868,7 +868,7 @@ const scenarios = {
           ${body} })()`);
       const shows = (text) =>
         until(`${id} shows ${text}`, () =>
-          run(`return document.body.innerText.includes(${JSON.stringify(text)})`),
+          run(`return document.body?.innerText.includes(${JSON.stringify(text)})`),
         );
       return { run, shows };
     };
@@ -925,6 +925,17 @@ const scenarios = {
       await habits.shows("today 0 of 2 bardak");
       await habits.run(`button("+1 bardak: Su").click(); button("+1 bardak: Su").click();`);
       await habits.shows("today 2 of 2 bardak, this week 1 of 7");
+      await habits.run(`const select = document.querySelector("select"); select.value = "month";
+        select.dispatchEvent(new Event("input")); type(".times", "10"); type("input.title", "Yüz");
+        button("Add").click();`);
+      await habits.shows("10 days a month, this month 0 of 10, 0 months in a row");
+      await habits.run(`button("Earlier days: Yüz").click();
+        document.querySelector("li:last-child [data-date]").click();`);
+      await until("an earlier day is marked", () =>
+        habits.run(
+          `return !!document.querySelector("li:last-child [data-date][aria-pressed=true]")`,
+        ),
+      );
       await leave();
 
       await press("Journal");

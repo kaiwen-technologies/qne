@@ -318,6 +318,35 @@ test("a habit can have a goal for a month", async () => {
   await vi.waitFor(() => expect(first("habit:")).toMatchObject({ goal: 4, per: "week" }));
 });
 
+test("an earlier day of a habit can be marked", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 6, 10, 0) });
+  try {
+    stored.set("habit:a", { id: "a", title: "Run", goal: 7, created: 1, archived: false });
+    stored.set("habit:b", { id: "b", title: "Read", goal: 7, created: 2, archived: false });
+    await import("../habits/ui/main.js");
+    const dates = (id) =>
+      [...document.querySelectorAll(`[data-id=${id}] [data-date]`)].map((b) => b.dataset.date);
+    expect(dates("a")[0]).toBe("2026-12-31");
+    expect(buttons().some((b) => b.ariaLabel === "Later days: Run")).toBe(false);
+    press("Earlier days: Run");
+    expect(dates("a")).toHaveLength(7);
+    expect([dates("a")[0], dates("a")[6]]).toEqual(["2026-12-24", "2026-12-30"]);
+    expect(dates("b")[0]).toBe("2026-12-31");
+    expect(document.querySelector("[role=status]").textContent).toMatch(/December 24.*30, 2026/);
+    document.querySelector("[data-date='2026-12-25']").click();
+    await vi.waitFor(() => expect(stored.get("days:a:2026-12")).toEqual(["2026-12-25"]));
+    expect(dates("a")[0]).toBe("2026-12-24"); // It stays there.
+    buttons()
+      .find((b) => b.ariaLabel === "Later days: Run")
+      .focus();
+    press("Later days: Run");
+    expect(dates("a")[6]).toBe("2027-01-06");
+    expect(document.activeElement.ariaLabel).toBe("Earlier days: Run");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a day that cannot be stored is not shown as done", async () => {
   stored.set("habit:a", { id: "a", title: "Run", goal: 7, created: 1, archived: false });
   await import("../habits/ui/main.js");
