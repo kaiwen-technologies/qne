@@ -1,9 +1,9 @@
-use crate::{MAX_HEARD, Words, sought};
+use crate::{MAX_HEARD, Words, numbers, sought};
 
 /// How the user wants it.
 #[derive(Debug, Clone, Copy)]
 pub struct Style {
-    /// Writes "virgül" as a comma, and begins sentences with a capital.
+    /// Writes "virgül" as a comma and "yirmi beş" as 25, and begins sentences with a capital.
     pub punctuation: bool,
     /// Whether a sentence begins with the first word.
     pub begins: bool,
@@ -40,7 +40,26 @@ pub fn write_down(heard: &str, words: &Words, style: Style) -> String {
     let mut text = String::with_capacity(heard.len() + 16);
     let mut begins = style.begins;
     let mut next = 0;
+    // Up to here numbers stay words.
+    let mut worded = 0;
     while next < said.len() {
+        if let Some(run) = (style.punctuation && next >= worded)
+            .then(|| numbers::run(&plain[next..]))
+            .flatten()
+        {
+            let end = next + run.length;
+            let own = (next..end).any(|at| begins_own(&plain[at..], words));
+            if let Some(number) = run.written.filter(|_| !own) {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push(' ');
+                }
+                text.push_str(&number);
+                next = end;
+                begins = false;
+                continue;
+            }
+            worded = end;
+        }
         let longest = MAX_HEARD.min(said.len() - next);
         let found = (1..=longest).rev().find_map(|length| {
             let phrase = plain[next..next + length].join(" ");
@@ -164,6 +183,37 @@ mod tests {
             write("it works full stop istanbul nokta in the morning"),
             "It works. İstanbul. In the morning"
         );
+    }
+
+    #[test]
+    fn numbers_are_digits_unless_the_user_taught_them() {
+        let write = |text| write_down(text, &Words::default(), ALL);
+        assert_eq!(
+            write("yirmi beş nokta toplantı iki bin yirmi altı yılında virgül bir gün sürdü"),
+            "25. Toplantı 2026 yılında, bir gün sürdü"
+        );
+        assert_eq!(write("bir yirmi beş oldu"), "Bir yirmi beş oldu");
+        assert_eq!(write("yirmi iki nokta elma üç nokta"), "22. Elma…");
+        assert_eq!(write("liste iki nokta elma"), "Liste: elma");
+        assert_eq!(write("on iki nokta üst üste elma"), "On: elma");
+        assert_eq!(
+            write("yirmi iki nokta üst üste yüz elli dördüncü"),
+            "Yirmi: yüz elli dördüncü"
+        );
+        assert_eq!(
+            write("fifteen hundred and fifty five people"),
+            "Fifteen hundred and fifty five people"
+        );
+        let words = own(&[("kırk beş", "KırkBeş")]);
+        assert_eq!(
+            write_down("kırk beş yüz kırk beş", &words, ALL),
+            "KırkBeş yüz KırkBeş"
+        );
+        let off = Style {
+            punctuation: false,
+            ..ALL
+        };
+        assert_eq!(write_down("yirmi beş", &Words::default(), off), "yirmi beş");
     }
 
     #[test]

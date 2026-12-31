@@ -324,9 +324,9 @@
       }
     },
     "punctuation": {
-      "title": "Noktalama",
-      "spoken": "Söylediğim noktalama işaretlerini yaz",
-      "meaning": "“Nokta”, “virgül”, “soru işareti”, “iki nokta”, “ünlem işareti” ya da “yeni satır” dediğinizde Qne işareti yazar ve cümlelere büyük harfle başlar. İşaretleri kendisi tahmin etmez."
+      "title": "Noktalama ve sayılar",
+      "spoken": "Söylediğim noktalama işaretlerini ve sayıları yaz",
+      "meaning": "“Nokta”, “virgül”, “soru işareti”, “iki nokta”, “ünlem işareti” ya da “yeni satır” dediğinizde Qne işareti yazar ve cümlelere büyük harfle başlar. İşaretleri kendisi tahmin etmez. “Yirmi beş” gibi birden çok sözcüklü sayıları rakamla yazar; “bir” ya da “yedi” gibi tek sözcükler başka bir anlama gelebileceği için yazıyla kalır."
     },
     "words": {
       "title": "Kendi sözcükleriniz",

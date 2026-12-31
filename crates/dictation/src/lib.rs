@@ -3,6 +3,7 @@
 //! The user's own words are in the encrypted database of the profile. Functions that change them
 //! expect to run inside [`qne_storage::Database::write`].
 
+mod numbers;
 mod write;
 
 use std::collections::HashMap;

@@ -251,7 +251,9 @@ test("what was heard is written down as the user wants it", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Start dictating" }));
   await act(async () => end.said("quen ışık"));
   await waitFor(() => expect(field).toHaveValue("One. Qne ışık"));
-  await userEvent.click(screen.getByRole("checkbox", { name: "Write the punctuation that I say" }));
+  await userEvent.click(
+    screen.getByRole("checkbox", { name: "Write the punctuation and numbers that I say" }),
+  );
   await userEvent.click(field);
   await userEvent.click(screen.getByRole("button", { name: "Start dictating" }));
   await act(async () => end.said(", two"));
