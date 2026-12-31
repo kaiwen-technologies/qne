@@ -100,6 +100,57 @@ export function find(notes, { query = "", trash = false, folder = "", folders } 
   return found.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.changed - a.changed);
 }
 
+/** The lines of a list to tick, `- [ ] Milk` or `- [x] Milk`. `at` is where the mark is.
+ * @param {string} text
+ * @returns {{ at: number, done: boolean, title: string }[]} */
+export function boxesIn(text) {
+  const lines = text.matchAll(/^([ \t]*[-*] \[)([ xX])\][ \t]+(\S.*)$/gm);
+  return [...lines].map(({ index, 1: before = "", 2: mark, 3: title = "" }) => ({
+    at: index + before.length,
+    done: mark !== " ",
+    title: title.trim(),
+  }));
+}
+
+const BOX = "- [ ] ";
+
+/** Where the line of the cursor begins.
+ * @param {string} text
+ * @param {number} at */
+const lineAt = (text, at) => (at ? text.lastIndexOf("\n", at - 1) + 1 : 0);
+
+/** What the key Enter does in a line of such a list: the next line gets a box as well, and one with
+ * nothing beside its box ends the list.
+ * @param {string} text
+ * @param {number} at Where the cursor is.
+ * @returns {{ from: number, to: number, put: string } | undefined} */
+export function nextBox(text, at) {
+  const from = lineAt(text, at);
+  const [, begin = "", rest = ""] =
+    /^([ \t]*[-*] \[[ xX]\](?:[ \t]+|$))(.*)$/.exec(text.slice(from).split("\n", 1)[0] ?? "") ?? [];
+  if (!begin || at < from + begin.length) return;
+  if (!rest.trim()) return { from, to: from + begin.length + rest.length, put: "" };
+  return { from: at, to: at, put: `\n${begin.replace(/\[.\][ \t]*$/, "[ ] ")}` };
+}
+
+/** Where to put a box so that the line of the cursor has one, or the next line if it does.
+ * @param {string} text
+ * @param {number} at
+ * @returns {{ from: number, to: number, put: string, cursor?: number }} */
+export function addBox(text, at) {
+  const from = lineAt(text, at);
+  const [line = ""] = text.slice(from).split("\n", 1);
+  if (/^[ \t]*[-*] \[[ xX]\]/.test(line)) {
+    const end = from + line.length;
+    return { from: end, to: end, put: `\n${BOX}` };
+  }
+  const [begin = "", space = ""] = /^([ \t]*)(?:[-*] )?/.exec(line) ?? [];
+  const put = space + BOX;
+  // The cursor stays at its place in the words.
+  const cursor = Math.max(from + put.length, at + put.length - begin.length);
+  return { from, to: from + begin.length, put, cursor };
+}
+
 /** The names in `[[ ]]`, each once.
  * @param {string} text */
 export function linksIn(text) {

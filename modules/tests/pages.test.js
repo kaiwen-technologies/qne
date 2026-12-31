@@ -1024,3 +1024,45 @@ test("what is offered is what is taken, also after midnight", async () => {
     vi.useRealTimers();
   }
 });
+
+test("a line of a note is ticked below the text", async () => {
+  stored.set("note:a", { ...old, id: "a", title: "Shop", text: "- [ ] <b>Milk</b>\n- [x] Bread" });
+  await import("../notes/ui/main.js");
+  document.querySelector("[data-id=a]").click();
+  const boxes = () => [...document.querySelectorAll(".boxes input")];
+  const text = document.querySelector("#text");
+  expect(document.querySelector(".boxes p").textContent).toBe("1 of 2 done");
+  expect(document.querySelector(".boxes li").textContent).toBe("<b>Milk</b>");
+  const [milk] = boxes();
+  milk.focus();
+  milk.click();
+  await vi.waitFor(() => expect(stored.get("note:a").text).toBe("- [x] <b>Milk</b>\n- [x] Bread"));
+  expect(document.activeElement).toBe(milk);
+  boxes()[1].click();
+  await vi.waitFor(() => expect(stored.get("note:a").text).toBe("- [x] <b>Milk</b>\n- [ ] Bread"));
+
+  text.setSelectionRange(text.value.length, text.value.length);
+  text.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+  expect(text.value).toBe("- [x] <b>Milk</b>\n- [ ] Bread\n- [ ] ");
+  expect(boxes()).toHaveLength(2); // Nothing is beside the new one yet.
+  type("#text", `${text.value}Eggs`);
+  expect(boxes()).toHaveLength(3);
+
+  press("New note");
+  expect(document.querySelector(".boxes").hidden).toBe(true);
+  type("#text", "Milk");
+  text.setSelectionRange(4, 4);
+  press("Add a box to tick");
+  expect(text.value).toBe("- [ ] Milk");
+  expect(text.selectionStart).toBe(10);
+
+  const full = `- [ ] ${"a".repeat(49_990)}`;
+  type("#text", full);
+  text.setSelectionRange(full.length, full.length);
+  const enter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+  text.dispatchEvent(enter);
+  expect(enter.defaultPrevented).toBe(false); // The browser puts a plain line.
+  press("Add a box to tick");
+  expect(text.value).toBe(full);
+  expect(alert()).toContain("long");
+});

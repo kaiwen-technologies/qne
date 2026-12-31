@@ -1,5 +1,7 @@
 import { expect, test, vi } from "vitest";
 import {
+  addBox,
+  boxesIn,
   find,
   isWorthKeeping,
   links,
@@ -7,6 +9,7 @@ import {
   NOWHERE,
   nameOf,
   newNote,
+  nextBox,
   putAway,
   readTags,
   VERSIONS,
@@ -267,4 +270,31 @@ test("links are found by the name that people write, in both directions", () => 
   expect(from).toEqual([]);
   expect(links(plan, notes).from).toEqual([one]);
   expect(links(twin, notes).from).toEqual([]); // The link does not lead there.
+});
+
+test("lines to tick are found, and Enter goes on with them", () => {
+  const text = "Shop\n- [ ] Milk\n  * [x] Bread \n- [ ]\n-[ ] no\nsee - [ ] no";
+  expect(boxesIn(text)).toEqual([
+    { at: text.indexOf("] Milk") - 1, done: false, title: "Milk" },
+    { at: text.indexOf("] Bread") - 1, done: true, title: "Bread" },
+  ]);
+  /** `|` is the cursor. */
+  const after = (make, marked) => {
+    const at = marked.indexOf("|");
+    const plain = marked.replace("|", "");
+    const change = make(plain, at);
+    return change && plain.slice(0, change.from) + change.put + plain.slice(change.to);
+  };
+  expect(after(nextBox, "- [x] Milk|")).toBe("- [x] Milk\n- [ ] ");
+  expect(after(nextBox, "a\n  * [ ] Mi|lk\nb")).toBe("a\n  * [ ] Mi\n  * [ ] lk\nb");
+  expect(after(nextBox, "- [ ] a\n- [ ] |\nb")).toBe("- [ ] a\n\nb");
+  expect(after(nextBox, "Milk|")).toBeUndefined();
+  expect(after(nextBox, "|- [ ] Milk")).toBeUndefined();
+  expect(after(addBox, "|\nMilk")).toBe("- [ ] \nMilk");
+  expect(addBox("a\nMilk", 4).cursor).toBe(10); // Still after "Mi".
+  expect(addBox("- Milk", 0).cursor).toBe(6);
+  expect(after(addBox, "|")).toBe("- [ ] ");
+  expect(after(addBox, "a\nMi|lk\nb")).toBe("a\n- [ ] Milk\nb");
+  expect(after(addBox, "  - Mi|lk")).toBe("  - [ ] Milk");
+  expect(after(addBox, "- [ ] Mi|lk\nb")).toBe("- [ ] Milk\n- [ ] \nb");
 });

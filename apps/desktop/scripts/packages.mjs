@@ -891,6 +891,14 @@ const scenarios = {
         document.querySelector("dialog button:last-child").click();`);
       await notes.shows("No notes in this folder.");
       await notes.shows("Saved");
+      await notes.run(`type("#text", "Süt ve ekmek\\n- [ ] Yumurta");
+        document.querySelector(".boxes input").click();`);
+      await notes.shows("1 of 1 done");
+      assert.match(
+        await notes.run(`return document.querySelector("#text").value`),
+        /- \[x\] Yumurta$/,
+      );
+      await notes.shows("Saved");
       await leave();
 
       await press("Habits");
@@ -989,7 +997,7 @@ const scenarios = {
         `type("[type=search]", "sut EKMEK"); document.querySelector(".note").click();`,
       );
       const text = () => notes.run(`return document.querySelector("#text").value`);
-      assert.equal(await text(), "Süt ve ekmek");
+      assert.equal(await text(), "Süt ve ekmek\n- [x] Yumurta");
       // What was there before a big change can be brought back.
       const long = "Süt ve ekmek. ".repeat(30);
       await notes.run(`type("#text", ${JSON.stringify(long)}); type("#text", "Hiç");`);
