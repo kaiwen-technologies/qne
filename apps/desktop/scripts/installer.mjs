@@ -3,7 +3,15 @@
 // node scripts/installer.mjs <folder of the installer> <qne-desktop.exe built with dev-modules>
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { PROFILE, powershell, run, temporaryDirectory, until } from "./app.mjs";
 import { serveUpdates } from "./updates.mjs";
@@ -46,7 +54,20 @@ const uninstall = async (...args) => {
   await until("the program is removed", () => !existsSync(program)).catch((error) => {
     const left = existsSync(program) ? readdirSync(program, { recursive: true }) : [];
     const busy = powershell(`(Get-Process | Where-Object Path -like '${program}*').Path`);
-    throw new Error(`${error.message}; left: ${left.join(", ")}; still running: ${busy}`);
+    // Once only the empty folder was left, and nobody knows what had held it.
+    const names = powershell(`(Get-Process | Where-Object Name -match 'qne|webview|uninst|Un_|Au_' |
+      ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', '`);
+    let folder = "is gone now";
+    try {
+      if (existsSync(program)) rmdirSync(program);
+      if (existsSync(program)) folder = "is still there";
+    } catch ({ code }) {
+      folder = `cannot be removed: ${code}`;
+    }
+    throw new Error(
+      `${error.message}; left: ${left.join(", ")}; still running: ${busy}; ` +
+        `others: ${names}; the folder ${folder}`,
+    );
   });
   await until("Windows no longer lists it", () => value("DisplayVersion") === "");
 };

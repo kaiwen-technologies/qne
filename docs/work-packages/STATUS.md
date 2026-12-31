@@ -66,7 +66,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
-`feat/wp-07-journal-years`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 100 tests of the modules and `personal` in `packages.mjs` passed; `personal` does not try the entries of earlier years. These were seen in a browser, also 320 pixels wide. Not reviewed by another agent.
+`feat/wp-07-journal-years`, Windows 11, 2027-01-01, no Rust code changed. CI failed on the first run ([run 53041216297](https://github.com/kaiwen-technologies/qne/actions/runs/53041216297)): after the uninstaller, the empty folder of Qne was still there 20 seconds later. The run on `main` minutes before had taken less than a second for it. The cause is not known; a folder in which Qne had been started could be removed at once in three local tries. The check was not weakened, but says more now if it happens again. The 100 tests of the modules and `personal` in `packages.mjs` passed; `personal` does not try the entries of earlier years. These were seen in a browser, also 320 pixels wide. Not reviewed by another agent.
 
 `feat/wp-07-goal-periods`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. The 98 tests of the modules and `personal` in `packages.mjs` passed; `personal` does not try goals that begin again. These were seen in a browser, also 320 pixels wide. Another AI agent read it and found nothing serious. The tests that it missed were added. What it said of a week that can fall below zero after a correction was left: the page shows what was added.
 
