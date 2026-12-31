@@ -1050,6 +1050,19 @@ test("a line of a note is ticked below the text", async () => {
 
   press("New note");
   expect(document.querySelector(".boxes").hidden).toBe(true);
+  type("#text", "Milk");
+  text.setSelectionRange(4, 4);
   press("Add a box to tick");
-  expect(text.value).toBe("- [ ] ");
+  expect(text.value).toBe("- [ ] Milk");
+  expect(text.selectionStart).toBe(10);
+
+  const full = `- [ ] ${"a".repeat(49_990)}`;
+  type("#text", full);
+  text.setSelectionRange(full.length, full.length);
+  const enter = new KeyboardEvent("keydown", { key: "Enter", cancelable: true });
+  text.dispatchEvent(enter);
+  expect(enter.defaultPrevented).toBe(false); // The browser puts a plain line.
+  press("Add a box to tick");
+  expect(text.value).toBe(full);
+  expect(alert()).toContain("long");
 });

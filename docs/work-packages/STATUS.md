@@ -66,6 +66,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
+`feat/wp-07-note-checks`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. 82 tests of the modules passed; `personal` in `packages.mjs` passed, now also with a ticked line that is there after a restart. Enter and Ctrl+Z were tried with real keys in a browser. Another AI agent read it and found nothing serious; its three findings are fixed, and the fixes were not reviewed again.
+
 `feat/wp-07-task-capture`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. 80 tests of the modules passed; `personal` in `packages.mjs` passed, but does not try the days in the text. Another AI agent read it and found nothing serious; its six findings are fixed, and the fixes were not reviewed again.
 
 `feat/wp-07-habit-amounts`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. 75 tests of the modules passed; `personal` in `packages.mjs` passed, now also with an amount. Another AI agent read it and found two serious mistakes: an amount of 2,000 became 2 after a change of language, and the packaged test looked for a button by the wrong name. These and its smaller findings are fixed, and the fixes were not reviewed again. Seen in a browser in light and dark, also 340 px wide.

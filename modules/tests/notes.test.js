@@ -290,6 +290,9 @@ test("lines to tick are found, and Enter goes on with them", () => {
   expect(after(nextBox, "- [ ] a\n- [ ] |\nb")).toBe("- [ ] a\n\nb");
   expect(after(nextBox, "Milk|")).toBeUndefined();
   expect(after(nextBox, "|- [ ] Milk")).toBeUndefined();
+  expect(after(addBox, "|\nMilk")).toBe("- [ ] \nMilk");
+  expect(addBox("a\nMilk", 4).cursor).toBe(10); // Still after "Mi".
+  expect(addBox("- Milk", 0).cursor).toBe(6);
   expect(after(addBox, "|")).toBe("- [ ] ");
   expect(after(addBox, "a\nMi|lk\nb")).toBe("a\n- [ ] Milk\nb");
   expect(after(addBox, "  - Mi|lk")).toBe("  - [ ] Milk");

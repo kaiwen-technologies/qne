@@ -263,19 +263,24 @@ function showFolders() {
 }
 
 /** Changes the text as if the user had typed it, so that Ctrl+Z works.
- * @param {{ from: number, to: number, put: string }} change */
-function typeIn({ from, to, put }) {
-  if (text.value.length - (to - from) + put.length > LONGEST) return;
+ * @param {{ from: number, to: number, put: string, cursor?: number }} change
+ * @returns {boolean} Whether there was room for it. */
+function typeIn({ from, to, put, cursor }) {
+  if (text.value.length - (to - from) + put.length > LONGEST) return false;
   text.focus();
   text.setSelectionRange(from, to);
   // Old, but nothing newer keeps what can be undone.
-  if (document.execCommand?.(put ? "insertText" : "delete", false, put)) return;
-  text.setRangeText(put, from, to, "end");
-  edit();
+  if (!document.execCommand?.(put ? "insertText" : "delete", false, put)) {
+    text.setRangeText(put, from, to, "end");
+    edit();
+  }
+  if (cursor !== undefined) text.setSelectionRange(cursor, cursor);
+  return true;
 }
 
 function putBox() {
-  if (open && !trash) typeIn(addBox(text.value, text.selectionStart));
+  if (!open || trash || typeIn(addBox(text.value, text.selectionStart))) return;
+  alert.textContent = problem({ code: "too-long" }, language);
 }
 
 text.addEventListener("keydown", (event) => {
@@ -283,9 +288,8 @@ text.addEventListener("keydown", (event) => {
   if (key !== "Enter" || shiftKey || ctrlKey || altKey || metaKey || isComposing || trash) return;
   if (text.selectionStart !== text.selectionEnd) return;
   const next = nextBox(text.value, text.selectionStart);
-  if (!next) return;
-  event.preventDefault();
-  typeIn(next);
+  // Without room for a box it is a line like any other.
+  if (next && typeIn(next)) event.preventDefault();
 });
 
 /** Writes into the text what was ticked in the list below it.

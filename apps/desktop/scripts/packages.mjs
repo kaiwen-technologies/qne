@@ -997,7 +997,7 @@ const scenarios = {
         `type("[type=search]", "sut EKMEK"); document.querySelector(".note").click();`,
       );
       const text = () => notes.run(`return document.querySelector("#text").value`);
-      assert.equal(await text(), "Süt ve ekmek");
+      assert.equal(await text(), "Süt ve ekmek\n- [x] Yumurta");
       // What was there before a big change can be brought back.
       const long = "Süt ve ekmek. ".repeat(30);
       await notes.run(`type("#text", ${JSON.stringify(long)}); type("#text", "Hiç");`);

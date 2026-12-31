@@ -114,13 +114,18 @@ export function boxesIn(text) {
 
 const BOX = "- [ ] ";
 
+/** Where the line of the cursor begins.
+ * @param {string} text
+ * @param {number} at */
+const lineAt = (text, at) => (at ? text.lastIndexOf("\n", at - 1) + 1 : 0);
+
 /** What the key Enter does in a line of such a list: the next line gets a box as well, and one with
  * nothing beside its box ends the list.
  * @param {string} text
  * @param {number} at Where the cursor is.
  * @returns {{ from: number, to: number, put: string } | undefined} */
 export function nextBox(text, at) {
-  const from = text.lastIndexOf("\n", at - 1) + 1;
+  const from = lineAt(text, at);
   const [, begin = "", rest = ""] =
     /^([ \t]*[-*] \[[ xX]\](?:[ \t]+|$))(.*)$/.exec(text.slice(from).split("\n", 1)[0] ?? "") ?? [];
   if (!begin || at < from + begin.length) return;
@@ -131,16 +136,19 @@ export function nextBox(text, at) {
 /** Where to put a box so that the line of the cursor has one, or the next line if it does.
  * @param {string} text
  * @param {number} at
- * @returns {{ from: number, to: number, put: string }} */
+ * @returns {{ from: number, to: number, put: string, cursor?: number }} */
 export function addBox(text, at) {
-  const from = text.lastIndexOf("\n", at - 1) + 1;
+  const from = lineAt(text, at);
   const [line = ""] = text.slice(from).split("\n", 1);
   if (/^[ \t]*[-*] \[[ xX]\]/.test(line)) {
     const end = from + line.length;
     return { from: end, to: end, put: `\n${BOX}` };
   }
   const [begin = "", space = ""] = /^([ \t]*)(?:[-*] )?/.exec(line) ?? [];
-  return { from, to: from + begin.length, put: space + BOX };
+  const put = space + BOX;
+  // The cursor stays at its place in the words.
+  const cursor = Math.max(from + put.length, at + put.length - begin.length);
+  return { from, to: from + begin.length, put, cursor };
 }
 
 /** The names in `[[ ]]`, each once.
