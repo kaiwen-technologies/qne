@@ -1,5 +1,15 @@
 import { today } from "./days.js";
-import { daysLeft, GOAL, inOrder, MANY, makeGoal, percent, STEP, sum } from "./goals.js";
+import {
+  counted,
+  daysLeft,
+  GOAL,
+  inARow,
+  inOrder,
+  MANY,
+  makeGoal,
+  percent,
+  STEP,
+} from "./goals.js";
 import { ask, el, problem, turns } from "./parts.js";
 import { readNumber } from "./text.js";
 import { TEXTS } from "./texts.js";
@@ -50,8 +60,14 @@ const steps = (id) =>
     .filter(([key]) => key.startsWith(`${STEP}${id}:`))
     .map(([key, value]) => /** @type {[string, Step]} */ ([key, value]))
     .sort(([, a], [, b]) => b.at - a.at);
-/** @param {string} id */
-const reached = (id) => sum(steps(id).map(([, step]) => step));
+/** How far a goal is now.
+ * @param {string} id */
+const reached = (id) =>
+  counted(
+    steps(id).map(([, step]) => step),
+    goal(id) ?? {},
+    today(),
+  );
 /** @param {number} number */
 const written = (number) =>
   new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(number);
@@ -157,10 +173,23 @@ async function note(id, field) {
 }
 
 /** @param {Goal} one */
-function about({ id, target, unit }) {
+function about(one) {
+  const { id, target, unit, per, done } = one;
   if (target === null) return "";
+  const texts = t();
+  // Of one that is finished, the present week says nothing.
+  if (per && done) return texts.each(written(target), unit, per);
   const now = reached(id);
-  return t().progress(written(now), written(target), unit, percent(now, target));
+  const progress = texts.progress(written(now), written(target), unit, percent(now, target));
+  if (!per) return progress;
+  const row = inARow(
+    steps(id).map(([, step]) => step),
+    one,
+    today(),
+  );
+  return [`${texts.present[per]} ${progress}`, row > 0 && texts.inARow(row, per)]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** The fields of a new goal or of one that is changed.
@@ -181,17 +210,25 @@ function fields(place, one) {
     value: one?.target ? String(one.target).replace(".", language === "tr" ? "," : ".") : "",
   });
   const unit = el("input", { type: "text", maxLength: 40, value: one?.unit ?? "" });
+  const per = el(
+    "select",
+    {},
+    ...["", "week", "month", "year"].map((value) => el("option", { value })),
+  );
+  per.value = one?.per ?? "";
   const until = el("input", { type: "date", max: "9999-12-31", value: one?.until ?? "" });
-  const names = /** @type {const} */ (["what", "target", "unit", "until"]).map((text, index) => {
-    const field = [title, target, unit, until][index] ?? title;
-    return { text, field, name: el("span") };
-  });
+  const names = /** @type {const} */ (["what", "target", "unit", "per", "until"]).map(
+    (text, index) => {
+      const field = [title, target, unit, per, until][index] ?? title;
+      return { text, field, name: el("span") };
+    },
+  );
   const ok = el("button", { type: "button", className: "primary", onclick: once(save) });
   const cancel = el("button", { type: "button", className: "quiet", onclick: leave });
   const values = () => names.map(({ field }) => field.value);
   let saving = false;
 
-  /** @param {"needsTitle" | "needsNumber" | "needsDate"} why
+  /** @param {"needsTitle" | "needsNumber" | "needsTarget" | "needsDate"} why
    * @param {HTMLElement} field */
   function refuse(why, field) {
     alert.textContent = t()[why];
@@ -203,11 +240,18 @@ function fields(place, one) {
     const number = target.value.trim() ? readNumber(target.value, language) : null;
     if (!title.value.trim()) return refuse("needsTitle", title);
     if (target.value.trim() && !(number && number > 0)) return refuse("needsNumber", target);
+    if (per.value && !number) return refuse("needsTarget", target);
     if (until.validity.badInput) return refuse("needsDate", until);
     saving = true;
     // What is typed from now on is not in it.
     const before = JSON.stringify(values());
-    const texts = { title: title.value, target: number, unit: unit.value, until: until.value };
+    const texts = {
+      title: title.value,
+      target: number,
+      unit: unit.value,
+      per: /** @type {never} */ (per.value || null),
+      until: until.value,
+    };
     const saved = await change(() => {
       const made = makeGoal(texts, one && goal(one.id));
       return { [GOAL + made.id]: made };
@@ -238,7 +282,7 @@ function fields(place, one) {
     ok,
     ...(one ? [cancel] : []),
   );
-  for (const { field } of names) {
+  for (const field of [title, target, unit, until]) {
     field.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.isComposing) save();
     });
@@ -246,6 +290,8 @@ function fields(place, one) {
   const translate = () => {
     const texts = t();
     for (const { text, name } of names) name.textContent = texts[text];
+    for (const option of per.options)
+      option.textContent = texts.pers[/** @type {"never"} */ (option.value || "never")];
     ok.textContent = texts[one ? "save" : "add"];
     cancel.textContent = texts.cancel;
   };

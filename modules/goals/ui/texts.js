@@ -1,9 +1,21 @@
+/** @typedef {import("./goals.js").Per} Per */
+
 export const TEXTS = {
   en: {
     title: "Goals",
     what: "What do you want to reach?",
     target: "How much (if it can be counted)",
     unit: "Unit, such as books",
+    per: "Begins again",
+    pers: { never: "Never", week: "Every week", month: "Every month", year: "Every year" },
+    present: { week: "this week", month: "this month", year: "this year" },
+    /** @param {string} target
+     * @param {string} unit
+     * @param {Per} per */
+    each: (target, unit, per) => `${target}${unit ? ` ${unit}` : ""} a ${per}`,
+    /** @param {number} number
+     * @param {Per} per */
+    inARow: (number, per) => `reached ${number} ${per}${number === 1 ? "" : "s"} in a row`,
     until: "Until",
     add: "Add",
     save: "Save",
@@ -15,6 +27,7 @@ export const TEXTS = {
     empty: "You have no goals yet.",
     needsTitle: "Write what you want to reach.",
     needsNumber: "Write a number above zero, or leave this empty.",
+    needsTarget: "Write how much, if the goal begins again.",
     needsAmount: "Write a number. With a minus it is taken away.",
     needsDate: "This date is not complete.",
     oneAtATime: "Save or cancel this one first.",
@@ -54,6 +67,18 @@ export const TEXTS = {
     what: "Neye ulaşmak istiyorsunuz?",
     target: "Ne kadar (sayılabiliyorsa)",
     unit: "Birimi, örneğin kitap",
+    per: "Yeniden başlar",
+    pers: { never: "Hiç", week: "Her hafta", month: "Her ay", year: "Her yıl" },
+    present: { week: "bu hafta", month: "bu ay", year: "bu yıl" },
+    /** @param {string} target
+     * @param {string} unit
+     * @param {Per} per */
+    each: (target, unit, per) =>
+      `${{ week: "haftada", month: "ayda", year: "yılda" }[per]} ${target}${unit ? ` ${unit}` : ""}`,
+    /** @param {number} number
+     * @param {Per} per */
+    inARow: (number, per) =>
+      `üst üste ${number} ${{ week: "hafta", month: "ay", year: "yıl" }[per]} ulaşıldı`,
     until: "Bitiş tarihi",
     add: "Ekle",
     save: "Kaydet",
@@ -65,6 +90,7 @@ export const TEXTS = {
     empty: "Henüz hedefiniz yok.",
     needsTitle: "Neye ulaşmak istediğinizi yazın.",
     needsNumber: "Sıfırdan büyük bir sayı yazın ya da burayı boş bırakın.",
+    needsTarget: "Hedef yeniden başlayacaksa ne kadar olduğunu yazın.",
     needsAmount: "Bir sayı yazın. Eksiyle yazarsanız düşülür.",
     needsDate: "Bu tarih eksik.",
     oneAtATime: "Önce bunu kaydedin ya da vazgeçin.",

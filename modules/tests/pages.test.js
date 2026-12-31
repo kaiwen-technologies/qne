@@ -707,6 +707,40 @@ test("progress brings a goal to its end", async () => {
   await vi.waitFor(() => expect(stored.size).toBe(0));
 });
 
+test("a goal for each week counts only what was added in this one", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 5, 10, 0) }); // A Tuesday.
+  try {
+    await import("../goals/ui/main.js");
+    type(".fields .title", "Read");
+    type("select", "week");
+    press("Add");
+    expect(alert()).toBe("Write how much, if the goal begins again.");
+    const [, target, unit] = document.querySelectorAll("main > .fields input");
+    target.value = "10";
+    unit.value = "pages";
+    press("Add");
+    await vi.waitFor(() => expect(first("goal:")).toMatchObject({ target: 10, per: "week" }));
+    expect(document.querySelector("select").value).toBe("");
+    const { id } = first("goal:");
+    const about = () => document.querySelector(".goal p").textContent;
+    expect(about()).toBe("this week 0 of 10 pages, 0%");
+    type(".amount", "10");
+    press("Add progress: Read");
+    await vi.waitFor(() =>
+      expect(about()).toBe("this week 10 of 10 pages, 100%, reached 1 week in a row"),
+    );
+    vi.setSystemTime(new Date(2027, 0, 11, 10, 0));
+    say({ language: "tr" });
+    expect(about()).toBe("bu hafta 0 / 10 pages, %0, üst üste 1 hafta ulaşıldı");
+    say({ language: "en" });
+    press("Finish: Read");
+    await vi.waitFor(() => expect(stored.get(`goal:${id}`).done).toBeGreaterThan(0));
+    expect(document.querySelector("details .muted").textContent).toBe("10 pages a week");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 const old = { tags: [], pinned: false, created: 1, changed: 1, deleted: null };
 
 test("a note can go back to an older version, and takes its versions with it", async () => {
