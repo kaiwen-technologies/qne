@@ -266,4 +266,5 @@ test("links are found by the name that people write, in both directions", () => 
   ]);
   expect(from).toEqual([]);
   expect(links(plan, notes).from).toEqual([one]);
+  expect(links(twin, notes).from).toEqual([]); // The link does not lead there.
 });

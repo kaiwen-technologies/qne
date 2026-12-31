@@ -827,4 +827,64 @@ test("a step can be renamed and moved up", async () => {
   answer("second");
   await vi.waitFor(() => expect(titles()).toBe("three,one,second"));
   expect(stored.get("task:a").steps[2].done).toBe(true);
+
+  // A tick that is stored meanwhile does not undo the new name.
+  document.querySelector("[data-control='done 0']").click();
+  press("Edit: three");
+  answer("third");
+  await vi.waitFor(() =>
+    expect(stored.get("task:a").steps[0]).toEqual({ title: "third", done: true }),
+  );
+  await vi.waitFor(() => press("Edit: one"));
+  refuse = "full";
+  answer("first");
+  await vi.waitFor(() => expect(document.querySelector("dialog input")?.value).toBe("first"));
+  refuse = undefined;
+  press("Save");
+  await vi.waitFor(() => expect(titles()).toBe("third,first,second"));
+});
+
+test("a note is moved between folders, and new ones begin where they belong", async () => {
+  stored.set("folder:f", { id: "f", name: "Work" });
+  stored.set("note:a", { ...old, id: "a", title: "Plan", text: "[[Next]]", template: true });
+  await import("../notes/ui/main.js");
+  document.querySelector(".note").click();
+  const place = document.querySelector("#place");
+  const move = (to) => {
+    place.value = to;
+    place.dispatchEvent(new Event("change"));
+  };
+  move("f");
+  await vi.waitFor(() => expect(stored.get("note:a").folder).toBe("f"));
+  press("Next (new note)");
+  expect(place.value).toBe("f");
+  type("#text", "x");
+  await vi.waitFor(() => expect(stored.size).toBe(3));
+  document.querySelector("[data-id=a]").click();
+  press("New note from this");
+  expect(place.value).toBe("f");
+  document.querySelector("[data-id=a]").click();
+  move("");
+  await vi.waitFor(() => expect(stored.get("note:a").folder).toBeUndefined());
+});
+
+test("only a deliberate Enter in the field confirms a dialog", async () => {
+  const { ask, askText } = await import("../shared/ui/parts.js");
+  const texts = { title: "Delete?", cancel: "Cancel", confirm: "Delete" };
+  const enter = (target, more) =>
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...more }));
+  const deleted = ask({ ...texts, meaning: "For good." });
+  const buttons = [...document.querySelectorAll("dialog button")];
+  for (const button of buttons) enter(button);
+  expect(document.querySelector("dialog")).not.toBeNull();
+  buttons[0].click();
+  expect(await deleted).toBe(false);
+
+  const named = askText({ ...texts, value: "old", maxLength: 9 });
+  const field = document.querySelector("dialog input");
+  enter(field, { repeat: true });
+  enter(field, { isComposing: true });
+  expect(document.querySelector("dialog")).not.toBeNull();
+  document.querySelector("dialog").close(); // As Escape does.
+  expect(await named).toBeUndefined();
 });

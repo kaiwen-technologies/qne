@@ -22,7 +22,7 @@ export function el(tag, properties = {}, ...children) {
 }
 
 /** @param {{ title: string, cancel: string, confirm: string }} texts
- * @param {HTMLElement} content What the dialog is about, with the id `ask-meaning`.
+ * @param {HTMLElement} content Described by it, if it has an id.
  * @returns {Promise<boolean>} Whether the user confirmed. */
 function confirmed({ title, cancel, confirm }, content) {
   return new Promise((resolve) => {
@@ -35,7 +35,7 @@ function confirmed({ title, cancel, confirm }, content) {
     };
     const dialog = el(
       "dialog",
-      { "aria-labelledby": "ask-title", "aria-describedby": "ask-meaning" },
+      { "aria-labelledby": "ask-title", "aria-describedby": content.id || undefined },
       el("h2", { id: "ask-title" }, title),
       content,
       el(
@@ -75,7 +75,6 @@ export const ask = ({ meaning, ...texts }) =>
 export async function askText({ value = "", maxLength, ...texts }) {
   const field = el("input", {
     type: "text",
-    id: "ask-meaning",
     "aria-labelledby": "ask-title",
     maxLength,
     value,

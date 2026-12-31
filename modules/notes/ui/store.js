@@ -133,15 +133,19 @@ export function links(note, notes) {
   const { name, links: named } = reading(note);
   /** @type {Map<string, Note>} */
   const found = new Map();
-  const from = [];
+  let from = [];
+  let first = note;
   for (const other of notes) {
     if (other.deleted) continue;
     const one = reading(other);
+    if (one.name === name && other.created < first.created) first = other;
     const before = found.get(one.name);
     if (named.has(one.name) && !(before && before.created <= other.created))
       found.set(one.name, other);
     if (name && other.id !== note.id && one.links.has(name)) from.push(other);
   }
+  // They lead to another one of this name.
+  if (first.id !== note.id) from = [];
   return {
     to: linksIn(note.text).map((link) => ({ name: link, note: found.get(fold(link)) })),
     from: from.sort((a, b) => b.changed - a.changed),
