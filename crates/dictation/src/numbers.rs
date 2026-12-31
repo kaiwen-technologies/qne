@@ -78,8 +78,21 @@ impl Language {
     fn run(&self, said: &[String]) -> Option<Run> {
         let mut length = 0;
         let mut written = Some(Vec::new());
+        let mut ended = false;
         while let Some((words, value)) = self.number(&said[length..]) {
             length += words;
+            if let Some((more, decimals)) = self.decimals(&said[length..], value) {
+                length += more;
+                ended = true; // `decimals` has looked at what follows.
+                // "On iki buçuk" may be half past twelve.
+                let time = self.turkish && value <= 24;
+                // Beside another number nobody knows which one it belongs to.
+                let alone = words == length - more;
+                written = decimals
+                    .filter(|_| alone && !time && (!self.turkish || words > 1))
+                    .map(|decimals| vec![self.digits(value) + &decimals]);
+                break;
+            }
             // "Altı yedi yüz" is about 650, and "bir yirmi beş" may be a price or a time.
             // "Güzel yüz bir anda soldu", "bin bir zorluk".
             let other = self.turkish && words == 2 && matches!(value, 101 | 1001);
@@ -97,7 +110,7 @@ impl Language {
             return self.run(&said[..at]);
         }
         // "Yirmi beşte" goes on with a number that has an ending.
-        if self.goes_on(said, length) {
+        if !ended && self.goes_on(said, length) {
             written = None;
             // "Fifteen hundred and fifty five" stays as a whole.
             while self.names(said.get(length))
@@ -109,6 +122,35 @@ impl Language {
         }
         let written = written.map(|all| all.join(" "));
         Some(Run { length, written })
+    }
+
+    /// What follows a number and is less than one, with its sign, and how many words that has. No
+    /// text, if it has an ending, as in "yirmi beş buçukta".
+    fn decimals(&self, said: &[String], whole: u64) -> Option<(usize, Option<String>)> {
+        let first = said.first()?;
+        if self.turkish {
+            let half = first.starts_with("buçuk") || first.starts_with("buçuğ");
+            return half.then(|| (1, (first == "buçuk").then(|| ",5".to_owned())));
+        }
+        // "At this one point two of them left."
+        if first != "point" || whole == 1 {
+            return None;
+        }
+        let digit = |word: &String| match word.as_str() {
+            "zero" => Some(0),
+            _ => position(self.ones, Some(word)),
+        };
+        let digits: String = (said[1..].iter().map_while(digit))
+            .map(|digit| digit.to_string())
+            .collect();
+        let mut length = 1 + digits.len();
+        // "Two point five million", but not "two point five hundred" or "two point five twenty".
+        let scaled = self.scales.iter().any(|name| is(said, length, name));
+        let more = !scaled && (self.names(said.get(length)) || self.goes_on(said, length));
+        while more && self.names(said.get(length)) {
+            length += 1;
+        }
+        (!digits.is_empty()).then(|| (length, (!more).then(|| format!(".{digits}"))))
     }
 
     /// The longest number at the start, and how many words it has.
@@ -269,6 +311,12 @@ mod tests {
             ("one thousand and five", "1005"),
             ("two thousand and two hundred", "2000"),
             ("twenty five with", "25"),
+            ("yirmi beş buçuk", "25,5"),
+            ("yüz elli buçuk milyon", "150,5"),
+            ("on iki bin beş yüz buçuk lira", "12.500,5"),
+            ("two point five", "2.5"),
+            ("twenty five point zero three percent", "25.03"),
+            ("five point two million", "5.2"),
         ] {
             assert_eq!(written(said).as_deref(), Some(digits), "{said}");
         }
@@ -304,6 +352,18 @@ mod tests {
             "twenty five hundred",
             "ten",
             "elma",
+            "üç buçuk",
+            "bir buçuk",
+            "on iki buçuk",
+            "yirmi beş buçukta",
+            "yirmi beş buçuğa",
+            "beş yüz otuz iki altı yüz on buçuk",
+            "one point two",
+            "two point",
+            "two point fifth",
+            "two point five hundred",
+            "two point five twenty five",
+            "two point five fifth",
         ] {
             let expected = (said == "one hundred and").then(|| "100".to_owned());
             assert_eq!(written(said), expected, "{said}");

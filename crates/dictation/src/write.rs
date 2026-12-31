@@ -165,6 +165,17 @@ mod tests {
     };
 
     #[test]
+    fn decimals_are_digits_where_nothing_else_is_meant() {
+        let write = |text| write_down(text, &Words::default(), ALL);
+        assert_eq!(write("boyu yetmiş iki buçuk santim"), "Boyu 72,5 santim");
+        assert_eq!(write("saat on iki buçuk"), "Saat on iki buçuk");
+        assert_eq!(write("üç buçuk saat"), "Üç buçuk saat");
+        assert_eq!(write("it is two point five million"), "It is 2.5 million");
+        // The comma between two things of a list is said the same way.
+        assert_eq!(write("yirmi beş virgül otuz iki"), "25, 32");
+    }
+
+    #[test]
     fn signs_are_written_and_sentences_begin_with_a_capital() {
         let write = |text| write_down(text, &Words::default(), ALL);
         assert_eq!(
