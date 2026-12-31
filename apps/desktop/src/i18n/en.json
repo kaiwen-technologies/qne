@@ -336,7 +336,7 @@
       "teach": "Teach",
       "entry": "{{written}} instead of {{heard}}",
       "forget": "Forget",
-      "forgetLabel": "Forget {{word}}",
+      "forgetLabel": "Forget {{written}} instead of {{heard}}",
       "taught": "Qne will write {{word}} now.",
       "forgotten": "{{word}} was forgotten.",
       "problems": {

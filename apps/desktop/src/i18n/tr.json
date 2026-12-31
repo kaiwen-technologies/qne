@@ -336,7 +336,7 @@
       "teach": "Öğret",
       "entry": "{{heard}} yerine {{written}}",
       "forget": "Unut",
-      "forgetLabel": "{{word}} sözcüğünü unut",
+      "forgetLabel": "Unut: {{heard}} yerine {{written}}",
       "taught": "Qne artık {{word}} yazacak.",
       "forgotten": "{{word}} unutuldu.",
       "problems": {
