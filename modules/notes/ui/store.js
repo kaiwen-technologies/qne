@@ -108,17 +108,32 @@ export function outward(folders, id = "") {
 export const isWithin = (folders, id, outer) =>
   outward(folders, id).some((one) => one.id === outer);
 
-/** The one of this name in the same place. The two could not be told apart.
+/** The others of this name by the place they are in, which is empty for the top. Two of one name in
+ * one place could not be told apart.
  * @param {Map<string, Folder>} folders
- * @param {Folder} sought */
-export function namesake(folders, { id, name, inside = "" }) {
-  const place = folders.has(inside) ? inside : "";
-  return [...folders.values()].find(
-    (one) =>
-      one.id !== id &&
-      (folders.has(one.inside ?? "") ? one.inside : "") === place &&
-      fold(one.name) === fold(name),
-  );
+ * @param {Folder} one */
+export function namesakes(folders, { id, name }) {
+  const same = [...folders.values()].filter((o) => o.id !== id && fold(o.name) === fold(name));
+  return new Map(same.map((other) => [placeOf(folders, other), other]));
+}
+
+/** @param {Map<string, Folder>} folders
+ * @param {Folder} one */
+export const placeOf = (folders, { inside = "" }) => (folders.has(inside) ? inside : "");
+
+/** Takes a folder away. Those in it go to the top, with another name if theirs is there already.
+ * @param {Map<string, Folder>} folders
+ * @param {string} id
+ * @returns {Folder[]} The ones that changed. */
+export function withoutFolder(folders, id) {
+  const children = [...folders.values()].filter((one) => one.inside === id && one.id !== id);
+  folders.delete(id);
+  return children.map(({ inside: _, ...child }) => {
+    const { name } = child;
+    folders.set(child.id, child);
+    for (let n = 2; namesakes(folders, child).has(""); n += 1) child.name = `${name} (${n})`;
+    return child;
+  });
 }
 
 /** Every folder with its whole name, each one after the one it is in.
@@ -127,17 +142,15 @@ export function namesake(folders, { id, name, inside = "" }) {
  * @returns {[id: string, name: string][]} */
 export function inOrder(folders, language) {
   const { compare } = new Intl.Collator(language, { numeric: true });
-  const all = [...folders.keys()].map((id) => ({
-    id,
-    names: outward(folders, id)
-      .map(({ name }) => name)
-      .reverse(),
-  }));
-  all.sort(({ names: a }, { names: b }) => {
-    const at = a.findIndex((name, index) => compare(name, b[index] ?? "") !== 0);
-    return at < 0 ? a.length - b.length : compare(a[at] ?? "", b[at] ?? "");
+  const all = [...folders.keys()].map((id) => outward(folders, id).reverse());
+  all.sort((a, b) => {
+    const at = a.findIndex((one, index) => one !== b[index]);
+    const [one, other] = [a[at], b[at]];
+    if (!one || !other) return a.length - b.length;
+    // "Week 1" and "Week 01" are the same here, but what is in them stays apart.
+    return compare(one.name, other.name) || (one.id < other.id ? -1 : 1);
   });
-  return all.map(({ id, names }) => [id, names.join(" / ")]);
+  return all.map((path) => [path.at(-1)?.id ?? "", path.map(({ name }) => name).join(" / ")]);
 }
 
 /** Those of the list or of the trash: pinned first, then the last changed.

@@ -16,13 +16,15 @@ import {
   NOTE,
   NOWHERE,
   nameOf,
-  namesake,
+  namesakes,
   newNote,
   nextBox,
+  placeOf,
   putAway,
   readTags,
   relink,
   versionKey,
+  withoutFolder,
 } from "./store.js";
 import { fold } from "./text.js";
 import { TEXTS } from "./texts.js";
@@ -206,7 +208,7 @@ async function makeFolder({ before, inside } = {}) {
     ...(before ?? { id: crypto.randomUUID(), ...(inside && { inside }) }),
     name,
   };
-  const same = namesake(folders, made);
+  const same = namesakes(folders, made).get(placeOf(folders, made));
   if (same) {
     enter(same.id);
     count.textContent = texts.folderThere(same.name);
@@ -228,13 +230,9 @@ function moveFolder() {
   const one = folders.get(folder);
   if (!one) return;
   const moved = { id: one.id, name: one.name, ...(outer.value && { inside: outer.value }) };
-  const same = namesake(folders, moved);
-  if (!same) {
-    folders.set(moved.id, moved);
-    saver.save(FOLDER + moved.id, moved);
-  }
+  folders.set(moved.id, moved);
+  saver.save(FOLDER + moved.id, moved);
   update();
-  if (same) count.textContent = t().folderThere(same.name);
 }
 
 /** Deletes the folder. What is in it stays, because a folder that is gone counts as none. */
@@ -249,7 +247,7 @@ async function dissolve() {
     confirm: texts.removeFolder,
   });
   if (!agreed) return;
-  folders.delete(one.id);
+  for (const child of withoutFolder(folders, one.id)) saver.save(FOLDER + child.id, child);
   saver.remove([FOLDER + one.id]);
   enter("");
   heading.focus();
@@ -265,14 +263,16 @@ function move() {
 
 /** Puts folders into a list to choose from.
  * @param {HTMLSelectElement} select
- * @param {[string, string][]} all
+ * @param {[id: string, name: string, disabled?: boolean][]} all
  * @param {string} chosen */
 function offer(select, all, chosen) {
   const now = JSON.stringify(all);
   // Only when it changed, because the user may have it open.
   if (select.dataset.all !== now) {
     select.dataset.all = now;
-    select.replaceChildren(...all.map(([value, name]) => el("option", { value }, name)));
+    select.replaceChildren(
+      ...all.map(([value, name, disabled]) => el("option", { value, disabled }, name)),
+    );
   }
   select.value = chosen;
 }
@@ -286,9 +286,17 @@ function showFolders() {
   const known = (id = "") => (folders.has(id) ? id : "");
   offer(inFolder, [["", texts.allNotes], [NOWHERE, texts.noFolder], ...all], folder);
   offer(place, [["", texts.noFolder], ...all], known(open?.folder));
-  // Not into itself.
+  // Not into itself, and not where its name is taken.
   const others = all.filter(([id]) => !isWithin(folders, id, folder));
-  offer(outer, [["", texts.outermost], ...others], known(folders.get(folder)?.inside));
+  const chosen = folders.get(folder);
+  const taken = chosen && namesakes(folders, chosen);
+  /** @type {[string, string][]} */
+  const places = [["", texts.outermost], ...others];
+  offer(
+    outer,
+    places.map(([id, name]) => [id, name, taken?.has(id)]),
+    known(chosen?.inside),
+  );
   outerLabel.textContent = texts.inside;
   outerRow.hidden = !others.length;
   addInside.textContent = texts.newInside;

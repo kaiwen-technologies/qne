@@ -11,13 +11,14 @@ import {
   linksIn,
   NOWHERE,
   nameOf,
-  namesake,
+  namesakes,
   newNote,
   nextBox,
   putAway,
   readTags,
   relink,
   VERSIONS,
+  withoutFolder,
 } from "../notes/ui/store.js";
 import { Saver } from "../shared/ui/saver.js";
 
@@ -282,14 +283,42 @@ test("a folder counts with those inside it, and they are listed after it", () =>
   expect(titles("b")).toEqual(["c"]);
   expect(titles(NOWHERE)).toEqual([]);
 
-  expect(namesake(folders, { id: "x", name: "PLANS", inside: "a" })?.id).toBe("b");
-  expect(namesake(folders, { id: "x", name: "Plans" })).toBeUndefined();
-  expect(namesake(folders, { id: "x", name: "lost", inside: "also gone" })?.id).toBe("l");
+  const taken = (id, name) => [...namesakes(folders, { id, name }).keys()];
+  expect(taken("x", "PLANS")).toEqual(["a"]);
+  expect(taken("b", "Plans")).toEqual([]);
+  expect(taken("x", "lost")).toEqual([""]); // It counts as being at the top.
 
   // Two in each other, as in a damaged profile, end nothing.
   folders.set("a", { id: "a", name: "Work", inside: "c" });
   expect(inOrder(folders, "en")).toHaveLength(5);
   expect(titles("a").sort()).toEqual(["a", "c"]);
+});
+
+test("folders whose names sort the same keep what is in them together", () => {
+  const folders = new Map(
+    [
+      { id: "1", name: "Week 1" },
+      { id: "2", name: "Week 01" },
+      { id: "3", name: "B", inside: "1" },
+      { id: "4", name: "A", inside: "2" },
+    ].map((one) => [one.id, one]),
+  );
+  expect(inOrder(folders, "en").map(([id]) => id)).toEqual(["1", "3", "2", "4"]);
+});
+
+test("what is in a deleted folder goes to the top and can be told apart", () => {
+  const folders = new Map(
+    [
+      { id: "w", name: "Work" },
+      { id: "p", name: "Plans" },
+      { id: "q", name: "Plans (2)" },
+      { id: "in", name: "plans", inside: "w" },
+      { id: "deep", name: "Old", inside: "in" },
+    ].map((one) => [one.id, one]),
+  );
+  expect(withoutFolder(folders, "w")).toEqual([{ id: "in", name: "plans (3)" }]);
+  expect([...folders.keys()].sort()).toEqual(["deep", "in", "p", "q"]);
+  expect(folders.get("deep").inside).toBe("in");
 });
 
 test("links are found by the name that people write, in both directions", () => {

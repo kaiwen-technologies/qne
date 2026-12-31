@@ -1143,22 +1143,32 @@ test("a folder is made in another one, moved out, and outlives it", async () => 
   answer("Plans"); // Not at the top.
   await vi.waitFor(() => expect(stored.size).toBe(4));
   const top = document.querySelector(side).value;
-  choose("#outer", "w");
-  expect(document.querySelector("[role=status]").textContent).toContain("Plans");
-  expect(document.querySelector("#outer").value).toBe("");
-  expect(stored.get(`folder:${top}`)).toEqual({ id: top, name: "Plans" });
+  // Two of one name are not put together.
+  const refused = () =>
+    [...document.querySelectorAll("#outer option:disabled")].map(({ text }) => text);
+  expect(refused()).toEqual(["Work"]);
+  press("New folder in it");
+  answer("Deeper");
+  await vi.waitFor(() => expect(stored.size).toBe(5));
+  const deeper = document.querySelector(side).value;
+  expect(stored.get(`folder:${deeper}`)).toEqual({ id: deeper, name: "Deeper", inside: top });
+  choose("#outer", "");
+  await vi.waitFor(() =>
+    expect(stored.get(`folder:${deeper}`)).toEqual({ id: deeper, name: "Deeper" }),
+  );
 
   choose(side, "p");
   press("Rename");
-  answer("Ideas");
+  answer("PLANS");
   await vi.waitFor(() =>
-    expect(stored.get("folder:p")).toEqual({ id: "p", name: "Ideas", inside: "w" }),
+    expect(stored.get("folder:p")).toEqual({ id: "p", name: "PLANS", inside: "w" }),
   );
   choose(side, "w");
   press("Delete folder");
   document.querySelector("dialog button:last-child").click();
   await vi.waitFor(() => expect(stored.has("folder:w")).toBe(false));
-  expect(offered("#place")).toEqual(["Without a folder", "Ideas", "Plans"]);
+  expect(offered("#place")).toEqual(["Without a folder", "Deeper", "Plans", "PLANS (2)"]);
+  await vi.waitFor(() => expect(stored.get("folder:p")).toEqual({ id: "p", name: "PLANS (2)" }));
   expect(stored.get("note:a").folder).toBe("p");
 });
 

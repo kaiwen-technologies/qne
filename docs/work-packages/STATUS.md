@@ -66,7 +66,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
-`feat/wp-07-nested-folders`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 102 tests of the modules and `personal` passed; `personal` does not try folders. Notes was looked at in a browser at 320, 500 and 1211 px. There a long folder name made the narrow page wider than the window, which is fixed.
+`feat/wp-07-nested-folders`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 104 tests of the modules and `personal` passed; `personal` does not try folders. Notes was looked at in a browser at 320, 500 and 1211 px. There a long folder name made the narrow page wider than the window, which is fixed. Another AI agent found that deleting a folder could leave two of one name at the top. This and three smaller findings are fixed, and not reviewed again or looked at in a browser.
 
 `feat/wp-06-decimals`, Windows 11, 2027-01-01, no CI at the time of writing: the 13 tests of `qne-dictation` and Clippy for it passed. The other tests in Rust were not run here. With real speech nothing was measured. Another AI agent found that a second "point" made wrong digits and that "yüz bir buçuk" was taken for a number. Both are fixed, and not reviewed again.
 
