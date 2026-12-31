@@ -1178,7 +1178,7 @@ const scenarios = {
 
       // The user's own words are in the profile, and the signs are written.
       assert.equal(await invoke("teach_word", { heard: "kay ven", written: "Kaiwen" }), null);
-      const how = { heard: "kay ven comma it works", punctuation: true, turkish: false };
+      const how = { heard: "kay ven comma it works", punctuation: true };
       assert.equal(await invoke("write_down", { ...how, begins: true }), "Kaiwen, it works");
       assert.equal((await invoke("list_words")).length, 1);
 

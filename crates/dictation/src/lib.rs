@@ -48,18 +48,12 @@ pub struct Word {
 #[derive(Debug, Default)]
 pub struct Words(HashMap<String, String>);
 
-/// The same for words that differ only in case or in the dot of an i, because the model writes
-/// small letters and both languages have their own i.
+/// The same for words that differ only in case. The capitals of i and ı are those of Turkish, where
+/// "sinir" and "sınır" are two words.
 fn sought(text: &str) -> String {
     let words: Vec<String> = text
         .split_whitespace()
-        .map(|word| {
-            word.to_lowercase()
-                .chars()
-                .filter(|c| *c != '\u{307}')
-                .map(|c| if c == 'ı' { 'i' } else { c })
-                .collect()
-        })
+        .map(|word| word.replace('İ', "i").replace('I', "ı").to_lowercase())
         .collect();
     words.join(" ")
 }
@@ -78,8 +72,21 @@ pub fn list(connection: &Connection) -> Result<Vec<Word>, Error> {
 
 /// For [`write_down`].
 pub fn words(connection: &Connection) -> Result<Words, Error> {
-    let all = list(connection)?.into_iter();
-    Ok(Words(all.map(|w| (sought(&w.heard), w.written)).collect()))
+    Ok(Words::new(list(connection)?))
+}
+
+impl Words {
+    fn new(list: Vec<Word>) -> Self {
+        let mut words = HashMap::new();
+        // An I may also be the capital of an English i, unless that is another word of the user.
+        for Word { heard, written } in list.iter().filter(|word| word.heard.contains('I')) {
+            words.insert(sought(&heard.replace('I', "i")), written.clone());
+        }
+        for Word { heard, written } in list {
+            words.insert(sought(&heard), written);
+        }
+        Self(words)
+    }
 }
 
 /// Teaches a word, or changes what is written for it.
@@ -137,10 +144,15 @@ mod tests {
         teach(&tx, " KAY  VEN ", " Kaiwen Technologies ").unwrap();
         teach(&tx, "TAURİ", "Tauri").unwrap();
         teach(&tx, "tauri", "Tauri 2").unwrap();
+        teach(&tx, "sinir", "Sinir").unwrap();
+        teach(&tx, "SINIR", "Sınır").unwrap();
         let written: Vec<_> = list(&tx).unwrap().into_iter().map(|w| w.written).collect();
-        assert_eq!(written, ["Kaiwen Technologies", "Tauri 2"]);
-        forget(&tx, "Taurı").unwrap();
-        assert_eq!(list(&tx).unwrap().len(), 1);
+        assert_eq!(
+            written,
+            ["Kaiwen Technologies", "Sinir", "Sınır", "Tauri 2"]
+        );
+        forget(&tx, "Taurİ").unwrap();
+        assert_eq!(list(&tx).unwrap().len(), 3);
     }
 
     #[test]

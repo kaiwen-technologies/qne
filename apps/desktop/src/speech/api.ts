@@ -59,10 +59,8 @@ export const listWords = () => invoke<Word[]>("list_words");
 export const teachWord = (word: Word) => invoke<void>("teach_word", { ...word });
 export const forgetWord = (heard: string) => invoke<void>("forget_word", { heard });
 /** What was heard, with the user's words and the signs. */
-export const writeDown = (
-  heard: string,
-  how: { punctuation: boolean; turkish: boolean; begins: boolean },
-) => invoke<string>("write_down", { heard, ...how });
+export const writeDown = (heard: string, how: { punctuation: boolean; begins: boolean }) =>
+  invoke<string>("write_down", { heard, ...how });
 
 export function speechProblem(error: unknown): SpeechProblem {
   return PROBLEMS.find((known) => known === error) ?? "failed";

@@ -257,8 +257,8 @@ test("what was heard is written down as the user wants it", async () => {
   await act(async () => end.said(", two"));
   await waitFor(() => expect(field).toHaveValue("One. Qne ışık, two"));
   expect(written).toEqual([
-    { heard: "quen ışık", punctuation: true, turkish: true, begins: true },
-    { heard: ", two", punctuation: false, turkish: false, begins: false },
+    { heard: "quen ışık", punctuation: true, begins: true },
+    { heard: ", two", punctuation: false, begins: false },
   ]);
 });
 
@@ -275,7 +275,7 @@ test("a word can be taught and forgotten", async () => {
   expect(screen.getByText("Qne will write Qne now.")).toHaveAttribute("role", "status");
   expect(heard).toHaveValue("");
   await waitFor(() => expect(heard).toHaveFocus());
-  await userEvent.click(screen.getByRole("button", { name: "Forget Qne" }));
+  await userEvent.click(screen.getByRole("button", { name: "Forget Qne instead of quen" }));
   await waitFor(() => expect(screen.queryByText("Qne instead of quen")).toBeNull());
   expect(screen.getByRole("heading", { name: "Your own words" })).toHaveFocus();
 });

@@ -47,20 +47,19 @@ pub fn forget_word(storage: State<'_, Arc<Storage>>, heard: String) -> Result<()
     })
 }
 
-/// What was heard, as it is written down. `begins` says that a sentence begins here.
+/// What was heard, as it is written down. `begins` says that a sentence begins here. Signs do not need
+/// the user's words, so without a profile there are only signs.
 #[tauri::command(async)]
 pub fn write_down(
     storage: State<'_, Arc<Storage>>,
     heard: String,
     punctuation: bool,
-    turkish: bool,
     begins: bool,
-) -> Result<String, &'static str> {
-    let words = with(&storage, |database| database.read(qne_dictation::words))?;
+) -> String {
+    let words = with(&storage, |database| database.read(qne_dictation::words)).unwrap_or_default();
     let style = Style {
         punctuation,
-        turkish,
         begins,
     };
-    Ok(qne_dictation::write_down(&heard, &words, style))
+    qne_dictation::write_down(&heard, &words, style)
 }
