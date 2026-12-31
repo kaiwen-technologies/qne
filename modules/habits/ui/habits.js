@@ -1,5 +1,5 @@
 // What a habit is, and how it goes. Nothing here knows about the page.
-import { count, uncount, weekday } from "./days.js";
+import { count, today, uncount, weekday } from "./days.js";
 
 /**
  * @typedef {object} Habit
@@ -8,26 +8,36 @@ import { count, uncount, weekday } from "./days.js";
  * @property {number} goal Days in a week, 1 to 7.
  * @property {number} created Milliseconds since 1970.
  * @property {boolean} archived
+ * @property {string | null} [reminder] `09:30`, where the user is.
+ *
+ * @typedef {{ at: number, title: string }} Reminder
  */
 
 export const HABIT = "habit:";
 /** One value for each month of a habit: the days on which it was done. */
 export const DAYS = "days:";
 
+/** What Qne was asked to show: `remind:<habit>:<date>`, a `Reminder`, or `false` while it is not
+ * known whether Qne has it. */
+export const REMIND = "remind:";
+/** Qne shows a notification once, so the next days are planned whenever the module is open. */
+export const AHEAD = 7;
+
 /** @param {string} id
  * @param {string} date */
 export const monthKey = (id, date) => `${DAYS}${id}:${date.slice(0, 7)}`;
 
-/** @param {{ title: string, goal: number }} fields
+/** @param {{ title: string, goal: number, reminder?: string | null }} fields
  * @param {Habit} [before]
  * @returns {Habit} */
-export function makeHabit({ title, goal }, before) {
+export function makeHabit({ title, goal, reminder }, before) {
   return {
     id: before?.id ?? crypto.randomUUID(),
     title: title.trim(),
     goal: Math.min(7, Math.max(1, Math.round(goal) || 7)),
     created: before?.created ?? Date.now(),
     archived: before?.archived ?? false,
+    reminder: (reminder === undefined ? before?.reminder : reminder) || null,
   };
 }
 
@@ -62,6 +72,27 @@ function inWeek(done, monday) {
   let days = 0;
   for (let day = monday; day < monday + 7; day++) if (done.has(uncount(day))) days++;
   return days;
+}
+
+/** The reminders of the next days, by their keys. None on a day on which it is done, or in a week in
+ * which the goal is reached.
+ * @param {Iterable<Habit>} habits
+ * @param {(id: string) => Set<string>} doneDays
+ * @returns {Map<string, Reminder>} */
+export function plan(habits, doneDays, now = new Date()) {
+  const first = count(today(now));
+  const wanted = new Map();
+  for (const { id, title, goal, reminder, archived } of habits) {
+    if (!reminder || archived) continue;
+    const done = doneDays(id);
+    for (let day = first; day < first + AHEAD; day++) {
+      const date = uncount(day);
+      const at = new Date(`${date}T${reminder}`).getTime();
+      if (!(at > now.getTime()) || done.has(date) || inWeek(done, monday(day)) >= goal) continue;
+      wanted.set(`${REMIND}${id}:${date}`, { at, title });
+    }
+  }
+  return wanted;
 }
 
 /** How often it was done in the week of `today`.

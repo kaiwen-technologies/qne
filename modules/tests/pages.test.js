@@ -666,3 +666,44 @@ test("a task has steps", async () => {
   await vi.waitFor(() => expect(alert()).toContain("no room"));
   expect(document.querySelector("[data-control=step]").value).toBe("Unpack");
 });
+
+test("a habit reminds in the next days until it is done, renamed or archived", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 6, 10, 0) });
+  try {
+    const known = () => [...stored.keys()].filter((key) => key.startsWith("remind:")).length;
+    stored.set("remind:x:2027-01-01", { at: 1, title: "seen or not" });
+    stored.set("remind:x:2027-01-08", false); // The module was closed in between.
+    reminders.set("remind:x:2027-01-01", {});
+    reminders.set("remind:x:2027-01-08", {});
+    await import("../habits/ui/main.js");
+    await vi.waitFor(() => expect(known()).toBe(0));
+    expect([...reminders.keys()]).toEqual(["remind:x:2027-01-01"]);
+    reminders.clear();
+
+    type("input.title", "Read");
+    type("[type=time]", "20:00");
+    press("Add");
+    await vi.waitFor(() => expect(known()).toBe(7));
+    await vi.waitFor(() => expect(Object.values(first("remind:"))).toContain("Read"));
+    expect(reminders.size).toBe(7);
+    document.querySelector(".day[aria-current]").click();
+    await vi.waitFor(() => expect(reminders.size).toBe(6));
+    document.querySelector(".day[aria-current]").click();
+    await vi.waitFor(() => expect(reminders.size).toBe(7));
+
+    press("Edit: Read");
+    expect(document.querySelector("li [type=time]").value).toBe("20:00");
+    type("li .title", "Read more");
+    press("Save");
+    await vi.waitFor(() =>
+      expect(new Set([...reminders.values()].map(({ title }) => title))).toEqual(
+        new Set(["Read more"]),
+      ),
+    );
+    press("Archive: Read more");
+    await vi.waitFor(() => expect(reminders.size).toBe(0));
+    await vi.waitFor(() => expect(known()).toBe(0));
+  } finally {
+    vi.useRealTimers();
+  }
+});

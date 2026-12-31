@@ -77,14 +77,6 @@ export function moment({ date, time, done }) {
 /** With their titles they must fit into one call to Qne. */
 export const MOST_STEPS = 50;
 
-/** The title of a notification is shorter than that of a task.
- * @param {string} title */
-export function notice(title) {
-  const letters = [...title];
-  if (letters.length <= 100) return { title };
-  return { title: `${letters.slice(0, 99).join("")}…`, body: title };
-}
-
 /**
  * @param {{ title: string, date?: string | null, time?: string | null, repeat?: Repeat | null }} fields
  * @param {Task} [before]

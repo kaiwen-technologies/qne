@@ -6,6 +6,10 @@ export const TEXTS = {
     /** @param {number} days */
     goals: (days) =>
       days === 7 ? "Every day" : days === 1 ? "Once a week" : `${days} days a week`,
+    reminder: "Reminder",
+    /** @param {string} time */
+    remindsAt: (time) => `reminder at ${time}`,
+    reminderFailed: "The habit is saved, but Qne cannot remind you of it.",
     add: "Add",
     save: "Save",
     cancel: "Cancel",
@@ -45,6 +49,10 @@ export const TEXTS = {
     goal: "Ne sıklıkta",
     /** @param {number} days */
     goals: (days) => (days === 7 ? "Her gün" : `Haftada ${days} gün`),
+    reminder: "Hatırlatma",
+    /** @param {string} time */
+    remindsAt: (time) => `hatırlatma ${time}`,
+    reminderFailed: "Alışkanlık kaydedildi ama Qne onu hatırlatamıyor.",
     add: "Ekle",
     save: "Kaydet",
     cancel: "Vazgeç",
