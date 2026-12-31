@@ -16,7 +16,7 @@ export class Saver {
   /** What must be stored before a value is, by the key of the value.
    * @type {Map<string, string[]>} */
   #needs = new Map();
-  /** What is deleted in the same write as a value, by the key of the value.
+  /** What is deleted in the same write as a copy, by the key of the copy.
    * @type {Map<string, string[]>} */
   #replaced = new Map();
   #running = false;
@@ -25,14 +25,17 @@ export class Saver {
   #hurried = false;
   #storage;
   #onState;
+  #onDropped;
 
   /**
    * @param {typeof qne.storage} storage
    * @param {(state: "saving" | "saved" | { error: unknown, key?: string }) => void} onState
+   * @param {(copy: string) => void} [onDropped] Told of a copy that is too long to be stored.
    */
-  constructor(storage, onState) {
+  constructor(storage, onState, onDropped = () => {}) {
     this.#storage = storage;
     this.#onState = onState;
+    this.#onDropped = onDropped;
   }
 
   /** @param {string} key
@@ -46,10 +49,10 @@ export class Saver {
    * @param {string} key
    * @param {string} copy
    * @param {{}} value Of the copy.
-   * @param {string[]} [replaced] Deleted together with the next write of `key`. */
+   * @param {string[]} [replaced] Deleted in the same write as the copy, which may need the room. */
   copyFirst(key, copy, value, replaced = []) {
     this.#needs.set(key, [...(this.#needs.get(key) ?? []), copy]);
-    this.#replaced.set(key, [...(this.#replaced.get(key) ?? []), ...replaced]);
+    this.#replaced.set(copy, replaced);
     return this.save(copy, value);
   }
 
@@ -62,7 +65,8 @@ export class Saver {
   /** Deletes them for good.
    * @param {string[]} keys */
   remove(keys) {
-    for (const key of keys.flatMap((key) => [...(this.#replaced.get(key) ?? []), key])) {
+    const all = keys.flatMap((key) => [...(this.#needs.get(key) ?? []), key]);
+    for (const key of all.flatMap((key) => [...(this.#replaced.get(key) ?? []), key])) {
       this.#waiting.set(key, undefined);
       this.#needs.delete(key);
       this.#replaced.delete(key);
@@ -111,9 +115,7 @@ export class Saver {
           ),
         );
         for (const [key] of some) {
-          const left = this.#replaced.get(key)?.filter((old) => !replaced.includes(old));
-          if (left?.length) this.#replaced.set(key, left);
-          else this.#replaced.delete(key);
+          this.#replaced.delete(key);
           if (!this.#needs.get(key)?.some((copy) => this.#waiting.has(copy)))
             this.#needs.delete(key);
         }
@@ -128,6 +130,8 @@ export class Saver {
           const isCopy = [...this.#needs.values()].some((copies) => copies.includes(key));
           if (isCopy && /** @type {{ code?: string }} */ (error)?.code === "too-long") {
             this.#waiting.delete(key);
+            this.#replaced.delete(key);
+            this.#onDropped(key);
             continue;
           }
           failed.set(key, value);
@@ -139,7 +143,11 @@ export class Saver {
         }
         if (some.some(([key]) => failed.has(key))) problem = { error, key: some[0]?.[0] };
       }
-      if (this.#next(failed).length && !this.#hurried) {
+      // Between a copy and what names it, nothing should come.
+      const copied = [...this.#needs.values()].some((copies) =>
+        copies.includes(some[0]?.[0] ?? ""),
+      );
+      if (this.#next(failed).length && !this.#hurried && !copied) {
         await new Promise((done) => {
           this.#hurry = () => done(undefined);
           setTimeout(done, PAUSE);

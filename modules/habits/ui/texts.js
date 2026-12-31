@@ -20,6 +20,7 @@ export const TEXTS = {
     archived: "Archived",
     empty: "You have no habits yet.",
     needsTitle: "Write what you want to do.",
+    needsTime: "Write the whole time, or none.",
     oneAtATime: "Save or cancel this one first.",
     /** @param {number} done
      * @param {number} goal */
@@ -63,6 +64,7 @@ export const TEXTS = {
     archived: "Arşiv",
     empty: "Henüz alışkanlığınız yok.",
     needsTitle: "Ne yapmak istediğinizi yazın.",
+    needsTime: "Saati tam yazın ya da boş bırakın.",
     oneAtATime: "Önce bunu kaydedin ya da vazgeçin.",
     /** @param {number} done
      * @param {number} goal */

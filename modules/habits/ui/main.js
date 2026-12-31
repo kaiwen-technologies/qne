@@ -92,8 +92,8 @@ function change(make, message = "") {
 /** Stores what is known of the reminders, in parts that fit into one call.
  * @param {[string, Reminder | false | undefined][]} all */
 async function keep(all) {
-  for (let from = 0; from < all.length; from += 200) {
-    const some = all.slice(from, from + 200);
+  for (let from = 0; from < all.length; from += 100) {
+    const some = all.slice(from, from + 100);
     await qne.storage.write(/** @type {Record<string, any>} */ (Object.fromEntries(some)));
     for (const [key, value] of some) {
       if (value === undefined) stored.delete(key);
@@ -105,42 +105,55 @@ async function keep(all) {
 let reminding = false;
 let remindAgain = false;
 
+/** So many calls at once, and after them one each time: what the user does goes before. */
+const AT_ONCE = 5;
+const PAUSE = 400;
+
 /** Tells Qne what changed in the reminders of the next days. */
 async function remind() {
   remindAgain = true;
   if (reminding || !loaded) return;
   reminding = true;
-  try {
-    while (remindAgain) {
-      remindAgain = false;
+  let calls = 0;
+  while (remindAgain) {
+    remindAgain = false;
+    /** @type {[string, Reminder | undefined][]} */
+    const finished = [];
+    try {
       const wanted = plan(habits(), doneDays);
       const known = [...stored].filter(([key]) => key.startsWith(REMIND));
-      const now = today();
       // Those of earlier days are only forgotten: the user may not have seen them yet.
-      const old = known.filter(([key]) => key.slice(-10) < now).map(([key]) => key);
-      const cancel = known
-        .filter(([key, value]) => {
-          const { at = Number.POSITIVE_INFINITY } = /** @type {Partial<Reminder>} */ (value || {});
-          return !old.includes(key) && !wanted.has(key) && at > Date.now();
-        })
-        .map(([key]) => key);
-      const ask = [...wanted].filter(([key, { at, title }]) => {
+      const [old, present] = [known, known].map((all, index) =>
+        all.filter(([key]) => key.slice(-10) < today() === (index === 0)),
+      );
+      /** @type {[string, Reminder | undefined][]} The next ones first. */
+      const work = [];
+      for (const [key, value] of present ?? []) {
+        const { at = Number.POSITIVE_INFINITY } = /** @type {Partial<Reminder>} */ (value || {});
+        if (!wanted.has(key) && at > Date.now()) work.push([key, undefined]);
+      }
+      for (const [key, one] of [...wanted].sort(([, a], [, b]) => a.at - b.at)) {
         const has = /** @type {Reminder | false | undefined} */ (stored.get(key));
-        return !has || has.at !== at || has.title !== title;
-      });
+        if (!has || has.at !== one.at || has.title !== one.title) work.push([key, one]);
+      }
       // If the module is closed in between, all of these are asked for again.
-      await keep([...cancel, ...ask.map(([key]) => key)].map((key) => [key, false]));
-      for (const key of cancel) await qne.notifications.cancel(key);
-      for (const [key, { at, title }] of ask)
-        await qne.notifications.show({ ...notice(title), at, key });
       await keep([
-        ...ask,
-        ...[...cancel, ...old].map((key) => /** @type {[string, undefined]} */ ([key, undefined])),
+        ...(old ?? []).map(([key]) => /** @type {[string, undefined]} */ ([key, undefined])),
+        ...work.map(([key]) => /** @type {[string, false]} */ ([key, false])),
       ]);
+      for (const [key, one] of work) {
+        if (++calls > AT_ONCE) await new Promise((done) => setTimeout(done, PAUSE));
+        // The user did something meanwhile. It is planned again.
+        if (remindAgain) break;
+        if (one) await qne.notifications.show({ ...notice(one.title), at: one.at, key });
+        else await qne.notifications.cancel(key);
+        finished.push([key, one]);
+      }
+      await keep(finished);
+    } catch {
+      // It is tried again with the next change and at the next start.
+      alert.textContent = t().reminderFailed;
     }
-  } catch {
-    // It is tried again with the next change and at the next start.
-    alert.textContent = t().reminderFailed;
   }
   reminding = false;
 }
@@ -216,6 +229,12 @@ function fields(place, one) {
     if (!title.value.trim()) {
       alert.textContent = t().needsTitle;
       title.focus();
+      return;
+    }
+    // Half a time is none.
+    if (time.validity.badInput) {
+      alert.textContent = t().needsTime;
+      time.focus();
       return;
     }
     busy = true;
