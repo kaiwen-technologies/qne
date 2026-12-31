@@ -391,15 +391,20 @@ test("work ends by itself, also while the module is closed", async () => {
     await vi.waitFor(() => expect(reminders.has("end")).toBe(false));
     press("Continue");
     await vi.waitFor(() => expect(reminders.has("end")).toBe(true));
-    vi.setSystemTime(new Date(2027, 0, 1, 11, 0));
+    say({ language: "tr" });
+    await vi.waitFor(() => expect(reminders.get("end").title).toBe("Çalışma süresi bitti."));
 
     // Opened again, long after the end.
+    vi.clearAllTimers();
+    vi.setSystemTime(new Date(2027, 0, 1, 11, 0));
     vi.resetModules();
     document.body.replaceChildren();
     await import("../focus/ui/main.js");
     await vi.waitFor(() => expect(stored.has("now")).toBe(false));
     expect(first("session:2027-01-01:")).toMatchObject({ what: "Report", minutes: 25 });
     expect(document.querySelector("[role=status]").textContent).toBe("The time to work is over.");
+    // Qne may not have shown it yet.
+    expect(reminders.has("end")).toBe(true);
     press("Start the short break");
     await vi.waitFor(() => expect(stored.get("now")).toMatchObject({ kind: "short", minutes: 5 }));
     press("Stop");
@@ -428,4 +433,44 @@ test("an end that cannot be stored is not tried again every second", async () =>
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("work that is stopped is kept, and nothing tells of its end any more", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 1, 9, 0) });
+  try {
+    await import("../focus/ui/main.js");
+    const field = document.querySelector(".what");
+    field.focus();
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await vi.waitFor(() => expect(document.activeElement.textContent).toBe("Pause"));
+    // The clock is set back, which gives no time back.
+    vi.advanceTimersByTime(10 * 60_000);
+    vi.setSystemTime(new Date(2027, 0, 1, 8, 0));
+    vi.advanceTimersByTime(1000);
+    await vi.waitFor(() => expect(stored.get("now").left).toBeLessThan(16 * 60_000));
+    // The module was ended after it had stored, but before it could cancel.
+    const { cancel } = qne.notifications;
+    qne.notifications.cancel = () => new Promise(() => {});
+    press("Stop");
+    await vi.waitFor(() => expect(stored.has("now")).toBe(false));
+    expect(first("session:").minutes).toBe(10);
+    expect(reminders.has("end")).toBe(true);
+    vi.clearAllTimers();
+    vi.resetModules();
+    document.body.replaceChildren();
+    qne.notifications.cancel = cancel;
+    await import("../focus/ui/main.js");
+    await vi.waitFor(() => expect(reminders.has("end")).toBe(false));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a double click starts work and does not pause it at once", async () => {
+  await import("../focus/ui/main.js");
+  press("Start working");
+  press("Start working");
+  await vi.waitFor(() => expect(stored.has("now")).toBe(true));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(stored.get("now").since).not.toBe(null);
 });

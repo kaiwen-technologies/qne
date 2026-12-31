@@ -29,7 +29,7 @@ export const TEXTS = {
     stopped: "Stopped.",
     lengths: "Lengths in minutes",
     today: "Today",
-    nothing: "You have not worked with it today.",
+    nothing: "No work was recorded today.",
     noName: "Without a name",
     week: "The last seven days",
     remove: "Delete",

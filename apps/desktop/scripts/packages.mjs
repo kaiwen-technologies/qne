@@ -906,7 +906,7 @@ const scenarios = {
 
       await press("Focus");
       const focus = await use(port, FOCUS);
-      await focus.shows("You have not worked with it today.");
+      await focus.shows("No work was recorded today.");
       await focus.run(`document.querySelector("details").open = true;
         const field = document.querySelector("[type=number]"); field.value = "1";
         field.dispatchEvent(new Event("change"));`);

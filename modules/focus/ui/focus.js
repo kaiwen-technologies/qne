@@ -35,7 +35,7 @@ export function begin(kind, minutes, what, at = Date.now()) {
   return { id, kind, what: what.trim(), minutes, begun: at, left: minutes * MINUTE, since: at };
 }
 
-/** Milliseconds until the end. A clock that was set back does not make it longer.
+/** Milliseconds until the end. Never more than were left, even if the clock was set back.
  * @param {Now} now */
 export function left(now, at = Date.now()) {
   if (now.since === null) return now.left;

@@ -71,43 +71,39 @@ const total = el("p", { className: "total" });
 const list = el("ul");
 const weekTitle = el("h2");
 const week = el("ul", { className: "week" });
-document.body.append(
+const parts = [
   el(
-    "main",
-    {},
-    heading,
-    el(
-      "section",
-      { className: "now" },
-      choice,
-      kind,
-      time,
-      what,
-      el("div", { className: "row" }, main, stop),
-      said,
-      alert,
-    ),
-    el(
-      "details",
-      {},
-      lengthsTitle,
-      el(
-        "div",
-        { className: "row" },
-        ...fields.map(({ name, field }) => el("label", {}, name, field)),
-      ),
-    ),
-    el("section", {}, todayTitle, total, list),
-    el("section", {}, weekTitle, week),
+    "section",
+    { className: "now" },
+    choice,
+    kind,
+    time,
+    what,
+    el("div", { className: "row" }, main, stop),
   ),
-);
+  el(
+    "details",
+    {},
+    lengthsTitle,
+    el(
+      "div",
+      { className: "row" },
+      ...fields.map(({ name, field }) => el("label", {}, name, field)),
+    ),
+  ),
+  el("section", {}, todayTitle, total, list),
+  el("section", {}, weekTitle, week),
+];
+for (const part of parts) part.hidden = true;
+document.body.append(el("main", {}, heading, alert, said, ...parts));
 
 /**
  * Stores first, and shows it afterwards: what is on the page is what is kept.
  * @param {() => Record<string, unknown> | undefined} make Looks at the state when it is its turn.
  * @param {() => string} [message]
+ * @param {boolean} [ended] Whether the time is over.
  */
-function change(make, message = () => "") {
+function change(make, message = () => "", ended = false) {
   return inTurn(async () => {
     const changes = loaded ? make() : undefined;
     if (!changes) return false;
@@ -125,7 +121,8 @@ function change(make, message = () => "") {
     }
     said.textContent = text;
     show();
-    if (NOW in changes) await tell();
+    // One that ended by itself is told by Qne, which may still be about to.
+    if (NOW in changes && !ended) await tell();
     return true;
   });
 }
@@ -144,13 +141,19 @@ async function tell() {
   }
 }
 
-function press() {
-  change(() => {
+async function press() {
+  const shown = running();
+  const typing = document.activeElement === what;
+  const changed = await change(() => {
     const now = running();
+    // A second click means the button that was there before.
+    if (now !== shown) return;
     if (!now) return { [NOW]: begin(next, lengths()[next], next === "focus" ? what.value : "") };
     if (!left(now)) return;
     return { [NOW]: now.since === null ? goOn(now) : pause(now) };
   });
+  // The field is hidden now.
+  if (changed && typing) main.focus();
 }
 
 async function end() {
@@ -171,14 +174,21 @@ async function finish() {
   const now = running();
   if (!now || now.since === null || left(now) || Date.now() < notBefore) return;
   notBefore = Date.now() + AGAIN;
-  const had = stop.contains(document.activeElement);
+  const had = document.activeElement === stop;
+  let declined = false;
   const done = await change(
     () => {
-      if (running()?.id !== now.id || left(/** @type {Now} */ (running()))) return;
+      const still = running();
+      if (still?.id !== now.id || left(still)) {
+        declined = true;
+        return;
+      }
       return { ...kept(now), [NOW]: undefined };
     },
     () => t().over[now.kind],
+    true,
   );
+  if (declined) notBefore = 0;
   if (!done) return;
   notBefore = 0;
   const on = today(new Date(now.begun));
@@ -205,6 +215,18 @@ async function remove(key, name) {
   if (await change(() => ({ [key]: undefined }))) heading.focus();
 }
 
+/** Without this a clock that was set back would give the time that has passed once more. */
+let seen = Date.now();
+function followClock() {
+  const before = seen;
+  seen = Date.now();
+  if (seen > before - 2000) return;
+  change(() => {
+    const now = running();
+    return now && now.since !== null ? { [NOW]: goOn(pause(now, before), seen) } : undefined;
+  });
+}
+
 /** Only what moves by itself. */
 function showTime() {
   const now = running();
@@ -216,6 +238,7 @@ function show() {
   document.documentElement.lang = language;
   heading.textContent = texts.title;
   if (!loaded) return;
+  for (const part of parts) part.hidden = false;
   const now = running();
   showTime();
   const paused = now?.since === null;
@@ -258,6 +281,9 @@ function show() {
 
   const hours = new Intl.DateTimeFormat(language, { timeStyle: "short" });
   const all = sessions(day);
+  const focused = list.contains(document.activeElement)
+    ? document.activeElement?.closest("li")?.getAttribute("data-key")
+    : undefined;
   todayTitle.textContent = texts.today;
   total.textContent = all.length ? texts.time(worked(day)) : texts.nothing;
   list.replaceChildren(
@@ -266,7 +292,7 @@ function show() {
       const at = hours.format(session.begun);
       return el(
         "li",
-        { className: "row" },
+        { className: "row", "data-key": key },
         el("span", { className: "muted" }, at),
         el("span", { className: "grow" }, name),
         el("span", {}, texts.time(session.minutes)),
@@ -283,6 +309,10 @@ function show() {
       );
     }),
   );
+  if (focused) {
+    const again = list.querySelector(`[data-key="${CSS.escape(focused)}"] button`);
+    /** @type {HTMLElement} */ (again ?? heading).focus();
+  }
   const days = Array.from({ length: 7 }, (_, ago) => uncount(count(day) - ago));
   const most = Math.max(1, ...days.map(worked));
   const names = new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" });
@@ -309,6 +339,8 @@ qne.onContext((context) => {
   ({ language } = context);
   said.textContent = "";
   show();
+  // Qne keeps the words that it will say.
+  if (loaded && running()) inTurn(tell);
 });
 
 show();
@@ -316,10 +348,11 @@ try {
   for await (const [key, value] of qne.storage.entries()) stored.set(key, value);
   loaded = true;
   show();
-  await finish();
-  // It may have been closed before Qne knew of the end.
-  if (running()) await tell();
+  // It may have been closed before Qne knew of the change.
+  if (!running() || left(/** @type {Now} */ (running()))) await inTurn(tell);
+  else await finish();
   setInterval(() => {
+    followClock();
     if (running()) showTime();
     finish();
     if (day === today()) return;
