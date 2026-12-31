@@ -8,7 +8,7 @@ Last updated: 2026-12-31.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 38, 40, 41 | 39, 42 to 45. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 38, 40, 41 | 39, 42 to 46. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -43,7 +43,7 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 | WP-04 | in progress | [WP-04](WP-04.md). Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. The command palette offers what Qore understands (ADR-0016). Modules cannot offer commands |
 | WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette; every page has the design language of Kaiwen; the licences of others; Qne can go on without its window (ADR-0021) |
 | WP-06 | in progress | [WP-06](WP-06.md). The microphone, the preparation of the sound and one model exist, with plain pages for commands and dictation (ADR-0019, ADR-0020). The user loads the model; without it none of this can be used. Dictation knows spoken signs and the user's own words. A real microphone was never tried |
-| WP-07 | in progress | [WP-07](WP-07.md). First versions of Notes, Tasks, Habits and Journal work as isolated modules with test signatures. Nobody can install them before the root key exists |
+| WP-07 | in progress | [WP-07](WP-07.md). First versions of Notes, Tasks, Habits, Journal, Focus and Goals work as isolated modules with test signatures. Nobody can install them before the root key exists |
 | WP-08 to WP-09 | not started | |
 
 ## Gates
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-goals`, Windows 11, 2026-12-31, no CI: the Rust code of `feat/wp-05-background` with two more modules. `pnpm check` clean; 50 tests of the modules and 10 of `qne-module-cli` passed; `personal` in `packages.mjs` passed with all six modules. Another AI agent reviewed Focus and Goals; its findings are fixed, and the fixes were not reviewed again.
 
 `feat/wp-05-background`, which contains `feat/wp-06-writing`, `feat/wp-07-journal` and `feat/wp-09-licences`, Windows 11, 2026-12-31, no CI:
 
