@@ -1,5 +1,6 @@
 import { ask, el, problem } from "./parts.js";
-import { find, loadNotes, nameOf, newNote, readTags, Saver } from "./store.js";
+import { Saver } from "./saver.js";
+import { find, loadNotes, NOTE, nameOf, newNote, readTags } from "./store.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./store.js").Note} Note */
@@ -74,7 +75,9 @@ const saver = new Saver(qne.storage, (now) => {
   const error = typeof now === "object";
   state.textContent = error ? "" : t()[now];
   // It may be another one than the open one.
-  const name = error && now.note && now.note.id !== open?.id ? `${nameOf(now.note)}: ` : "";
+  const other =
+    error && now.key !== NOTE + open?.id && notes.get(now.key?.slice(NOTE.length) ?? "");
+  const name = other ? `${nameOf(other)}: ` : "";
   alert.textContent = error ? name + problem(now.error, language) : "";
   retry.hidden = !error;
 });
@@ -121,7 +124,7 @@ function edit() {
 /** @param {Note} note */
 function keep(note) {
   notes.set(note.id, note);
-  saver.save(note);
+  saver.save(NOTE + note.id, note);
   update();
 }
 
@@ -150,7 +153,7 @@ function leave(said) {
 /** @param {Note[]} gone */
 function discard(gone) {
   for (const { id } of gone) notes.delete(id);
-  saver.remove(gone.map(({ id }) => id));
+  saver.remove(gone.map(({ id }) => NOTE + id));
   leave(t().deleted);
 }
 

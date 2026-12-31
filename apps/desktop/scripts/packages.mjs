@@ -849,6 +849,7 @@ const scenarios = {
     const NOTES = "official.notes";
     const TASKS = "official.tasks";
     const HABITS = "official.habits";
+    const JOURNAL = "official.journal";
     /** Finds elements in a module as a user does. */
     const use = async (port, id) => {
       const frame = await connect(port, "iframe", `qne-module.${id}.i`);
@@ -871,7 +872,7 @@ const scenarios = {
 
     await run(exe, port, env, async (shell) => {
       const { has, press, act, leave } = drive(shell, port);
-      for (const id of [NOTES, TASKS, HABITS])
+      for (const id of [NOTES, TASKS, HABITS, JOURNAL])
         await act(`Install ${id}`, "status", "was installed");
       await press("Notes");
       const notes = await use(port, NOTES);
@@ -892,6 +893,13 @@ const scenarios = {
       await habits.shows("0 days in a row");
       await habits.run(`document.querySelector(".day[aria-current]").click()`);
       await habits.shows("1 day in a row");
+      await leave();
+
+      await press("Journal");
+      const journal = await use(port, JOURNAL);
+      await journal.shows("Nothing was written on this day.");
+      await journal.run(`button("New entry").click(); type("li textarea", "Bugün güneşli");`);
+      await journal.shows("Saved");
       await leave();
 
       await press("Tasks");
@@ -936,6 +944,14 @@ const scenarios = {
       await leave();
       await press("Habits");
       await (await use(port + 20, HABITS)).shows("1 day in a row");
+      await leave();
+      await press("Journal");
+      const journal = await use(port + 20, JOURNAL);
+      await journal.shows("Template");
+      assert.equal(
+        await journal.run(`return document.querySelector("li textarea").value`),
+        "Bugün güneşli",
+      );
     });
   },
 

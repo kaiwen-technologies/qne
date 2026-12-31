@@ -294,3 +294,45 @@ test("both follow the language", async () => {
   expect(document.querySelector("input.title").placeholder).toBe("Ne yapmanız gerekiyor?");
   expect(document.documentElement.lang).toBe("tr");
 });
+
+test("a day of the journal has several entries, which can be found and brought back", async () => {
+  stored.set("template", "Grateful for: ");
+  await import("../journal/ui/main.js");
+  const marked = () => document.querySelectorAll(".day.written").length;
+  press("New entry");
+  const field = () => document.querySelector("li textarea");
+  expect(field().value).toBe("Grateful for: ");
+  expect([stored.size, marked()]).toEqual([1, 0]); // Nothing was written yet.
+  press("Today");
+  expect(field()).toBeNull();
+
+  press("New entry");
+  type("li textarea", "<img src=x> sunshine");
+  await vi.waitFor(() => expect(first("entry:")).toMatchObject({ mood: null }));
+  expect(marked()).toBe(1);
+  expect(document.querySelector("img")).toBeNull();
+  const mood = document.querySelector("li select");
+  mood.value = "4";
+  mood.dispatchEvent(new Event("change"));
+  await vi.waitFor(() => expect(first("entry:")).toMatchObject({ mood: 4 }));
+  press("New entry");
+  expect(document.querySelectorAll("li textarea")).toHaveLength(2);
+
+  type("[type=search]", "SUNSHINE");
+  expect(document.querySelectorAll(".found")).toHaveLength(1);
+  document.querySelector(".found").click();
+  expect(document.querySelectorAll("li textarea")).toHaveLength(1);
+
+  document.querySelector("li button").click();
+  await vi.waitFor(() => expect(first("entry:")).toBeUndefined());
+  expect(marked()).toBe(0);
+  press("Undo");
+  await vi.waitFor(() => expect(first("entry:")).toMatchObject({ mood: 4 }));
+
+  press("Month after");
+  press("Month after");
+  const day = document.querySelector(".day:not(.other)");
+  day.click();
+  expect(document.body.textContent).toContain("still to come");
+  expect(buttons().map((b) => b.textContent)).not.toContain("New entry");
+});
