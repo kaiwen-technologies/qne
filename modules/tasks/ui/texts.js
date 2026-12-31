@@ -13,6 +13,9 @@ export const TEXTS = {
       monthly: "Every month",
       yearly: "Every year",
     },
+    /** @param {string} title
+     * @param {string} when */
+    take: (title, when) => `Use “${title}” on ${when}`,
     add: "Add",
     save: "Save",
     cancel: "Cancel",
@@ -58,6 +61,9 @@ export const TEXTS = {
       monthly: "Her ay",
       yearly: "Her yıl",
     },
+    /** @param {string} title
+     * @param {string} when */
+    take: (title, when) => `“${title}” için ${when} kullan`,
     add: "Ekle",
     save: "Kaydet",
     cancel: "Vazgeç",

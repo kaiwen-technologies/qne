@@ -985,3 +985,29 @@ test("amounts survive another language, another amount and a time without one", 
     vi.useRealTimers();
   }
 });
+
+test("a day at the end of a new task is offered, and taken only when the user wants", async () => {
+  await import("../tasks/ui/main.js");
+  const offered = () => buttons().find((b) => b.textContent.startsWith("Use “"));
+  type("input.title", "Call <b>Ada</b> 2099-01-05 09:30");
+  expect(offered().textContent).toBe("Use “Call <b>Ada</b>” on Jan 5, 2099 09:30");
+  press("Add"); // Without taking it.
+  await vi.waitFor(() => expect(first("task:")).toMatchObject({ date: null }));
+  expect(first("task:").title).toBe("Call <b>Ada</b> 2099-01-05 09:30");
+  await vi.waitFor(() => expect(offered()).toBeUndefined());
+  stored.clear();
+
+  type("input.title", "Rent 2099-01-05 every month");
+  offered().click();
+  expect(document.querySelector("input.title").value).toBe("Rent");
+  expect(offered()).toBeUndefined();
+  press("Add");
+  await vi.waitFor(() =>
+    expect(first("task:")).toMatchObject({ title: "Rent", date: "2099-01-05", repeat: "monthly" }),
+  );
+  await vi.waitFor(() => expect(document.querySelector("[type=date]").value).toBe(""));
+
+  type("[type=date]", "2099-02-01");
+  type("input.title", "Pay tomorrow");
+  expect(offered()).toBeUndefined(); // The user chose a day.
+});
