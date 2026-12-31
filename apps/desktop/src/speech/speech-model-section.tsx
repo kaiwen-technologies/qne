@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { formatSize } from "../modules/library";
 import type { SpeechModelState } from "./use-speech-model";
@@ -15,8 +15,9 @@ export function SpeechModelSection({ speech }: { speech: SpeechModelState }) {
   const loading = typeof model?.received === "number";
 
   // The button that was pressed may be gone. Whoever has moved on meanwhile stays there.
+  // At once, so that no key press in between is lost.
   const was = useRef({ busy, loading });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const lost = !document.activeElement || document.activeElement === document.body;
     if (lost && loading && !was.current.loading) stop.current?.focus();
     if (lost && !busy && was.current.busy) heading.current?.focus();
