@@ -1,5 +1,5 @@
 import { today } from "./days.js";
-import { el, problem } from "./parts.js";
+import { el, lengthen, problem } from "./parts.js";
 import { Saver } from "./saver.js";
 import {
   ENTRY,
@@ -37,13 +37,19 @@ let fresh;
 let deleted;
 
 const t = () => TEXTS[language];
+/** Making one takes longer than using it.
+ * @type {Map<string, Intl.DateTimeFormat>} */
+const formats = new Map();
 /** Days are written as they are, not as they would be elsewhere.
  * @param {string} date
  * @param {Intl.DateTimeFormatOptions} options */
-const say = (date, options) =>
-  new Intl.DateTimeFormat(language, { ...options, timeZone: "UTC" }).format(
-    new Date(`${date}T00:00Z`),
-  );
+function say(date, options) {
+  const key = language + JSON.stringify(options);
+  const format =
+    formats.get(key) ?? new Intl.DateTimeFormat(language, { ...options, timeZone: "UTC" });
+  formats.set(key, format);
+  return format.format(new Date(`${date}T00:00Z`));
+}
 
 const heading = el("h1");
 const monthName = el("p", { className: "month", "aria-live": "polite" });
@@ -51,12 +57,13 @@ const earlier = el("button", { type: "button", className: "quiet", onclick: () =
 const later = el("button", { type: "button", className: "quiet", onclick: () => turn(1) }, "›");
 const toToday = el("button", { type: "button", onclick: () => go(today()) });
 const calendar = el("table");
-const search = el("input", { type: "search", oninput: showDay });
+const search = el("input", { type: "search", oninput: searchFor });
 const dayName = el("h2", { tabIndex: -1 });
 const write = el("button", { type: "button", className: "primary", onclick: add });
 const status = el("p", { role: "status", className: "muted" });
 const undo = el("button", { type: "button", hidden: true, onclick: bringBack });
 const list = el("ul");
+const further = lengthen(list, showDay);
 const state = el("p", { role: "status", className: "muted grow" });
 const alert = el("p", { role: "alert" });
 const retry = el("button", { type: "button", hidden: true, onclick: () => saver.retry() });
@@ -95,6 +102,7 @@ document.body.append(
       el("div", { className: "row" }, status, undo),
       alert,
       list,
+      el("div", { className: "row" }, further.button),
       el("div", { className: "row" }, state, retry),
     ),
   ),
@@ -129,6 +137,7 @@ function go(date) {
   day = date;
   month = date.slice(0, 7);
   search.value = "";
+  further.reset();
   leaveFresh();
   forget();
   update();
@@ -271,6 +280,11 @@ function showCalendar() {
   }
 }
 
+function searchFor() {
+  further.reset();
+  showDay();
+}
+
 function showDay() {
   const texts = t();
   const query = search.value.trim();
@@ -281,9 +295,11 @@ function showDay() {
     forget();
     const found = find(entries.values(), query);
     status.textContent = found.length ? texts.found(found.length) : texts.nothing;
-    list.replaceChildren(...found.map(foundOne));
+    list.replaceChildren(...found.slice(0, further.limit()).map(foundOne));
+    further.button.hidden = found.length <= further.limit();
     return;
   }
+  further.button.hidden = true;
   const some = ofDay(entries.values(), day);
   const none = day > today() ? texts.ahead : texts.empty;
   status.textContent = loaded && !some.length ? none : "";
@@ -388,6 +404,7 @@ function update() {
   write.textContent = texts.write;
   undo.textContent = texts.undo;
   retry.textContent = texts.retry;
+  further.button.textContent = texts.more;
   templateName.textContent = texts.template;
   templateMeaning.textContent = texts.templateMeaning;
   template.ariaLabel = texts.template;

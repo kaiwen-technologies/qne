@@ -1,6 +1,6 @@
 // What was written on a day, and how it is kept. Nothing here knows about the page.
 import { count, two, uncount, weekday } from "./days.js";
-import { matches } from "./text.js";
+import { finder } from "./text.js";
 
 /**
  * @typedef {object} Entry
@@ -49,11 +49,13 @@ export const ofDay = (entries, date) =>
 /** The last ones first.
  * @param {Iterable<Entry>} entries
  * @param {string} query */
-export const find = (entries, query) =>
-  [...entries]
-    .filter((entry) => matches(query, [entry.text]))
+export function find(entries, query) {
+  const matches = finder(query);
+  return [...entries]
+    .filter((entry) => matches(entry, () => [entry.text]))
     .sort(inOrder)
     .reverse();
+}
 
 /** Whole weeks from Monday, with every day of the month.
  * @param {string} month `2027-01` */

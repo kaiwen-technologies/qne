@@ -1,5 +1,13 @@
 import { expect, test, vi } from "vitest";
-import { find, nameOf, newNote, readTags } from "../notes/ui/store.js";
+import {
+  find,
+  isWorthKeeping,
+  nameOf,
+  newNote,
+  putAway,
+  readTags,
+  VERSIONS,
+} from "../notes/ui/store.js";
 import { Saver } from "../shared/ui/saver.js";
 
 const note = (fields) => ({ ...newNote(), ...fields });
@@ -147,4 +155,27 @@ test("whoever leaves while something is written does not wait for the pause", as
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("an older version is kept every half hour, and before much is deleted", () => {
+  const minutes = (n) => n * 60_000;
+  const one = note({ text: "a".repeat(1000), created: 0, changed: 0 });
+  expect(isWorthKeeping(one, one.text, minutes(29))).toBe(false);
+  expect(isWorthKeeping(one, one.text, minutes(31))).toBe(true);
+  expect(isWorthKeeping(one, "a".repeat(600), minutes(1))).toBe(false);
+  expect(isWorthKeeping(one, "", minutes(1))).toBe(true);
+  const { note: kept, gone } = putAway(one, minutes(31));
+  expect([kept.versions, kept.kept, gone]).toEqual([[0], minutes(31), []]);
+  // Not with each letter after that.
+  expect(isWorthKeeping(kept, one.text, minutes(32))).toBe(false);
+  expect(isWorthKeeping(note({ created: 0 }), "", minutes(90))).toBe(false); // It is empty.
+});
+
+test("only the last versions stay", () => {
+  let one = note({ changed: 0 });
+  for (let i = 1; i < VERSIONS; i++) one = { ...putAway(one).note, changed: i };
+  const { note: full, gone } = putAway({ ...putAway(one).note, changed: 99 });
+  expect(full.versions).toHaveLength(VERSIONS);
+  expect(full.versions.at(-1)).toBe(99);
+  expect(gone).toEqual([0]);
 });

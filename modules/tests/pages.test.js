@@ -31,6 +31,7 @@ beforeEach(() => {
       say = listener;
     },
     storage: {
+      get: async (key) => structuredClone(stored.get(key)),
       set: async (key, value) => change(key, value),
       remove: async (key) => change(key, undefined),
       write: async (changes) => {
@@ -534,4 +535,95 @@ test("progress brings a goal to its end", async () => {
   press("Delete for good: Read");
   press("Delete for good");
   await vi.waitFor(() => expect(stored.size).toBe(0));
+});
+
+const old = { tags: [], pinned: false, created: 1, changed: 1, deleted: null };
+
+test("a note can go back to an older version, and takes its versions with it", async () => {
+  stored.set("note:a", { ...old, id: "a", title: "Plan", text: "a <b>long</b> text" });
+  await import("../notes/ui/main.js");
+  document.querySelector(".note").click();
+  type("#text", "");
+  type("#text", "oops");
+  await vi.waitFor(() => expect(stored.get("note:a").text).toBe("oops"));
+  expect(stored.get("old:a:1")).toEqual({ title: "Plan", text: "a <b>long</b> text", tags: [] });
+  press("Older versions (1)");
+  document.querySelector(".versions button").click();
+  await vi.waitFor(() => expect(document.querySelector("dialog")).not.toBeNull());
+  expect(document.querySelector("dialog p").textContent).toBe("Plan\n\na <b>long</b> text");
+  press("Go back to this");
+  await vi.waitFor(() => expect(stored.get("note:a").text).toBe("a <b>long</b> text"));
+  expect(document.querySelector("#text").value).toBe("a <b>long</b> text");
+  // What was written instead is not lost either.
+  expect(stored.get("note:a").versions).toHaveLength(2);
+  expect(stored.size).toBe(3);
+
+  press("Move to trash");
+  press("Trash");
+  press("Empty the trash");
+  document.querySelector("dialog button:last-child").click();
+  await vi.waitFor(() => expect(stored.size).toBe(0));
+});
+
+test("a template is copied into a new note and stays as it was", async () => {
+  await import("../notes/ui/main.js");
+  press("New note");
+  type("#title", "Meeting");
+  type("#text", "Who:");
+  press("Use as a template");
+  await vi.waitFor(() => expect(first("note:").template).toBe(true));
+  press("New note from this");
+  expect(document.querySelector("#text").value).toBe("Who:");
+  type("#text", "Who: all");
+  await vi.waitFor(() => expect(stored.size).toBe(2));
+  expect([...stored.values()].map(({ text, template }) => [text, template])).toEqual([
+    ["Who:", true],
+    ["Who: all", undefined],
+  ]);
+});
+
+test("of many notes only a part is drawn until more are wanted", async () => {
+  for (let i = 0; i < 250; i++)
+    stored.set(`note:${i}`, { ...old, id: String(i), title: `n${i}`, text: "", changed: i });
+  await import("../notes/ui/main.js");
+  const names = () => [...document.querySelectorAll(".name")].map((name) => name.textContent);
+  expect(names()).toHaveLength(100);
+  press("Show more");
+  expect(names()).toHaveLength(200);
+  expect(document.activeElement.textContent).toContain("n149");
+  press("Show more");
+  expect(names()).toHaveLength(250);
+  expect(buttons().map((b) => b.textContent)).not.toContain("Show more");
+  type("[type=search]", "n24");
+  expect(names()).toHaveLength(11);
+});
+
+test("a task has steps", async () => {
+  await import("../tasks/ui/main.js");
+  type("input.title", "Move");
+  press("Add");
+  await vi.waitFor(() => expect(first("task:")).toBeDefined());
+  const step = (title) => {
+    type("[data-control=step]", title);
+    document.querySelector("[data-control=step]").focus();
+    press("Add step: Move");
+  };
+  step("Pack");
+  await vi.waitFor(() => expect(first("task:").steps).toHaveLength(1));
+  expect(document.activeElement).toBe(document.querySelector("[data-control=step]"));
+  expect(document.activeElement.value).toBe("");
+  step("Drive");
+  await vi.waitFor(() => expect(first("task:").steps).toHaveLength(2));
+  document.querySelector("[data-control='done 0']").click();
+  await vi.waitFor(() => expect(document.querySelector("summary").textContent).toContain("1 of 2"));
+  press("Delete: Pack");
+  press("Delete: Pack"); // A double click deletes one.
+  await vi.waitFor(() => expect(first("task:").steps).toEqual([{ title: "Drive", done: false }]));
+  press("Undo");
+  await vi.waitFor(() => expect(first("task:").steps).toHaveLength(2));
+
+  refuse = "full";
+  step("Unpack");
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  expect(document.querySelector("[data-control=step]").value).toBe("Unpack");
 });

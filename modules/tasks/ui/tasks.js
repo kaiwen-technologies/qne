@@ -2,6 +2,7 @@
 import { count, today, uncount, weekday } from "./days.js";
 
 /** @typedef {"daily" | "weekdays" | "weekly" | "monthly" | "yearly"} Repeat */
+/** @typedef {{ title: string, done: boolean }} Step */
 /**
  * @typedef {object} Task
  * @property {string} id
@@ -12,6 +13,7 @@ import { count, today, uncount, weekday } from "./days.js";
  * @property {number | null} day Of the month on which it repeats, because February may be shorter.
  * @property {number} created Milliseconds since 1970.
  * @property {number | null} done
+ * @property {Step[]} [steps] Older tasks have none.
  */
 /**
  * One time that a repeating task was done. It stays when the task goes on.
@@ -72,6 +74,9 @@ export function moment({ date, time, done }) {
   return Number.isNaN(at) ? null : at;
 }
 
+/** With their titles they must fit into one call to Qne. */
+export const MOST_STEPS = 50;
+
 /** The title of a notification is shorter than that of a task.
  * @param {string} title */
 export function notice(title) {
@@ -98,6 +103,7 @@ export function makeTask({ title, date, time, repeat }, before) {
     day,
     created: before?.created ?? Date.now(),
     done: before?.done ?? null,
+    ...(before?.steps && { steps: before.steps }),
   };
 }
 
@@ -111,7 +117,9 @@ export function complete(task, now = new Date()) {
   const date = nextDate(task, today(now));
   if (!date || !task.date) return { task: { ...task, done: now.getTime() } };
   const done = { task: task.id, title: task.title, date: task.date, done: now.getTime() };
-  return { task: { ...task, date }, done };
+  // The next time all of it is to be done again.
+  const steps = task.steps?.map((step) => ({ ...step, done: false }));
+  return { task: { ...task, date, ...(steps && { steps }) }, done };
 }
 
 /** @param {Done} done */

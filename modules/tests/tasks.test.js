@@ -74,3 +74,13 @@ test("only a task with a day and a time has a moment", () => {
   expect(task({ time: "08:30", repeat: "daily" })).toMatchObject({ time: null, repeat: null });
   expect(today(new Date(2027, 0, 5, 23, 59))).toBe("2027-01-05");
 });
+
+test("the steps of a repeating task are to be done again, and stay when it is changed", () => {
+  const steps = [{ title: "one", done: true }];
+  const weekly = { ...task({ date: "2027-01-04", repeat: "weekly" }), steps };
+  expect(complete(weekly, new Date("2027-01-05T10:00")).task.steps).toEqual([
+    { title: "one", done: false },
+  ]);
+  expect(makeTask({ title: "other" }, weekly).steps).toBe(steps);
+  expect(complete({ ...task({}), steps }).task.steps).toBe(steps);
+});

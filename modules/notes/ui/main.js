@@ -1,9 +1,20 @@
-import { ask, el, problem } from "./parts.js";
+import { ask, el, lengthen, problem } from "./parts.js";
 import { Saver } from "./saver.js";
-import { find, loadNotes, NOTE, nameOf, newNote, readTags } from "./store.js";
+import {
+  find,
+  isWorthKeeping,
+  loadNotes,
+  NOTE,
+  nameOf,
+  newNote,
+  putAway,
+  readTags,
+  versionKey,
+} from "./store.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./store.js").Note} Note */
+/** @typedef {import("./store.js").Version} Version */
 
 /** What fits into one call to Qne, unless it is full of quotation marks. */
 const LONGEST = 50_000;
@@ -20,11 +31,12 @@ let loaded = false;
 const t = () => TEXTS[language];
 
 const heading = el("h1", { tabIndex: -1 });
-const search = el("input", { type: "search", oninput: showList });
-const create = el("button", { type: "button", className: "primary", onclick: write });
+const search = el("input", { type: "search", oninput: searchFor });
+const create = el("button", { type: "button", className: "primary", onclick: () => write() });
 const toTrash = el("button", { type: "button", className: "quiet", onclick: () => go(!trash) });
 const emptyTrash = el("button", { type: "button", onclick: removeAll });
 const list = el("ul");
+const further = lengthen(list, showList);
 const count = el("p", { role: "status", className: "muted" });
 
 const title = el("input", { type: "text", id: "title", maxLength: 200, oninput: edit });
@@ -32,6 +44,10 @@ const text = el("textarea", { id: "text", maxLength: LONGEST, oninput: edit });
 const tags = el("input", { type: "text", id: "tags", maxLength: 500, oninput: edit });
 const tagsLabel = el("label", { htmlFor: "tags", className: "muted" });
 const pin = el("button", { type: "button", className: "quiet", onclick: togglePin });
+const template = el("button", { type: "button", className: "quiet", onclick: toggleTemplate });
+const copy = el("button", { type: "button", onclick: () => write(open) });
+const older = el("button", { type: "button", className: "quiet", onclick: toggleVersions });
+const versions = el("ul", { className: "versions", hidden: true });
 const remove = el("button", { type: "button", className: "quiet", onclick: toggleTrash });
 const forever = el("button", { type: "button", className: "quiet", onclick: removeOne });
 const state = el("p", { role: "status", className: "muted grow" });
@@ -45,7 +61,8 @@ const editor = el(
   text,
   tagsLabel,
   tags,
-  el("div", { className: "row" }, pin, remove, forever),
+  el("div", { className: "row" }, copy, pin, template, older, remove, forever),
+  versions,
 );
 document.body.append(
   el(
@@ -58,6 +75,7 @@ document.body.append(
       search,
       count,
       list,
+      el("div", { className: "row" }, further.button),
       el("div", { className: "row" }, toTrash, emptyTrash),
     ),
     el(
@@ -86,6 +104,7 @@ const saver = new Saver(qne.storage, (now) => {
 function go(toTrash) {
   trash = toTrash;
   search.value = "";
+  further.reset();
   show(undefined);
   heading.focus();
 }
@@ -93,6 +112,7 @@ function go(toTrash) {
 /** @param {Note | undefined} note */
 function show(note) {
   open = note;
+  versions.hidden = true;
   title.value = note?.title ?? "";
   text.value = note?.text ?? "";
   tags.value = note?.tags.join(", ") ?? "";
@@ -101,16 +121,31 @@ function show(note) {
   update();
 }
 
-function write() {
+/** @param {Note} [from] The one of which the new one is a copy. */
+function write(from) {
   if (trash) go(false);
   search.value = "";
+  further.reset();
+  const copied = from && { title: from.title, text: from.text, tags: from.tags };
   // Not kept before something is written.
-  show(newNote());
+  show({ ...newNote(), ...copied });
   title.focus();
+}
+
+/** Keeps the present state of the open note as an older version. */
+function keepVersion() {
+  if (!open || !notes.has(open.id)) return;
+  const { id, title, text, tags, changed } = open;
+  const { note, gone } = putAway(open);
+  // First the version, then the note that names it.
+  saver.save(versionKey(id, changed), { title, text, tags });
+  if (gone.length) saver.remove(gone.map((written) => versionKey(id, written)));
+  open = note;
 }
 
 function edit() {
   if (!open || trash) return;
+  if (isWorthKeeping(open, text.value)) keepVersion();
   open = {
     ...open,
     title: title.value,
@@ -134,6 +169,51 @@ function togglePin() {
   keep(open);
 }
 
+function toggleTemplate() {
+  if (!open) return;
+  open = { ...open, template: !open.template };
+  keep(open);
+}
+
+function toggleVersions() {
+  versions.hidden = !versions.hidden;
+  update();
+}
+
+/** Shows an older version, and brings it back if the user wants.
+ * @param {string} id
+ * @param {number} written */
+async function lookAt(id, written) {
+  /** @type {Version | undefined} */
+  let version;
+  try {
+    version = /** @type {Version | undefined} */ (await qne.storage.get(versionKey(id, written)));
+  } catch {
+    // Said below, like one that is not there.
+  }
+  if (open?.id !== id) return;
+  if (!version) {
+    alert.textContent = t().versionFailed;
+    return;
+  }
+  const agreed = await ask({
+    title: sayWhen(written),
+    meaning: [version.title, version.text].filter(Boolean).join("\n\n"),
+    cancel: t().cancel,
+    confirm: t().bringBack,
+  });
+  if (!agreed || open?.id !== id) return;
+  keepVersion();
+  open = { ...open, ...version, changed: Date.now() };
+  keep(open);
+  show(open);
+  text.focus();
+}
+
+/** @param {number} at */
+const sayWhen = (at) =>
+  new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(at);
+
 function toggleTrash() {
   if (!open) return;
   const said = t()[trash ? "restored" : "removed"];
@@ -153,7 +233,11 @@ function leave(said) {
 /** @param {Note[]} gone */
 function discard(gone) {
   for (const { id } of gone) notes.delete(id);
-  saver.remove(gone.map(({ id }) => NOTE + id));
+  // The versions first: without its note nobody could find one that is left.
+  saver.remove([
+    ...gone.flatMap(({ id, versions = [] }) => versions.map((at) => versionKey(id, at))),
+    ...gone.map(({ id }) => NOTE + id),
+  ]);
   leave(t().deleted);
 }
 
@@ -171,6 +255,11 @@ async function removeAll() {
 const confirm = (meaning) =>
   ask({ title: t().askTitle, meaning, cancel: t().cancel, confirm: t().forever });
 
+function searchFor() {
+  further.reset();
+  showList();
+}
+
 function showList() {
   const texts = t();
   const found = find(notes.values(), { query: search.value, trash });
@@ -179,7 +268,7 @@ function showList() {
   count.textContent = !loaded ? "" : found.length ? texts.count(found.length) : none;
   const focused = document.activeElement?.getAttribute("data-id");
   list.replaceChildren(
-    ...found.map((note) =>
+    ...found.slice(0, further.limit()).map((note) =>
       el(
         "li",
         {},
@@ -201,6 +290,7 @@ function showList() {
             { className: "muted" },
             [
               note.pinned && texts.pinned,
+              note.template && texts.template,
               date.format(note.changed),
               ...note.tags.map((tag) => `#${tag}`),
             ]
@@ -215,6 +305,7 @@ function showList() {
     const again = list.querySelector(`[data-id="${CSS.escape(focused)}"]`);
     /** @type {HTMLElement | null} */ (again)?.focus();
   }
+  further.button.hidden = found.length <= further.limit();
   emptyTrash.hidden = !trash || ![...notes.values()].some((note) => note.deleted);
 }
 
@@ -235,6 +326,28 @@ function update() {
   tagsLabel.textContent = texts.tags;
   pin.textContent = open?.pinned ? texts.unpin : texts.pin;
   pin.hidden = trash;
+  template.textContent = open?.template ? texts.noTemplate : texts.makeTemplate;
+  template.hidden = trash;
+  copy.textContent = texts.copy;
+  copy.hidden = trash || !open?.template;
+  const written = open?.versions ?? [];
+  older.textContent = texts.versions(written.length);
+  older.hidden = trash || !written.length;
+  older.ariaExpanded = String(!versions.hidden);
+  if (!versions.hidden) {
+    versions.replaceChildren(
+      ...written.toReversed().map((at) => {
+        const id = open?.id ?? "";
+        const onclick = () => lookAt(id, at);
+        return el(
+          "li",
+          {},
+          el("button", { type: "button", className: "quiet", onclick }, sayWhen(at)),
+        );
+      }),
+    );
+  }
+  further.button.textContent = texts.more;
   remove.textContent = trash ? texts.restore : texts.remove;
   forever.textContent = texts.forever;
   forever.hidden = !trash;

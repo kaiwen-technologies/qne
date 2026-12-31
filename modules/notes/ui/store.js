@@ -1,5 +1,5 @@
 // The notes, and how they are kept. Nothing here knows about the page.
-import { matches } from "./text.js";
+import { finder } from "./text.js";
 
 /**
  * @typedef {object} Note
@@ -11,9 +11,42 @@ import { matches } from "./text.js";
  * @property {number} created Milliseconds since 1970.
  * @property {number} changed
  * @property {number | null} deleted When it was moved to the trash.
+ * @property {boolean} [template] Other notes begin as copies of it.
+ * @property {number[]} [versions] When its older versions were written, the oldest first.
+ * @property {number} [kept] When the last of them was put away.
+ *
+ * @typedef {Pick<Note, "title" | "text" | "tags">} Version
  */
 
 export const NOTE = "note:";
+/** At most this many older versions of a note stay. */
+export const VERSIONS = 20;
+const HALF_HOUR = 30 * 60_000;
+
+/** @param {string} id
+ * @param {number} written */
+export const versionKey = (id, written) => `old:${id}:${written}`;
+
+/** Whether the note should be put away before it becomes `text`: every half hour in which somebody
+ * writes, and before much of it is gone at once.
+ * @param {Note} note
+ * @param {string} text */
+export function isWorthKeeping(note, text, now = Date.now()) {
+  if (!note.title.trim() && !note.text.trim()) return false;
+  if (now - Math.max(note.kept ?? 0, note.created) > HALF_HOUR) return true;
+  return note.text.length - text.length > Math.max(200, note.text.length / 2);
+}
+
+/** The note with its present state among the older versions, and what no longer has room there.
+ * @param {Note} note
+ * @returns {{ note: Note, gone: number[] }} */
+export function putAway(note, now = Date.now()) {
+  const all = [...(note.versions ?? []).filter((at) => at !== note.changed), note.changed];
+  return {
+    note: { ...note, versions: all.slice(-VERSIONS), kept: now },
+    gone: all.slice(0, -VERSIONS),
+  };
+}
 
 /** @returns {Note} */
 export function newNote(now = Date.now()) {
@@ -47,10 +80,11 @@ export function nameOf({ title, text }) {
  * @param {Iterable<Note>} notes
  * @param {{ query?: string, trash?: boolean }} [what] */
 export function find(notes, { query = "", trash = false } = {}) {
+  const matches = finder(query);
   const found = [...notes].filter(
     (note) =>
       Boolean(note.deleted) === trash &&
-      matches(query, [note.title, note.text, ...note.tags.map((tag) => `#${tag}`)]),
+      matches(note, () => [note.title, note.text, ...note.tags.map((tag) => `#${tag}`)]),
   );
   return found.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.changed - a.changed);
 }
