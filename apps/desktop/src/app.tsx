@@ -256,11 +256,7 @@ export function App({ initial, profile = "open" }: AppProps) {
       )}
       {failure}
       {searching && (
-        <Palette
-          actions={actions()}
-          canSpeak={speech.installed}
-          onClose={() => setSearching(false)}
-        />
+        <Palette actions={actions()} speech={speech} onClose={() => setSearching(false)} />
       )}
     </>
   );

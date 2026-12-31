@@ -17,11 +17,14 @@ export function DictationPage({ speech, onClose }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState("");
+  // Stays afterwards, because it says that the model is there now.
+  const [offered, setOffered] = useState(false);
+  if (speech.model?.installed === false && !offered) setOffered(true);
   /** Where the next words go. */
   const place = useRef({ from: 0, to: 0 });
   /** Where the cursor belongs once the text is there. */
   const cursor = useRef<number>(undefined);
-  const listening = useListening("dictation", (said) => {
+  const listening = useListening("dictation", speech, (said) => {
     field.current?.focus();
     if (!said) return;
     const left = text.slice(0, place.current.from);
@@ -60,7 +63,7 @@ export function DictationPage({ speech, onClose }: Props) {
       <p id={`${id}-meaning`} className="mb-4 text-muted">
         {t("speech.meaning")}
       </p>
-      {!speech.installed && <SpeechModelSection speech={speech} />}
+      {offered && <SpeechModelSection speech={speech} />}
       <label htmlFor={id}>{t("speech.text")}</label>
       <textarea
         ref={field}

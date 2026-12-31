@@ -311,6 +311,7 @@
       "source": "It is loaded from {{host}}. That server learns the internet address of your computer, but nothing about you or your data.",
       "load": "Load ({{size}})",
       "remove": "Remove the speech model",
+      "discard": "Delete what was loaded",
       "done": {
         "load": "Qne can listen now.",
         "remove": "The speech model was removed."

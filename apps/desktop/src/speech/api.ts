@@ -28,6 +28,8 @@ export interface SpeechModel {
   size: number;
   /** Without it nothing can open the microphone. */
   installed: boolean;
+  /** Whether an attempt that ended early left something on the disk. */
+  partial: boolean;
   /** Bytes that are here, while it is being loaded. */
   received: number | null;
 }

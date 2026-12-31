@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicU64, Ordering::Relaxed},
     },
 };
 
@@ -15,6 +15,7 @@ use qne_speech::{BadModel, Model, ModelFiles};
 use reqwest::Url;
 use sha2::{Digest as _, Sha256};
 use tauri::State;
+use tokio_util::sync::CancellationToken;
 
 use crate::{download::Downloads, library::Error, network::Route};
 
@@ -91,9 +92,14 @@ pub struct SpeechModel {
     offer: Offer,
     folder: PathBuf,
     downloads: Downloads,
-    /// Bytes of the files that are complete, while the others are loaded.
-    loading: Mutex<Option<Arc<AtomicU64>>>,
-    stopped: AtomicBool,
+    loading: Mutex<Option<Arc<Loading>>>,
+}
+
+#[derive(Default)]
+struct Loading {
+    /// Bytes of the files that are complete.
+    complete: AtomicU64,
+    cancelled: CancellationToken,
 }
 
 #[derive(serde::Serialize)]
@@ -106,6 +112,8 @@ pub struct Overview {
     /// Bytes on the disk, and to load.
     size: u64,
     installed: bool,
+    /// Whether an attempt that ended early left something on the disk.
+    partial: bool,
     /// Bytes that are here while it is being loaded.
     received: Option<u64>,
 }
@@ -147,7 +155,6 @@ impl SpeechModel {
             folder: directory.join("speech-model"),
             downloads: Downloads::new(route),
             loading: Mutex::default(),
-            stopped: AtomicBool::new(false),
         }
     }
 
@@ -185,15 +192,17 @@ impl SpeechModel {
     }
 
     fn overview(&self) -> Overview {
-        let complete = self.loading().clone();
+        let loading = self.loading().clone();
         let offer = self.offer.clone();
+        let installed = loading.is_none() && self.is_installed();
         Overview {
             size: offer.size(),
             host: offer.url.host_str().unwrap_or_default().to_owned(),
-            installed: complete.is_none() && self.is_installed(),
-            received: complete.map(|complete| {
+            partial: loading.is_none() && !installed && self.folder.exists(),
+            installed,
+            received: loading.map(|loading| {
                 let now = self.downloads.progress();
-                complete.load(Relaxed) + now.map_or(0, |progress| progress.received())
+                loading.complete.load(Relaxed) + now.map_or(0, |progress| progress.received())
             }),
             name: offer.name,
             author: offer.author,
@@ -202,23 +211,24 @@ impl SpeechModel {
     }
 
     async fn load(&self) -> Result<(), Error> {
-        let complete = Arc::new(AtomicU64::new(0));
+        let now = Arc::new(Loading::default());
         {
             let mut loading = self.loading();
             if loading.is_some() {
                 return Err(Error::Failed);
             }
-            self.stopped.store(false, Relaxed);
-            *loading = Some(complete.clone());
+            *loading = Some(now.clone());
         }
         let _done = Done(self);
+        // It covers the checks between two downloads too.
+        let all = self.load_files(&now.complete);
+        (now.cancelled.run_until_cancelled(all).await).unwrap_or(Err(Error::Cancelled))
+    }
+
+    async fn load_files(&self, complete: &AtomicU64) -> Result<(), Error> {
         // The downloads know what they load by the name of a module.
         let id: ModuleId = "kaiwen.speech".parse().map_err(failed)?;
         for file in &self.offer.files {
-            // It may come between two files, when there is no download that it could stop.
-            if self.stopped.load(Relaxed) {
-                return Err(Error::Cancelled);
-            }
             let path = self.path(file);
             if !fs::read(&path).is_ok_and(|bytes| file.is(&bytes)) {
                 let url = self.offer.url.join(&file.name).map_err(failed)?;
@@ -232,8 +242,9 @@ impl SpeechModel {
     }
 
     fn cancel(&self) {
-        self.stopped.store(true, Relaxed);
-        self.downloads.cancel();
+        if let Some(loading) = &*self.loading() {
+            loading.cancelled.cancel();
+        }
     }
 
     fn remove(&self) -> Result<(), Error> {
@@ -252,7 +263,7 @@ impl SpeechModel {
         self.folder.join(&file.sha256)
     }
 
-    fn loading(&self) -> MutexGuard<'_, Option<Arc<AtomicU64>>> {
+    fn loading(&self) -> MutexGuard<'_, Option<Arc<Loading>>> {
         self.loading.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -343,6 +354,7 @@ mod tests {
         assert!(setup.model.overview().installed);
         assert!(setup.model.open().is_ok());
 
+        assert!(!setup.model.overview().partial);
         setup.model.remove().unwrap();
         assert!(!setup.model.is_installed());
         assert!(!setup.root.path().join("speech-model").exists());
@@ -358,10 +370,33 @@ mod tests {
         setup.answer(&wrong);
         assert_eq!(block(setup.model.load()), Err(Error::Rejected));
         assert!(!setup.model.is_installed());
+        assert!(setup.model.overview().partial);
         // The first file is not loaded again.
         CONTENT[1..].iter().for_each(|bytes| setup.answer(bytes));
         assert_eq!(block(setup.model.load()), Ok(()));
         assert!(setup.model.is_installed());
+    }
+
+    #[test]
+    fn stopping_ends_all_of_it_and_the_next_attempt_goes_on() {
+        let setup = setup();
+        setup.answer(CONTENT[0]);
+        // Nobody answers the second request, so only stopping ends it.
+        let (result, ()) = block(async {
+            tokio::join!(setup.model.load(), async {
+                let first = CONTENT[0].len() as u64;
+                while setup.model.overview().received != Some(first) {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                assert_eq!(setup.model.remove(), Err(Error::Failed));
+                setup.model.cancel();
+            })
+        });
+        assert_eq!(result, Err(Error::Cancelled));
+        let now = setup.model.overview();
+        assert!(now.received.is_none() && now.partial && !now.installed);
+        setup.model.remove().unwrap();
+        assert!(!setup.model.overview().partial);
     }
 
     #[test]

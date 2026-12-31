@@ -24,6 +24,7 @@ beforeEach(async () => {
     host: "models.example",
     size: 24_000_000,
     installed: true,
+    partial: false,
     received: null,
   };
   progress = { stage: "listening", seconds: 2, limit: 30, level: 0.25, text: "open" };
@@ -45,7 +46,7 @@ beforeEach(async () => {
       return new Promise<void>((done, failed) => {
         load = { done, failed };
       });
-    if (command === "remove_speech_model") model = { ...model, installed: false };
+    if (command === "remove_speech_model") model = { ...model, installed: false, partial: false };
     if (command === "listening") return progress;
     if (command === "listen")
       return new Promise((said, failed) => {
@@ -87,9 +88,11 @@ test("without a model nothing listens, and dictation offers to load one", async 
   await userEvent.click(button);
   model = { ...model, received: 6_000_000 };
   expect(await screen.findByRole("progressbar")).toHaveAttribute("value", "6000000");
+  // The button that was pressed is gone.
+  expect(screen.getByRole("button", { name: "Stop" })).toHaveFocus();
   await userEvent.click(screen.getByRole("button", { name: "Stop" }));
   expect(count("cancel_speech_model")).toBe(1);
-  model = { ...model, received: null };
+  model = { ...model, received: null, partial: true };
   await act(async () => load.failed("cancelled"));
   expect(await screen.findByText(/^Stopped/)).toHaveAttribute("role", "status");
 
@@ -101,6 +104,27 @@ test("without a model nothing listens, and dictation offers to load one", async 
   model = { ...model, installed: true };
   await act(async () => load.done());
   await screen.findByRole("button", { name: "Start dictating" });
+  expect(screen.getByText("Qne can listen now.")).toHaveAttribute("role", "status");
+});
+
+test("what a stopped attempt left can be deleted", async () => {
+  model = { ...model, installed: false, partial: true };
+  await openDictation();
+  await userEvent.click(screen.getByRole("button", { name: "Delete what was loaded" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Delete what was loaded" })).toBeNull(),
+  );
+  expect(count("remove_speech_model")).toBe(1);
+});
+
+test("a model that turned out to be damaged can be loaded again", async () => {
+  await openDictation();
+  await userEvent.click(await screen.findByRole("button", { name: "Start dictating" }));
+  await screen.findByText("The microphone is on. Qne is listening.");
+  model = { ...model, installed: false };
+  await act(async () => end.failed("failed"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/could not be turned into text/);
+  await screen.findByRole("button", { name: /^Load \(/ });
 });
 
 test("the model can be removed, and then nothing listens any more", async () => {

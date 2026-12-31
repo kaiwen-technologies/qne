@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ListeningPanel } from "../speech/listening-panel";
 import { useListening } from "../speech/use-speech";
+import type { SpeechModelState } from "../speech/use-speech-model";
 import { type Action, search } from "./actions";
 import { useUnderstood } from "./understand";
 
@@ -10,13 +11,12 @@ const LONGEST = 200;
 
 interface Props {
   actions: Action[];
-  /** Whether there is a speech model. */
-  canSpeak: boolean;
+  speech: SpeechModelState;
   onClose: () => void;
 }
 
 /** Finds an action by typing or speaking and runs it. Only mounted while it is open. */
-export function Palette({ actions, canSpeak, onClose }: Props) {
+export function Palette({ actions, speech, onClose }: Props) {
   const { t, i18n } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
@@ -25,7 +25,7 @@ export function Palette({ actions, canSpeak, onClose }: Props) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   // As if it had been typed. Nothing runs until the user picks it.
-  const listening = useListening("command", (text) => {
+  const listening = useListening("command", speech, (text) => {
     // Models end a sentence with a dot, and no command has one.
     if (text) {
       setQuery(text.replace(/[.!?…]+$/, "").slice(0, LONGEST));
@@ -113,7 +113,7 @@ export function Palette({ actions, canSpeak, onClose }: Props) {
           }
         }}
       />
-      {canSpeak && (
+      {speech.installed && (
         <div className="border-border border-b">
           {!listening.active && (
             <button

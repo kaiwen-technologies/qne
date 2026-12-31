@@ -12,19 +12,23 @@ export function SpeechModelSection({ speech }: { speech: SpeechModelState }) {
   const { model, busy, outcome } = speech;
   const heading = useRef<HTMLHeadingElement>(null);
 
+  const stop = useRef<HTMLButtonElement>(null);
+  const loading = typeof model?.received === "number";
+
   // The button that was pressed may be gone. Whoever has moved on meanwhile stays there.
-  const wasBusy = useRef(false);
+  const was = useRef({ busy, loading });
   useEffect(() => {
     const lost = !document.activeElement || document.activeElement === document.body;
-    if (wasBusy.current && !busy && lost) heading.current?.focus();
-    wasBusy.current = busy;
-  }, [busy]);
+    if (lost && loading && !was.current.loading) stop.current?.focus();
+    if (lost && !busy && was.current.busy) heading.current?.focus();
+    was.current = { busy, loading };
+  }, [busy, loading]);
 
   if (!model) return null;
   const size = (bytes: number) => formatSize(bytes, i18n.language);
   const { problem, done } = outcome ?? {};
   const stopped = problem === "cancelled";
-  const { name, author, license, host, installed, received } = model;
+  const { name, author, license, host, installed, partial, received } = model;
   return (
     <section className="grid gap-2 border-border border-b py-3">
       <h2 ref={heading} tabIndex={-1} className="font-medium outline-none">
@@ -41,21 +45,23 @@ export function SpeechModelSection({ speech }: { speech: SpeechModelState }) {
             {t("update.loading", { received: size(received), total: size(model.size) })}
             <progress className="flex-1" value={received} max={model.size} />
           </label>
-          <button type="button" className={BUTTON} onClick={speech.cancel}>
+          <button ref={stop} type="button" className={BUTTON} onClick={speech.cancel}>
             {t("update.stop")}
           </button>
         </div>
       ) : (
-        <button
-          type="button"
-          className={BUTTON}
-          aria-disabled={busy}
-          onClick={installed ? speech.remove : speech.load}
-        >
-          {installed
-            ? t("speech.model.remove")
-            : t("speech.model.load", { size: size(model.size) })}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {!installed && (
+            <button type="button" className={BUTTON} aria-disabled={busy} onClick={speech.load}>
+              {t("speech.model.load", { size: size(model.size) })}
+            </button>
+          )}
+          {(installed || partial) && (
+            <button type="button" className={BUTTON} aria-disabled={busy} onClick={speech.remove}>
+              {t(installed ? "speech.model.remove" : "speech.model.discard")}
+            </button>
+          )}
+        </div>
       )}
       {/* Always there, because a region that appears together with its text may not be read out. */}
       <p role="status">

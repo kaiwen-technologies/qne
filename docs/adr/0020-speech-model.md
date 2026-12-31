@@ -23,8 +23,8 @@ All 743 Turkish and 647 English test recordings of [FLEURS](https://huggingface.
 | What ran it | Turkish, words | Turkish, letters | English, words |
 |---|---|---|---|
 | Qne | 9.1 % | 2.1 % | 27.0 % |
-| `sherpa-onnx`, the runtime of its makers | 9.1 % | 2.1 % | EN_SHERPA |
-| The same model, hearing the whole recording first | 8.2 % | 1.9 % | EN_FULL |
+| `sherpa-onnx`, the runtime of its makers | 9.1 % | 2.1 % | 26.8 % |
+| The same model, hearing the whole recording first | 8.2 % | 1.9 % | 24.2 % |
 
 - One second of sound took 0.05 seconds of work on a free computer and up to 0.17 on a busy one. The model is ready after 0.06 to 0.5 seconds.
 - **English is weak.** Qne says so before anything is loaded. FLEURS has many names and rare words; the makers report 10 % for audio books, which was not checked.

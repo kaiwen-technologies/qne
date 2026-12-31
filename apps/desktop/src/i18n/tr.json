@@ -311,6 +311,7 @@
       "source": "{{host}} adresinden indirilir. Bu sunucu bilgisayarınızın internet adresini öğrenir, sizin ya da verileriniz hakkında bir şey öğrenmez.",
       "load": "İndir ({{size}})",
       "remove": "Konuşma modelini sil",
+      "discard": "İnen kısmı sil",
       "done": {
         "load": "Qne artık dinleyebilir.",
         "remove": "Konuşma modeli silindi."
