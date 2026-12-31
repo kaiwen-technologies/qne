@@ -32,6 +32,9 @@ export const TEXTS = {
     allNotes: "All notes",
     noFolder: "Without a folder",
     newFolder: "New folder",
+    newInside: "New folder in it",
+    inside: "Is in",
+    outermost: "No other folder",
     renameFolder: "Rename folder",
     removeFolder: "Delete folder",
     rename: "Rename",
@@ -41,7 +44,8 @@ export const TEXTS = {
     folderEmpty: "No notes in this folder.",
     /** @param {string} name */
     askFolder: (name) => `Delete the folder “${name}”?`,
-    folderMeaning: "Its notes stay. They are without a folder afterwards.",
+    folderMeaning:
+      "Its notes stay, without a folder. Folders in it stay as well, with their notes.",
     box: "Add a box to tick",
     list: "To tick",
     /** @param {number} done
@@ -110,6 +114,9 @@ export const TEXTS = {
     allNotes: "Bütün notlar",
     noFolder: "Klasörsüz",
     newFolder: "Yeni klasör",
+    newInside: "İçine klasör",
+    inside: "Bulunduğu klasör",
+    outermost: "Hiçbiri",
     renameFolder: "Klasörü adlandır",
     removeFolder: "Klasörü sil",
     rename: "Adlandır",
@@ -119,7 +126,8 @@ export const TEXTS = {
     folderEmpty: "Bu klasörde not yok.",
     /** @param {string} name */
     askFolder: (name) => `“${name}” klasörü silinsin mi?`,
-    folderMeaning: "İçindeki notlar kalır, yalnızca klasörsüz olur.",
+    folderMeaning:
+      "İçindeki notlar kalır, yalnızca klasörsüz olur. İçindeki klasörler de notlarıyla birlikte kalır.",
     box: "Onay kutusu ekle",
     list: "İşaretlenecekler",
     /** @param {number} done

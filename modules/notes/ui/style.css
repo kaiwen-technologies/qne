@@ -19,6 +19,17 @@ main {
   font-size: 1.75rem;
 }
 
+.tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+/* Folders in folders have long names. */
+#place {
+  max-width: 100%;
+}
+
 .side ul {
   flex: 1;
   overflow: auto;
@@ -105,7 +116,7 @@ main {
 
 @media (width < 44rem) {
   main {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     height: auto;
   }
 

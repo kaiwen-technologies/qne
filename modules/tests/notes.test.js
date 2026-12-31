@@ -4,12 +4,14 @@ import {
   boxesIn,
   canBeLinked,
   find,
+  inOrder,
   isWorthKeeping,
   linkingTo,
   links,
   linksIn,
   NOWHERE,
   nameOf,
+  namesake,
   newNote,
   nextBox,
   putAway,
@@ -255,6 +257,39 @@ test("notes are found by folder, and one that is gone counts as none", () => {
   expect(titles("f")).toEqual(["in"]);
   expect(titles(NOWHERE)).toEqual(["lost", "none"]);
   expect(titles("")).toHaveLength(3);
+});
+
+test("a folder counts with those inside it, and they are listed after it", () => {
+  const folders = new Map(
+    [
+      { id: "z", name: "Work 2" },
+      { id: "b", name: "Plans", inside: "a" },
+      { id: "c", name: "Old", inside: "b" },
+      { id: "a", name: "Work" },
+      { id: "l", name: "Lost", inside: "gone" },
+    ].map((one) => [one.id, one]),
+  );
+  expect(inOrder(folders, "en")).toEqual([
+    ["l", "Lost"],
+    ["a", "Work"],
+    ["b", "Work / Plans"],
+    ["c", "Work / Plans / Old"],
+    ["z", "Work 2"],
+  ]);
+  const notes = ["a", "c", "z"].map((folder) => note({ title: folder, folder }));
+  const titles = (folder) => find(notes, { folder, folders }).map(({ title }) => title);
+  expect(titles("a").sort()).toEqual(["a", "c"]);
+  expect(titles("b")).toEqual(["c"]);
+  expect(titles(NOWHERE)).toEqual([]);
+
+  expect(namesake(folders, { id: "x", name: "PLANS", inside: "a" })?.id).toBe("b");
+  expect(namesake(folders, { id: "x", name: "Plans" })).toBeUndefined();
+  expect(namesake(folders, { id: "x", name: "lost", inside: "also gone" })?.id).toBe("l");
+
+  // Two in each other, as in a damaged profile, end nothing.
+  folders.set("a", { id: "a", name: "Work", inside: "c" });
+  expect(inOrder(folders, "en")).toHaveLength(5);
+  expect(titles("a").sort()).toEqual(["a", "c"]);
 });
 
 test("links are found by the name that people write, in both directions", () => {

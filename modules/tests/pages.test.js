@@ -1017,7 +1017,7 @@ test("notes are in folders, which can be renamed and deleted without them", asyn
     expect(document.querySelector("[role=status]").textContent).toContain("Work"),
   );
   expect(stored.size).toBe(3);
-  press("Rename folder");
+  press("Rename");
   answer("Job");
   await vi.waitFor(() => expect(stored.get(`folder:${id}`).name).toBe("Job"));
   expect(document.querySelector(".side select").value).toBe(id);
@@ -1114,6 +1114,52 @@ test("a note is moved between folders, and new ones begin where they belong", as
   document.querySelector("[data-id=a]").click();
   move("");
   await vi.waitFor(() => expect(stored.get("note:a").folder).toBeUndefined());
+});
+
+test("a folder is made in another one, moved out, and outlives it", async () => {
+  stored.set("folder:w", { id: "w", name: "Work" });
+  stored.set("folder:p", { id: "p", name: "Plans" });
+  stored.set("note:a", { ...old, id: "a", title: "Deep", text: "", folder: "p" });
+  await import("../notes/ui/main.js");
+  const choose = (select, to) => {
+    document.querySelector(select).value = to;
+    document.querySelector(select).dispatchEvent(new Event("change"));
+  };
+  const offered = (select) => [...document.querySelector(select).options].map(({ text }) => text);
+  const side = ".side select";
+  choose(side, "p");
+  choose("#outer", "w");
+  await vi.waitFor(() => expect(stored.get("folder:p").inside).toBe("w"));
+  expect(offered("#place")).toEqual(["Without a folder", "Work", "Work / Plans"]);
+  choose(side, "w");
+  expect(document.querySelectorAll(".note")).toHaveLength(1);
+  // It cannot go into what is in it.
+  expect(document.querySelector("#outer").parentElement.hidden).toBe(true);
+
+  press("New folder in it");
+  answer("plans"); // It is there already.
+  await vi.waitFor(() => expect(document.querySelector(side).value).toBe("p"));
+  press("New folder");
+  answer("Plans"); // Not at the top.
+  await vi.waitFor(() => expect(stored.size).toBe(4));
+  const top = document.querySelector(side).value;
+  choose("#outer", "w");
+  expect(document.querySelector("[role=status]").textContent).toContain("Plans");
+  expect(document.querySelector("#outer").value).toBe("");
+  expect(stored.get(`folder:${top}`)).toEqual({ id: top, name: "Plans" });
+
+  choose(side, "p");
+  press("Rename");
+  answer("Ideas");
+  await vi.waitFor(() =>
+    expect(stored.get("folder:p")).toEqual({ id: "p", name: "Ideas", inside: "w" }),
+  );
+  choose(side, "w");
+  press("Delete folder");
+  document.querySelector("dialog button:last-child").click();
+  await vi.waitFor(() => expect(stored.has("folder:w")).toBe(false));
+  expect(offered("#place")).toEqual(["Without a folder", "Ideas", "Plans"]);
+  expect(stored.get("note:a").folder).toBe("p");
 });
 
 test("only a deliberate Enter in the field confirms a dialog", async () => {
