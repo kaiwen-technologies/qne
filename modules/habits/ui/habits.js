@@ -1,5 +1,5 @@
 // What a habit is, and how it goes. Nothing here knows about the page.
-import { count, today, uncount, weekday } from "./days.js";
+import { around, count, monday, today, uncount } from "./days.js";
 
 /**
  * @typedef {object} Habit
@@ -13,7 +13,7 @@ import { count, today, uncount, weekday } from "./days.js";
  * @property {number | null} [amount] How much on one day. Without it a day is only done or not.
  * @property {string} [unit] Of the amount, such as glasses.
  *
- * @typedef {"week" | "month" | "year"} Per
+ * @typedef {import("./days.js").Per} Per
  * @typedef {Pick<Habit, "goal" | "per">} Goal
  * @typedef {{ at: number, title: string }} Reminder
  */
@@ -33,7 +33,6 @@ export const AHEAD = 7;
 
 /** The highest goals. */
 export const MAX = { week: 7, month: 31, year: 366 };
-const DAY = 86_400_000;
 
 /** @param {string} id
  * @param {string} date */
@@ -59,23 +58,6 @@ export function makeHabit({ title, goal, per = "week", amount, unit, reminder },
     unit: much ? (unit ?? before?.unit ?? "").trim() : "",
     reminder: (reminder === undefined ? before?.reminder : reminder) || null,
   };
-}
-
-/** The first day of the week.
- * @param {number} day */
-const monday = (day) => day - weekday(day);
-
-/** The week, month or year of a day: its first day, and the first one after it.
- * @param {Per} per
- * @param {number} day
- * @returns {[number, number]} */
-function around(per, day) {
-  if (per === "week") return [monday(day), monday(day) + 7];
-  const [year = 0, month = 0] = uncount(day).split("-").map(Number);
-  // Months are counted from 0 here, so `month` is the next one.
-  return per === "month"
-    ? [Date.UTC(year, month - 1) / DAY, Date.UTC(year, month) / DAY]
-    : [Date.UTC(year, 0) / DAY, Date.UTC(year + 1, 0) / DAY];
 }
 
 /** @param {Set<string>} done

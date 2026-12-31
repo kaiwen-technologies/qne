@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { daysLeft, inOrder, makeGoal, percent, sum } from "../goals/ui/goals.js";
+import { counted, daysLeft, inARow, inOrder, makeGoal, percent, sum } from "../goals/ui/goals.js";
 import { readNumber } from "../shared/ui/text.js";
 
 test("numbers are read as people write them", () => {
@@ -33,4 +33,25 @@ test("the next goal to end comes first", () => {
   expect(goals[0].unit).toBe("");
   expect(daysLeft("2027-03-01", "2027-02-27")).toBe(2);
   expect(daysLeft("2027-02-26", "2027-02-27")).toBe(-1);
+});
+
+test("a goal can begin again with each week, month or year", () => {
+  const goal = (per, target = 10) => makeGoal({ title: "a", target, unit: "", per, until: "" });
+  const steps = [
+    ["2026-12-27", 4], // A Sunday.
+    ["2026-12-28", 6],
+    ["2027-01-03", 5],
+    ["2027-01-04", 10],
+  ].map(([date, amount]) => ({ date, amount, at: 1 }));
+  expect(counted(steps, goal(null), "2027-01-05")).toBe(25);
+  expect(counted(steps, goal("week"), "2027-01-05")).toBe(10);
+  expect(counted(steps, goal("week"), "2027-01-01")).toBe(11);
+  expect(counted(steps, goal("month"), "2027-01-31")).toBe(15);
+  expect(counted(steps, goal("year"), "2026-01-01")).toBe(10);
+  expect(inARow(steps, goal("week"), "2027-01-05")).toBe(2);
+  expect(inARow(steps, goal("week"), "2027-01-11")).toBe(2); // It can still be reached.
+  expect(inARow(steps, goal("week"), "2027-01-18")).toBe(0);
+  expect(inARow(steps, goal("month"), "2027-01-05")).toBe(2);
+  expect(inARow(steps, goal(null), "2027-01-05")).toBe(0);
+  expect(goal("week", null).per).toBe(null);
 });

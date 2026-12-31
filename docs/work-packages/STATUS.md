@@ -8,7 +8,7 @@ Last updated: 2026-12-31.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 58 | 59. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 59 | 60. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-goal-periods`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. The 98 tests of the modules and `personal` in `packages.mjs` passed; `personal` does not try goals that begin again. These were seen in a browser, also 320 pixels wide. Another AI agent read it and found nothing serious. The tests that it missed were added. What it said of a week that can fall below zero after a correction was left: the page shows what was added.
 
 `feat/wp-07-capture-durations`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. The 96 tests of the modules and `personal` in `packages.mjs` passed. Another AI agent found that "1 saat 15 dk" was read as 15 minutes and that some offers of a day were lost; these and its smaller findings are fixed, and the fixes were not reviewed again.
 
