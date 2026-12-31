@@ -26,10 +26,12 @@ export function el(tag, properties = {}, ...children) {
  * @returns {Promise<boolean>} Whether the user confirmed. */
 function confirmed({ title, cancel, confirm }, content) {
   return new Promise((resolve) => {
-    let agreed = false;
-    const yes = () => {
-      agreed = true;
+    /** Not left to the `close` event, which can come late.
+     * @param {boolean} agreed */
+    const end = (agreed) => {
+      resolve(agreed);
       dialog.close();
+      dialog.remove();
     };
     const dialog = el(
       "dialog",
@@ -39,19 +41,19 @@ function confirmed({ title, cancel, confirm }, content) {
       el(
         "div",
         { className: "row end" },
-        el("button", { type: "button", onclick: () => dialog.close() }, cancel),
-        el("button", { type: "button", onclick: yes }, confirm),
+        el("button", { type: "button", onclick: () => end(false) }, cancel),
+        el("button", { type: "button", onclick: () => end(true) }, confirm),
       ),
     );
     dialog.addEventListener("keydown", (event) => {
       const { target, key, isComposing, repeat } = event;
       if (key !== "Enter" || isComposing || repeat || !(target instanceof HTMLInputElement)) return;
       event.preventDefault();
-      yes();
+      end(true);
     });
     dialog.addEventListener("close", () => {
       dialog.remove();
-      resolve(agreed);
+      resolve(false); // With Escape. After `end` this does nothing.
     });
     document.body.append(dialog);
     dialog.showModal();
