@@ -171,6 +171,19 @@ mod tests {
         assert_eq!(write("saat on iki buçuk"), "Saat on iki buçuk");
         assert_eq!(write("üç buçuk saat"), "Üç buçuk saat");
         assert_eq!(write("it is two point five million"), "It is 2.5 million");
+        assert_eq!(
+            write("sizes two point five three point five"),
+            "Sizes two point five three point five"
+        );
+        assert_eq!(
+            write("it is two point five exclamation point"),
+            "It is 2.5!"
+        );
+        let words = own(&[("buçuk", "Buçuk")]);
+        assert_eq!(
+            write_down("yirmi beş buçuk", &words, ALL),
+            "Yirmi beş Buçuk"
+        );
         // The comma between two things of a list is said the same way.
         assert_eq!(write("yirmi beş virgül otuz iki"), "25, 32");
     }

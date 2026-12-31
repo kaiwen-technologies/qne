@@ -81,6 +81,8 @@ impl Language {
         let mut ended = false;
         while let Some((words, value)) = self.number(&said[length..]) {
             length += words;
+            // "Güzel yüz bir anda soldu", "bin bir zorluk".
+            let other = self.turkish && words == 2 && matches!(value, 101 | 1001);
             if let Some((more, decimals)) = self.decimals(&said[length..], value) {
                 length += more;
                 ended = true; // `decimals` has looked at what follows.
@@ -89,13 +91,11 @@ impl Language {
                 // Beside another number nobody knows which one it belongs to.
                 let alone = words == length - more;
                 written = decimals
-                    .filter(|_| alone && !time && (!self.turkish || words > 1))
+                    .filter(|_| alone && !time && !other && (!self.turkish || words > 1))
                     .map(|decimals| vec![self.digits(value) + &decimals]);
                 break;
             }
             // "Altı yedi yüz" is about 650, and "bir yirmi beş" may be a price or a time.
-            // "Güzel yüz bir anda soldu", "bin bir zorluk".
-            let other = self.turkish && words == 2 && matches!(value, 101 | 1001);
             written = written.filter(|_| words > 1 && !other).map(|mut all| {
                 all.push(self.digits(value));
                 all
@@ -144,10 +144,17 @@ impl Language {
             .map(|digit| digit.to_string())
             .collect();
         let mut length = 1 + digits.len();
-        // "Two point five million", but not "two point five hundred" or "two point five twenty".
+        // "Two point five million", but not "two point five hundred", "two point five twenty" or
+        // "two point five three point five".
         let scaled = self.scales.iter().any(|name| is(said, length, name));
-        let more = !scaled && (self.names(said.get(length)) || self.goes_on(said, length));
-        while more && self.names(said.get(length)) {
+        let part = |at| {
+            self.names(said.get(at))
+                || ["point", "zero", "oh"]
+                    .iter()
+                    .any(|name| is(said, at, name))
+        };
+        let more = !scaled && (part(length) || self.goes_on(said, length));
+        while more && part(length) {
             length += 1;
         }
         (!digits.is_empty()).then(|| (length, (!more).then(|| format!(".{digits}"))))
@@ -364,6 +371,11 @@ mod tests {
             "two point five hundred",
             "two point five twenty five",
             "two point five fifth",
+            "two point five three point five",
+            "two point five point one",
+            "two point five oh",
+            "yüz bir buçuk",
+            "bin bir buçuk",
         ] {
             let expected = (said == "one hundred and").then(|| "100".to_owned());
             assert_eq!(written(said), expected, "{said}");
