@@ -66,6 +66,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
+`feat/wp-07-habit-amounts`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. 74 tests of the modules passed; `personal` in `packages.mjs` passed, now also with an amount. Seen in a browser in light and dark, also 340 px wide.
+
 `feat/wp-06-numbers`, Windows 11, 2026-12-31, no CI at the time of writing: dictation writes numbers of several words in digits. The tests of `qne-dictation` and the 111 of the desktop frontend passed; `pnpm check` and clippy for `qne-dictation` clean. The rules were tested with written sentences only, not with speech. Another AI agent read the change; its six findings, such as "dördüncü" losing its number, are fixed, and the fixes were not reviewed again.
 
 `feat/wp-07-folders`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. `pnpm check` clean; 73 tests of the modules passed; `personal` in `packages.mjs` passed, now also with a folder. Another AI agent reviewed it and found nothing serious; its five findings are fixed, and the fixes were not reviewed again.
