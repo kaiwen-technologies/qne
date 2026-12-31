@@ -220,7 +220,10 @@ function fields(place, task) {
     if (!saved) return;
     if (task) close();
     else {
-      for (const field of [title, date, time, repeat]) field.value = "";
+      // The next one may have been begun meanwhile.
+      if (title.value === written.title) {
+        for (const field of [title, date, time, repeat]) field.value = "";
+      }
       title.focus();
     }
   }
@@ -278,7 +281,9 @@ function row(task) {
       el("input", {
         type: "checkbox",
         onchange: (/** @type {{ currentTarget: HTMLInputElement }} */ { currentTarget }) => {
-          currentTarget.disabled = true;
+          // Not `disabled`, because that would take the focus away.
+          if (currentTarget.ariaDisabled) return;
+          currentTarget.ariaDisabled = "true";
           finish(task.id);
         },
       }),
@@ -296,6 +301,12 @@ function row(task) {
         className: "quiet",
         ariaLabel: `${texts.edit}: ${task.title}`,
         onclick: () => {
+          const open = inside("input.title");
+          if (open) {
+            alert.textContent = texts.oneAtATime;
+            open.focus();
+            return;
+          }
           editing = task.id;
           show();
           inside("input.title")?.focus();

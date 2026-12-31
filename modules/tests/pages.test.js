@@ -474,3 +474,15 @@ test("a double click starts work and does not pause it at once", async () => {
   await new Promise((done) => setTimeout(done, 20));
   expect(stored.get("now").since).not.toBe(null);
 });
+
+test("a task that is being edited is not lost when another is opened", async () => {
+  const task = { date: null, time: null, repeat: null, day: null, created: 1, done: null };
+  for (const id of ["a", "b"]) stored.set(`task:${id}`, { ...task, id, title: id });
+  await import("../tasks/ui/main.js");
+  press("Edit: a");
+  const field = () => document.querySelector("li input.title");
+  field().value = "changed";
+  press("Edit: b");
+  expect(field().value).toBe("changed");
+  expect(alert()).toContain("first");
+});
