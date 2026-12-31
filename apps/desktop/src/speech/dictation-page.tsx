@@ -18,7 +18,7 @@ interface Props {
 
 /** Turns speech into text that the user can correct and copy. Nothing is saved. */
 export function DictationPage({ speech, punctuation, onChange, onClose }: Props) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -36,7 +36,7 @@ export function DictationPage({ speech, punctuation, onChange, onClose }: Props)
     const left = text.slice(0, place.current.from);
     const right = text.slice(place.current.to);
     const gap = (a: string, b: string) =>
-      a && b && !/\s$/.test(a) && !/^[\s.,;:!?…]/.test(b) ? " " : "";
+      a && b && !/\s$/.test(a) && !/^(\s|[.,;:!?…]+(\s|$))/.test(b) ? " " : "";
     const start = left + gap(left, said) + said;
     cursor.current = start.length;
     setText(start + gap(said, right) + right);
@@ -44,8 +44,6 @@ export function DictationPage({ speech, punctuation, onChange, onClose }: Props)
   const write = (heard: string) =>
     writeDown(heard, {
       punctuation: punctuation === "spoken",
-      // Somebody who reads Qne in English may still speak Turkish.
-      turkish: i18n.resolvedLanguage === "tr" || /[çğışöü]/.test(heard),
       begins: /(^|[.!?…\n])\s*$/.test(text.slice(0, place.current.from)),
     });
   const listening = useListening("dictation", speech, insert, write);
