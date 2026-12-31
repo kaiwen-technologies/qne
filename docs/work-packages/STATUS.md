@@ -8,7 +8,7 @@ Last updated: 2026-12-31.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 55 | 56. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 56 | 57. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
