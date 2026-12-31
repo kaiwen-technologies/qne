@@ -35,6 +35,8 @@ beforeEach(() => {
       remove: async (key) => change(key, undefined),
       write: async (changes) => {
         await undefined;
+        const { length } = JSON.stringify(Object.entries(changes));
+        if (length > 60_000) throw Object.assign(new Error(), { code: "too-long" });
         for (const [key, value] of Object.entries(changes)) change(key, value);
       },
       async *entries(prefix = "") {
@@ -520,6 +522,13 @@ test("progress brings a goal to its end", async () => {
   await vi.waitFor(() =>
     expect(document.querySelector("[role=status]").textContent).toBe("Reached: Read"),
   );
+  // More than fit into one call.
+  const id = first("goal:").id;
+  for (let i = 0; i < 1200; i++)
+    stored.set(`step:${id}:${crypto.randomUUID()}`, { amount: 1, date: "2027-01-01", at: i });
+  vi.resetModules();
+  document.body.replaceChildren();
+  await import("../goals/ui/main.js");
   press("Finish: Read");
   await vi.waitFor(() => expect(first("goal:").done).toBeGreaterThan(0));
   press("Delete for good: Read");

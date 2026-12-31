@@ -1,5 +1,15 @@
 import { today } from "./days.js";
-import { daysLeft, GOAL, inOrder, makeGoal, percent, readNumber, STEP, sum } from "./goals.js";
+import {
+  daysLeft,
+  GOAL,
+  inOrder,
+  MANY,
+  makeGoal,
+  percent,
+  readNumber,
+  STEP,
+  sum,
+} from "./goals.js";
 import { ask, el, problem, turns } from "./parts.js";
 import { TEXTS } from "./texts.js";
 
@@ -105,11 +115,13 @@ async function remove(one) {
   const texts = t();
   const { askTitle, cancel, remove: confirm } = texts;
   if (!(await ask({ title: askTitle, meaning: texts.ask(one.title), cancel, confirm }))) return;
+  // The goal itself comes last, so that the user can go on if it stops in between.
+  while (steps(one.id).length) {
+    const some = steps(one.id).slice(0, MANY);
+    if (!(await change(() => Object.fromEntries(some.map(([key]) => [key, undefined]))))) return;
+  }
   const gone = await change(
-    () =>
-      Object.fromEntries(
-        [GOAL + one.id, ...steps(one.id).map(([key]) => key)].map((key) => [key, undefined]),
-      ),
+    () => ({ [GOAL + one.id]: undefined }),
     () => t().removed(one.title),
   );
   if (gone) heading.focus();
@@ -121,7 +133,7 @@ const busy = new Set();
 /** @param {string} id
  * @param {HTMLInputElement} field */
 async function note(id, field) {
-  const amount = readNumber(field.value);
+  const amount = readNumber(field.value, language);
   if (!amount) {
     alert.textContent = t().needsAmount;
     field.focus();
@@ -146,7 +158,9 @@ async function note(id, field) {
     },
   ).then((stored) => {
     // What could not be stored stays in the field.
-    if (!stored && !amounts.has(id)) amounts.set(id, text);
+    if (stored || amounts.has(id)) return;
+    amounts.set(id, text);
+    show();
   });
   busy.delete(id);
 }
@@ -181,8 +195,9 @@ function fields(place, one) {
     const field = [title, target, unit, until][index] ?? title;
     return { text, field, name: el("span") };
   });
-  const ok = el("button", { type: "button", className: "primary", onclick: save });
+  const ok = el("button", { type: "button", className: "primary", onclick: once(save) });
   const cancel = el("button", { type: "button", className: "quiet", onclick: leave });
+  const values = () => names.map(({ field }) => field.value);
   let saving = false;
 
   /** @param {"needsTitle" | "needsNumber" | "needsDate"} why
@@ -194,11 +209,13 @@ function fields(place, one) {
 
   async function save() {
     if (saving) return;
-    const number = target.value.trim() ? readNumber(target.value) : null;
+    const number = target.value.trim() ? readNumber(target.value, language) : null;
     if (!title.value.trim()) return refuse("needsTitle", title);
     if (target.value.trim() && !(number && number > 0)) return refuse("needsNumber", target);
     if (until.validity.badInput) return refuse("needsDate", until);
     saving = true;
+    // What is typed from now on is not in it.
+    const before = JSON.stringify(values());
     const texts = { title: title.value, target: number, unit: unit.value, until: until.value };
     const saved = await change(() => {
       const made = makeGoal(texts, one && goal(one.id));
@@ -207,7 +224,7 @@ function fields(place, one) {
     saving = false;
     // What could not be stored stays in the fields.
     if (!saved) return;
-    if (one) return leave();
+    if (one) return JSON.stringify(values()) === before ? leave() : undefined;
     // The next one may have been begun meanwhile.
     if (title.value === texts.title) for (const { field } of names) field.value = "";
     title.focus();
@@ -245,12 +262,23 @@ function fields(place, one) {
   return translate;
 }
 
+/** The second click of a double click may be on what came there after the first.
+ * @param {() => void} act
+ * @returns {(event: MouseEvent) => void} */
+const once = (act) => (event) => {
+  if (event.detail <= 1) act();
+};
+
 /** A button that names the goal as well, for those who only hear it.
  * @param {string} text
  * @param {string} name
  * @param {() => void} onclick */
 const button = (text, name, onclick, className = "quiet") =>
-  el("button", { type: "button", className, ariaLabel: `${text}: ${name}`, onclick }, text);
+  el(
+    "button",
+    { type: "button", className, ariaLabel: `${text}: ${name}`, onclick: once(onclick) },
+    text,
+  );
 
 /** @param {Goal} one */
 function row(one) {
@@ -303,7 +331,9 @@ function row(one) {
               "li",
               { className: "row" },
               el("span", { className: "grow" }, what),
-              button(texts.takeBack, what, () => change(() => ({ [key]: undefined }))),
+              button(texts.takeBack, `${one.title}, ${what}`, () =>
+                change(() => ({ [key]: undefined })),
+              ),
             );
           }),
         ),
@@ -342,13 +372,14 @@ function edit(id) {
 function focused() {
   const active = /** @type {HTMLElement | null} */ (document.activeElement);
   const item = active?.closest("li[data-id]");
-  if (!active || !item || !list.contains(item)) return;
+  const place = [list, finishedList].find((some) => some.contains(active));
+  if (!active || !item || !place) return;
   const controls = "button, input, summary";
   const index = [...item.querySelectorAll(controls)].indexOf(active);
   return () => {
     if (active.isConnected) return active.focus();
     const id = CSS.escape(item.getAttribute("data-id") ?? "");
-    const again = list.querySelector(`[data-id="${id}"]`)?.querySelectorAll(controls)[index];
+    const again = place.querySelector(`[data-id="${id}"]`)?.querySelectorAll(controls)[index];
     /** @type {HTMLElement} */ (again ?? heading).focus();
   };
 }
@@ -376,7 +407,7 @@ function show() {
     ...past.map((one) =>
       el(
         "li",
-        { className: "row" },
+        { className: "row", "data-id": one.id },
         el(
           "span",
           { className: "grow" },

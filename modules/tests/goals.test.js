@@ -2,9 +2,14 @@ import { expect, test } from "vitest";
 import { daysLeft, inOrder, makeGoal, percent, readNumber, sum } from "../goals/ui/goals.js";
 
 test("numbers are read as people write them", () => {
-  expect(["12", " 2,5 ", "2.5", "-3", "1.239"].map(readNumber)).toEqual([12, 2.5, 2.5, -3, 1.24]);
+  const read = (texts, language) => texts.map((text) => readNumber(text, language));
+  expect(read(["12", " 2,5 ", "2.5", "-3", "1.239"], "en")).toEqual([12, 2.5, 2.5, -3, 1.24]);
+  expect(read(["1,000", "1,000.5", "1.000"], "en")).toEqual([1000, 1000.5, 1]);
+  expect(read(["1.000", "50.000,25", "1.000.000", "1,5"], "tr")).toEqual([
+    ...[1000, 50_000.25, 1_000_000, 1.5],
+  ]);
   for (const text of ["", "abc", "1.000,5", "1e9", "Infinity", "99999999999"])
-    expect(readNumber(text)).toBe(null);
+    expect(readNumber(text, "en")).toBe(null);
 });
 
 test("progress is added without the errors of binary numbers", () => {
