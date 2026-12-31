@@ -81,7 +81,9 @@ impl Language {
         while let Some((words, value)) = self.number(&said[length..]) {
             length += words;
             // "Altı yedi yüz" is about 650, and "bir yirmi beş" may be a price or a time.
-            written = written.filter(|_| words > 1).map(|mut all| {
+            // "Güzel yüz bir anda soldu", "bin bir zorluk".
+            let other = self.turkish && words == 2 && matches!(value, 101 | 1001);
+            written = written.filter(|_| words > 1 && !other).map(|mut all| {
                 all.push(self.digits(value));
                 all
             });
@@ -89,9 +91,21 @@ impl Language {
         if length == 0 {
             return None;
         }
+        // The "iki" of a colon is no part of a number.
+        const COLON: [&str; 4] = ["iki", "nokta", "üst", "üste"];
+        if let Some(at) = (0..length).find(|at| said[*at..].iter().take(4).eq(COLON)) {
+            return self.run(&said[..at]);
+        }
         // "Yirmi beşte" goes on with a number that has an ending.
         if self.goes_on(said, length) {
             written = None;
+            // "Fifteen hundred and fifty five" stays as a whole.
+            while self.names(said.get(length))
+                || (self.and.is_some_and(|and| is(said, length, and))
+                    && self.names(said.get(length + 1)))
+            {
+                length += 1;
+            }
         }
         let written = written.map(|all| all.join(" "));
         Some(Run { length, written })
@@ -112,8 +126,11 @@ impl Language {
             }
             scale /= 1000;
         }
-        if let Some((words, rest)) = self.below_thousand(&said[length..]) {
-            length += words;
+        let and = usize::from(length > 0 && self.and.is_some_and(|and| is(said, length, and)));
+        if let Some((words, rest)) = self.below_thousand(&said[length + and..])
+            && (and == 0 || rest < 100)
+        {
+            length += and + words;
             value += rest;
         }
         (length > 0).then_some((length, value))
@@ -146,6 +163,14 @@ impl Language {
         (length > 0).then(|| (length, ten.unwrap_or(0) * 10 + one.unwrap_or(0)))
     }
 
+    /// Whether the word is part of a number.
+    fn names(&self, word: Option<&String>) -> bool {
+        let mut names = (self.ones.iter().chain(self.teens).chain(self.tens))
+            .chain(&self.scales)
+            .chain([&self.hundred]);
+        names.any(|name| word.is_some_and(|word| word == name))
+    }
+
     /// Whether the word after the first `length` ones is a number with an ending that would have
     /// belonged to them.
     fn goes_on(&self, said: &[String], length: usize) -> bool {
@@ -168,6 +193,8 @@ impl Language {
         let names = (self.ones.iter().chain(self.tens))
             .chain(&self.scales)
             .chain([&self.hundred]);
+        // "Dört" is "dörd" before a vowel.
+        let next = next.replacen("dörd", "dört", 1);
         let mut stems = names.filter(|name| next.starts_with(**name));
         stems.any(|stem| {
             let mut all = said[..length].to_vec();
@@ -224,7 +251,8 @@ mod tests {
             ("yirmi beş", "25"),
             ("on iki", "12"),
             ("yüz elli", "150"),
-            ("yüz bir", "101"),
+            ("iki yüz bir", "201"),
+            ("on iki nokta", "12"),
             ("üç yüz", "300"),
             ("bin dokuz yüz yirmi üç", "1923"),
             ("iki bin yirmi altı yılında", "2026"),
@@ -237,6 +265,9 @@ mod tests {
             ("two hundred and six", "206"),
             ("two thousand twenty six", "2026"),
             ("fifteen thousand", "15,000"),
+            ("two thousand and twenty six", "2026"),
+            ("one thousand and five", "1005"),
+            ("two thousand and two hundred", "2000"),
             ("twenty five with", "25"),
         ] {
             assert_eq!(written(said).as_deref(), Some(digits), "{said}");
@@ -258,6 +289,11 @@ mod tests {
             "yirmi otuz",
             "yirmi beşte",
             "yirmi beşinci",
+            "iki bin yirmi dördüncü",
+            "iki bin yirmi dörde kadar",
+            "yüz bir anda",
+            "bin bir gece",
+            "on iki nokta üst üste",
             "iki bin yirmi beşte",
             "iki yüz binlerce",
             "one hundred and",
@@ -274,7 +310,7 @@ mod tests {
         }
     }
 
-    /// Every number up to a million can be said and is understood.
+    /// Every number up to 3000, and every seventh up to a million.
     #[test]
     fn all_numbers_come_back() {
         let small = |n: u64, first: bool| {

@@ -195,6 +195,15 @@ mod tests {
         assert_eq!(write("bir yirmi beş oldu"), "Bir yirmi beş oldu");
         assert_eq!(write("yirmi iki nokta elma üç nokta"), "22. Elma…");
         assert_eq!(write("liste iki nokta elma"), "Liste: elma");
+        assert_eq!(write("on iki nokta üst üste elma"), "On: elma");
+        assert_eq!(
+            write("yirmi iki nokta üst üste yüz elli dördüncü"),
+            "Yirmi: yüz elli dördüncü"
+        );
+        assert_eq!(
+            write("fifteen hundred and fifty five people"),
+            "Fifteen hundred and fifty five people"
+        );
         let words = own(&[("kırk beş", "KırkBeş")]);
         assert_eq!(
             write_down("kırk beş yüz kırk beş", &words, ALL),
