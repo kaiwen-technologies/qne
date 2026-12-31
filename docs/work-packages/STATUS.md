@@ -66,7 +66,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
-`feat/wp-07-habit-days`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. 91 tests of the modules passed. `personal` in `packages.mjs` failed in two runs; the one that was read had asked a page for its text before it had a body. It waits now, tries a goal for a month and an earlier day as well, and passed three times in a row. Not reviewed by another agent.
+`feat/wp-07-habit-days`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. 92 tests of the modules passed. `personal` in `packages.mjs` failed in two runs; the one that was read had asked a page for its text before it had a body. It waits now, tries a goal for a month and an earlier day as well, and passed three times in a row. Another AI agent found that `+1` beside earlier days counted for today; that and its smaller findings are fixed, and the fixes were not reviewed again.
 
 `feat/wp-07-habit-months`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. 90 tests of the modules passed; `personal` in `packages.mjs` passed, but does not try goals for a month or a year. These were seen in a browser, also 320 pixels wide. Another AI agent read it and found only that a goal of 31 looked unreached in a short month, and missing tests; both are fixed, and the fixes were not reviewed again.
 

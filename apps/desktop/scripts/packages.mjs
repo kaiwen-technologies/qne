@@ -933,7 +933,9 @@ const scenarios = {
         document.querySelector("li:last-child [data-date]").click();`);
       await until("an earlier day is marked", () =>
         habits.run(
-          `return !!document.querySelector("li:last-child [data-date][aria-pressed=true]")`,
+          `const [first] = document.querySelectorAll("li:last-child [data-date]");
+          return first.ariaPressed === "true" &&
+            Date.now() - Date.parse(first.dataset.date) > 11 * 86_400_000;`,
         ),
       );
       await leave();

@@ -303,6 +303,7 @@ async function archive(id, away) {
   const one = habit(id);
   if (!one) return;
   const message = away ? t().nowArchived(one.title) : "";
+  back.delete(id);
   const moved = await change(() => {
     const now = habit(id);
     return now && { [HABIT + id]: { ...now, archived: away } };
@@ -549,7 +550,7 @@ function row(one) {
               "aria-haspopup": "dialog",
               onclick: () => askAmount(one, date, name),
             },
-            much ? `${text} ${written(much)}` : text,
+            much ? `${text}${ago ? ":" : ""} ${written(much)}` : text,
           );
         }
         return el(
@@ -569,7 +570,9 @@ function row(one) {
           text,
         );
       }),
+      // It counts for today, which is not among earlier days.
       Boolean(amount) &&
+        !ago &&
         button(texts.oneMore(unit), one, { onclick: () => enter(one.id, day, (now) => now + 1) }),
       button(texts.earlier, one, {
         className: "quiet earlier",
@@ -602,7 +605,7 @@ function leaf(id, weeks) {
     .map((button) => new Date(button.getAttribute("data-date") ?? ""));
   if (!first || !last) return;
   const range = new Intl.DateTimeFormat(language, { dateStyle: "long", timeZone: "UTC" });
-  said.textContent = range.formatRange(first, last);
+  said.textContent = `${habit(id)?.title}: ${range.formatRange(first, last)}`;
 }
 
 /** Finds the focus of a list again in the next one. */
@@ -667,6 +670,9 @@ qne.onContext((context) => {
 setInterval(() => {
   if (day === today()) return;
   day = today();
+  // The days that are shown are others now.
+  back.clear();
+  said.textContent = "";
   show();
   remind();
 }, 30_000);

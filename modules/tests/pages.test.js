@@ -332,16 +332,57 @@ test("an earlier day of a habit can be marked", async () => {
     expect(dates("a")).toHaveLength(7);
     expect([dates("a")[0], dates("a")[6]]).toEqual(["2026-12-24", "2026-12-30"]);
     expect(dates("b")[0]).toBe("2026-12-31");
-    expect(document.querySelector("[role=status]").textContent).toMatch(/December 24.*30, 2026/);
+    expect(document.querySelector("[role=status]").textContent).toMatch(
+      /^Run: December 24.*30, 2026/,
+    );
     document.querySelector("[data-date='2026-12-25']").click();
     await vi.waitFor(() => expect(stored.get("days:a:2026-12")).toEqual(["2026-12-25"]));
     expect(dates("a")[0]).toBe("2026-12-24"); // It stays there.
+    expect(document.querySelector("[data-date='2026-12-25']").ariaPressed).toBe("true");
+    press("Earlier days: Run");
+    expect(dates("a")[0]).toBe("2026-12-17");
+    press("Later days: Run");
+    expect(dates("a")[0]).toBe("2026-12-24");
     buttons()
       .find((b) => b.ariaLabel === "Later days: Run")
       .focus();
     press("Later days: Run");
     expect(dates("a")[6]).toBe("2027-01-06");
     expect(document.activeElement.ariaLabel).toBe("Earlier days: Run");
+    // A restored one begins with the last days again.
+    press("Earlier days: Run");
+    press("Archive: Run");
+    await vi.waitFor(() => expect(stored.get("habit:a").archived).toBe(true));
+    press("Restore: Run");
+    await vi.waitFor(() => expect(dates("a")[6]).toBe("2027-01-06"));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an amount on an earlier day changes only that day", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 6, 10, 0) });
+  try {
+    const water = { id: "a", title: "Water", goal: 7, created: 1, amount: 2, unit: "glasses" };
+    stored.set("habit:a", { ...water, archived: false });
+    await import("../habits/ui/main.js");
+    const more = () => buttons().some((b) => b.ariaLabel === "+1 glasses: Water");
+    expect(more()).toBe(true);
+    press("Earlier days: Water");
+    expect(more()).toBe(false);
+    const day = () => document.querySelector("[data-date='2026-12-24']");
+    day().click();
+    type("dialog input", "2");
+    [...document.querySelectorAll("dialog button")].at(-1).click();
+    await vi.waitFor(() => expect(stored.get("much:a:2026-12")).toEqual({ "2026-12-24": 2 }));
+    expect(stored.get("days:a:2026-12")).toEqual(["2026-12-24"]);
+    expect([...stored.keys()].some((key) => key.endsWith("2027-01"))).toBe(false);
+    expect(day().textContent).toMatch(/: 2$/);
+
+    vi.setSystemTime(new Date(2027, 0, 7, 0, 1));
+    vi.advanceTimersByTime(30_000);
+    expect(document.querySelector("[aria-current]").dataset.date).toBe("2027-01-07");
+    expect(document.querySelector("[role=status]").textContent).toBe("");
   } finally {
     vi.useRealTimers();
   }
