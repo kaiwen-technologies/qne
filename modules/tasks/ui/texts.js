@@ -20,7 +20,7 @@ export const TEXTS = {
     together: (time, all) => `${all ? "about" : "at least"} ${time}`,
     /** @param {string} title
      * @param {string} when */
-    take: (title, when) => `Use “${title}” on ${when}`,
+    take: (title, when) => `Use “${title}”: ${when}`,
     add: "Add",
     save: "Save",
     cancel: "Cancel",

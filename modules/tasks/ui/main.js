@@ -437,9 +437,14 @@ function fields(place, task) {
   let offered;
   let busy = false;
 
-  /** What the end of the title of a new task means, while no day is chosen. */
-  const found = () =>
-    task || date.value || time.value || repeat.value ? undefined : capture(title.value);
+  /** What the end of the title of a new task means, while no day is chosen. A duration that is chosen
+   * already is kept. */
+  function found() {
+    if (task || date.value || time.value || repeat.value) return;
+    const some = capture(title.value);
+    if (!minutes.value) return some;
+    return some?.date ? { ...some, minutes: Number(minutes.value) } : undefined;
+  }
 
   function suggest() {
     const some = found();
@@ -447,7 +452,11 @@ function fields(place, task) {
     suggestion.hidden = !some;
     if (!some) return;
     const texts = t();
-    const about = [when(some), some.repeat && texts.repeats[some.repeat]].filter(Boolean);
+    const about = [
+      when(some),
+      some.repeat && texts.repeats[some.repeat],
+      some.minutes && long(some.minutes),
+    ].filter(Boolean);
     suggestion.textContent = texts.take(some.title, about.join(", "));
   }
 
@@ -459,6 +468,7 @@ function fields(place, task) {
     date.value = some.date;
     time.value = some.time;
     repeat.value = some.repeat;
+    minutes.value = String(some.minutes || "");
     suggest();
     title.focus();
   }
@@ -506,7 +516,8 @@ function fields(place, task) {
   }
 
   place.replaceChildren(title, date, time, repeat, minutes, ok, ...(task ? [cancel] : [offer]));
-  for (const field of [title, date, time, repeat]) field.addEventListener("input", suggest);
+  for (const field of [title, date, time, repeat, minutes])
+    field.addEventListener("input", suggest);
   // A frame in a sandbox has no forms, so Enter is ours.
   for (const field of [title, date, time]) {
     field.addEventListener("keydown", (event) => {

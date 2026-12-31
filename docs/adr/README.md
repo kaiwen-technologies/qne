@@ -27,3 +27,4 @@ Status: **Proposed** (needs evidence or approval), **Accepted** (reversible engi
 | [0019](0019-speech.md) | Microphone and speech without a model | Accepted |
 | [0020](0020-speech-model.md) | The speech model, and what runs it | Accepted |
 | [0021](0021-running-without-a-window.md) | Running without a window | Accepted |
+| [0022](0022-connecting-modules.md) | Connecting modules | Proposed |
