@@ -915,7 +915,7 @@ const scenarios = {
       await habits.run(`type("input.title", "Su"); type(".amount", "2"); type(".unit", "bardak");
         button("Add").click();`);
       await habits.shows("today 0 of 2 bardak");
-      await habits.run(`button("+1 bardak").click(); button("+1 bardak").click();`);
+      await habits.run(`button("+1 bardak: Su").click(); button("+1 bardak: Su").click();`);
       await habits.shows("today 2 of 2 bardak, this week 1 of 7");
       await leave();
 
