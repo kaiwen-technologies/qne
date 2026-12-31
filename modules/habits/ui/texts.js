@@ -6,6 +6,22 @@ export const TEXTS = {
     /** @param {number} days */
     goals: (days) =>
       days === 7 ? "Every day" : days === 1 ? "Once a week" : `${days} days a week`,
+    amount: "Amount a day, if any",
+    unit: "Unit, such as glasses",
+    done: "done",
+    needsNumber: "Write a number above zero as the amount, or leave amount and unit empty.",
+    needsAmount: "Write a number, or 0",
+    /** @param {string} title
+     * @param {string} day */
+    howMuch: (title, day) => `${title}: how much on ${day}?`,
+    /** @param {string} done
+     * @param {string} amount
+     * @param {string} unit */
+    progress: (done, amount, unit) => `${done} of ${amount}${unit && ` ${unit}`}`,
+    /** @param {string} progress */
+    today: (progress) => `today ${progress}`,
+    /** @param {string} unit */
+    oneMore: (unit) => `+1${unit && ` ${unit}`}`,
     reminder: "Reminder",
     /** @param {string} time */
     remindsAt: (time) => `reminder at ${time}`,
@@ -50,6 +66,22 @@ export const TEXTS = {
     goal: "Ne sıklıkta",
     /** @param {number} days */
     goals: (days) => (days === 7 ? "Her gün" : `Haftada ${days} gün`),
+    amount: "Varsa günlük miktar",
+    unit: "Birimi, örneğin bardak",
+    done: "yapıldı",
+    needsNumber: "Miktar için sıfırdan büyük bir sayı yazın ya da miktarı ve birimi boş bırakın.",
+    needsAmount: "Bir sayı ya da 0 yazın",
+    /** @param {string} title
+     * @param {string} day */
+    howMuch: (title, day) => `${title}: ${day} günü ne kadar?`,
+    /** @param {string} done
+     * @param {string} amount
+     * @param {string} unit */
+    progress: (done, amount, unit) => `${done}/${amount}${unit && ` ${unit}`}`,
+    /** @param {string} progress */
+    today: (progress) => `bugün ${progress}`,
+    /** @param {string} unit */
+    oneMore: (unit) => `+1${unit && ` ${unit}`}`,
     reminder: "Hatırlatma",
     /** @param {string} time */
     remindsAt: (time) => `hatırlatma ${time}`,

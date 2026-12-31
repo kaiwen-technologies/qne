@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { today } from "../shared/ui/days.js";
 
 let stored;
 let reminders;
@@ -887,4 +888,100 @@ test("only a deliberate Enter in the field confirms a dialog", async () => {
   expect(document.querySelector("dialog")).not.toBeNull();
   document.querySelector("dialog").close(); // As Escape does.
   expect(await named).toBeUndefined();
+});
+
+test("a habit with an amount is done when the amount is reached", async () => {
+  const date = today();
+  stored.set("habit:a", { id: "a", title: "Water", goal: 7, created: 1, archived: false });
+  stored.set(`days:a:${date.slice(0, 7)}`, [date]);
+  await import("../habits/ui/main.js");
+  const current = () => document.querySelector(".day[aria-current]");
+  const about = () => document.querySelector(".habit p").textContent;
+  press("Edit: Water");
+  type("li .unit", "glasses");
+  press("Save");
+  expect(alert()).toContain("above zero"); // A unit of nothing.
+  type("li .amount", "3");
+  press("Save");
+  await vi.waitFor(() => expect(first("habit:")).toMatchObject({ amount: 3, unit: "glasses" }));
+  expect(about()).toContain("today 3 of 3 glasses"); // It was marked before.
+
+  current().click();
+  answer("-1");
+  await vi.waitFor(() => expect(document.querySelector("dialog input")?.value).toBe("-1"));
+  answer("1.5");
+  await vi.waitFor(() => expect(first("much:")).toEqual({ [date]: 1.5 }));
+  expect(first("days:")).toBeUndefined();
+  expect(current().className).toBe("day");
+  press("+1 glasses: Water");
+  press("+1 glasses: Water");
+  await vi.waitFor(() => expect(first("much:")).toEqual({ [date]: 3.5 }));
+  expect(first("days:")).toEqual([date]);
+  expect(current().className).toBe("day done");
+
+  press("Edit: Water");
+  type("li .amount", "4");
+  press("Save");
+  await vi.waitFor(() => expect(first("days:")).toBeUndefined());
+  expect(about()).toContain("today 3.5 of 4 glasses");
+  current().click();
+  answer("0");
+  await vi.waitFor(() => expect(first("much:")).toBeUndefined());
+
+  press("+1 glasses: Water");
+  await vi.waitFor(() => expect(first("much:")).toBeDefined());
+  press("Archive: Water");
+  await vi.waitFor(() => press("Delete for good: Water"));
+  document.querySelector("dialog button:last-child").click();
+  await vi.waitFor(() => expect(stored.size).toBe(0));
+});
+
+test("amounts survive another language, another amount and a time without one", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 6, 10, 0) });
+  try {
+    stored.set("habit:a", { id: "a", title: "Water", goal: 7, created: 1, archived: false });
+    stored.set("days:a:2027-01", ["2027-01-05", "2027-01-06"]);
+    await import("../habits/ui/main.js");
+    const day = (date) => document.querySelector(`.day[data-date="${date}"]`);
+    const save = (amount) => {
+      press("Edit: Water");
+      type("li .amount", amount);
+      press("Save");
+    };
+    const amount = (value) =>
+      vi.waitFor(() => expect(stored.get("habit:a").amount ?? null).toBe(value));
+    save("2,000");
+    await amount(2000);
+    expect(first("much:")).toEqual({ "2027-01-05": 2000, "2027-01-06": 2000 });
+
+    press("Edit: Water");
+    say({ language: "tr" });
+    press("Kaydet");
+    await vi.waitFor(() => expect(document.querySelector("li input")).toBeNull());
+    expect(stored.get("habit:a").amount).toBe(2000);
+    say({ language: "en" });
+
+    save("3000");
+    await amount(3000);
+    expect(first("days:")).toEqual(["2027-01-05"]); // Today is decided again, no earlier day.
+    expect(day("2027-01-05").ariaLabel).toContain("2,000 of 3,000, done");
+    day("2027-01-05").click();
+    answer("2500");
+    await vi.waitFor(() => expect(first("much:")["2027-01-05"]).toBe(2500));
+    expect(first("days:")).toEqual(["2027-01-05"]);
+    expect(document.querySelector("[role=status]").textContent).toBe("Water: 2,500 of 3,000");
+    day("2027-01-05").click();
+    answer("100");
+    await vi.waitFor(() => expect(first("days:")).toBeUndefined());
+
+    save("");
+    await amount(null);
+    day("2027-01-06").click();
+    await vi.waitFor(() => expect(first("days:")).toEqual(["2027-01-06"]));
+    day("2027-01-06").click();
+    await vi.waitFor(() => expect(first("days:")).toBeUndefined());
+    expect(first("much:")).toEqual({ "2027-01-05": 100, "2027-01-06": 2000 });
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -36,6 +36,15 @@ h2 {
   padding-inline: 0.5rem;
 }
 
+.fields .amount {
+  width: 6rem;
+}
+
+.fields .unit {
+  width: 9rem;
+}
+
+.day.done,
 .day[aria-pressed="true"] {
   border-color: var(--foreground);
   background: var(--foreground);

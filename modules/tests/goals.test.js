@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { daysLeft, inOrder, makeGoal, percent, readNumber, sum } from "../goals/ui/goals.js";
+import { daysLeft, inOrder, makeGoal, percent, sum } from "../goals/ui/goals.js";
+import { readNumber } from "../shared/ui/text.js";
 
 test("numbers are read as people write them", () => {
   const read = (texts, language) => texts.map((text) => readNumber(text, language));

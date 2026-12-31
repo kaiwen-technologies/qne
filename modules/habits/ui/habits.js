@@ -9,6 +9,8 @@ import { count, today, uncount, weekday } from "./days.js";
  * @property {number} created Milliseconds since 1970.
  * @property {boolean} archived
  * @property {string | null} [reminder] `09:30`, where the user is.
+ * @property {number | null} [amount] How much on one day. Without it a day is only done or not.
+ * @property {string} [unit] Of the amount, such as glasses.
  *
  * @typedef {{ at: number, title: string }} Reminder
  */
@@ -16,6 +18,9 @@ import { count, today, uncount, weekday } from "./days.js";
 export const HABIT = "habit:";
 /** One value for each month of a habit: the days on which it was done. */
 export const DAYS = "days:";
+/** One value for each month of a habit with an amount: how much, by the date. A day that reached the
+ * amount of its time is in `DAYS` as well, so another amount later changes no day before. */
+export const MUCH = "much:";
 
 /** What Qne was asked to show: `remind:<habit>:<date>`, a `Reminder`, or `false` while it is not
  * known whether Qne has it. */
@@ -27,16 +32,23 @@ export const AHEAD = 7;
  * @param {string} date */
 export const monthKey = (id, date) => `${DAYS}${id}:${date.slice(0, 7)}`;
 
-/** @param {{ title: string, goal: number, reminder?: string | null }} fields
+/** @param {string} id
+ * @param {string} date */
+export const muchKey = (id, date) => `${MUCH}${id}:${date.slice(0, 7)}`;
+
+/** @param {{ title: string, goal: number, amount?: number | null, unit?: string, reminder?: string | null }} fields
  * @param {Habit} [before]
  * @returns {Habit} */
-export function makeHabit({ title, goal, reminder }, before) {
+export function makeHabit({ title, goal, amount, unit, reminder }, before) {
+  const much = (amount === undefined ? before?.amount : amount) || null;
   return {
     id: before?.id ?? crypto.randomUUID(),
     title: title.trim(),
     goal: Math.min(7, Math.max(1, Math.round(goal) || 7)),
     created: before?.created ?? Date.now(),
     archived: before?.archived ?? false,
+    amount: much,
+    unit: much ? (unit ?? before?.unit ?? "").trim() : "",
     reminder: (reminder === undefined ? before?.reminder : reminder) || null,
   };
 }
