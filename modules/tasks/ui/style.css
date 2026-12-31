@@ -60,6 +60,10 @@ summary {
   color: var(--muted);
 }
 
+.task li label {
+  flex-basis: 12rem;
+}
+
 .task li label > :nth-child(2) {
   color: var(--foreground);
 }

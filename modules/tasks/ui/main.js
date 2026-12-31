@@ -1,5 +1,5 @@
 import { today } from "./days.js";
-import { el, problem, turns } from "./parts.js";
+import { askText, el, problem, turns } from "./parts.js";
 import {
   complete,
   DONE,
@@ -192,6 +192,58 @@ async function addStep({ id }, field) {
   show();
 }
 
+/** Where a step is now. Another change may have come since it was drawn, such as a tick.
+ * @param {Step[]} now
+ * @param {Step} step
+ * @param {number} index Where it was. */
+function placeOf(now, step, index) {
+  if (now.includes(step)) return now.indexOf(step);
+  return now[index]?.title === step.title ? index : -1;
+}
+
+/** @param {string} id
+ * @param {Step} step
+ * @param {number} index */
+async function renameStep(id, step, index) {
+  let value = step.title;
+  for (let gone = false, saved = false; !gone && !saved; ) {
+    const texts = t();
+    const title = await askText({
+      title: texts.editStep,
+      value,
+      maxLength: 200,
+      cancel: texts.cancel,
+      confirm: texts.save,
+    });
+    if (!title || title === step.title) return;
+    // What could not be stored is asked again, so that nobody has to write it twice.
+    value = title;
+    gone = true;
+    saved = await changeSteps(id, (now) => {
+      const at = placeOf(now, step, index);
+      gone = at < 0;
+      return gone ? undefined : now.with(at, { ...step, ...now[at], title });
+    });
+  }
+}
+
+/** Moves a step before the one above it. The focus goes with it.
+ * @param {string} id
+ * @param {Step} step
+ * @param {number} index */
+async function raise(id, step, index) {
+  let to = -1;
+  const moved = await changeSteps(id, (now) => {
+    to = placeOf(now, step, index) - 1;
+    const [above, one] = now.slice(Math.max(to, 0), to + 2);
+    return to < 0 || !above || !one ? undefined : now.toSpliced(to, 2, one, above);
+  });
+  if (!moved) return;
+  const row = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  const again = row?.querySelector(`[data-control="${to ? "up" : "edit"} ${to}"]`);
+  /** @type {HTMLElement | null | undefined} */ (again)?.focus();
+}
+
 /** The steps of a task, folded until the user opens them.
  * @param {Task} task */
 function stepsOf(task) {
@@ -247,15 +299,36 @@ function stepsOf(task) {
               onchange: (/** @type {{ currentTarget: HTMLInputElement }} */ { currentTarget }) => {
                 const done = currentTarget.checked;
                 changeSteps(task.id, (now) => {
-                  // Another change may have come between, or this step was ticked twice.
-                  const same = now[index]?.title === step.title ? index : -1;
-                  const at = now.includes(step) ? now.indexOf(step) : same;
+                  const at = placeOf(now, step, index); // It may have been ticked twice.
                   return at < 0 ? undefined : now.with(at, { title: step.title, done });
                 });
               },
             }),
             el("span", { className: "grow" }, step.title),
           ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "quiet",
+              "data-control": `edit ${index}`,
+              ariaLabel: `${texts.edit}: ${step.title}`,
+              onclick: () => renameStep(task.id, step, index),
+            },
+            texts.edit,
+          ),
+          index > 0 &&
+            el(
+              "button",
+              {
+                type: "button",
+                className: "quiet",
+                "data-control": `up ${index}`,
+                ariaLabel: `${texts.up}: ${step.title}`,
+                onclick: () => raise(task.id, step, index),
+              },
+              texts.up,
+            ),
           el(
             "button",
             {

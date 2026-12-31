@@ -1,5 +1,5 @@
 // The notes, and how they are kept. Nothing here knows about the page.
-import { finder } from "./text.js";
+import { finder, fold } from "./text.js";
 
 /**
  * @typedef {object} Note
@@ -13,12 +13,17 @@ import { finder } from "./text.js";
  * @property {number | null} deleted When it was moved to the trash.
  * @property {boolean} [template] Other notes begin as copies of it.
  * @property {number[]} [versions] When its older versions were written, the oldest first.
+ * @property {string} [folder] The id of its folder. One that is gone counts as none.
  * @property {number} [kept] When the last of them was put away.
  *
  * @typedef {Pick<Note, "title" | "text" | "tags">} Version
+ * @typedef {{ id: string, name: string }} Folder
  */
 
 export const NOTE = "note:";
+export const FOLDER = "folder:";
+/** Instead of the id of a folder: the notes that are in none. */
+export const NOWHERE = "-";
 /** At most this many older versions of a note stay, and fewer of a long one. */
 export const VERSIONS = 20;
 const ROOM = 200_000;
@@ -82,15 +87,80 @@ export function nameOf({ title, text }) {
 
 /** Those of the list or of the trash: pinned first, then the last changed.
  * @param {Iterable<Note>} notes
- * @param {{ query?: string, trash?: boolean }} [what] */
-export function find(notes, { query = "", trash = false } = {}) {
+ * @param {{ query?: string, trash?: boolean, folder?: string, folders?: Map<string, Folder> }} [what]
+ *   `folder` is an id, `NOWHERE`, or empty for all. */
+export function find(notes, { query = "", trash = false, folder = "", folders } = {}) {
   const matches = finder(query);
   const found = [...notes].filter(
     (note) =>
       Boolean(note.deleted) === trash &&
+      (!folder || (folders?.has(note.folder ?? "") ? note.folder : NOWHERE) === folder) &&
       matches(note, () => [note.title, note.text, ...note.tags.map((tag) => `#${tag}`)]),
   );
   return found.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.changed - a.changed);
+}
+
+/** The names in `[[ ]]`, each once.
+ * @param {string} text */
+export function linksIn(text) {
+  const names = [...text.matchAll(/\[\[([^[\]\n]{1,200})\]\]/g)].map(([, name = ""]) =>
+    name.trim(),
+  );
+  const once = new Map(names.filter(Boolean).map((name) => [fold(name), name]));
+  return [...once.values()];
+}
+
+/** What is read out of a note only once. One that changes is a new object.
+ * @type {WeakMap<Note, { name: string, links: Set<string> }>} */
+const read = new WeakMap();
+
+/** @param {Note} note */
+function reading(note) {
+  const known = read.get(note);
+  if (known) return known;
+  const links = new Set(linksIn(note.text).map(fold));
+  const made = { name: fold(nameOf(note)).trim(), links };
+  read.set(note, made);
+  return made;
+}
+
+/** The notes to which `note` links, and those that link to it. Of several with one name, the first
+ * written counts, so that a new one does not take over the links.
+ * @param {Note} note
+ * @param {Iterable<Note>} notes
+ * @returns {{ to: { name: string, note?: Note }[], from: Note[] }} */
+export function links(note, notes) {
+  const { name, links: named } = reading(note);
+  /** @type {Map<string, Note>} */
+  const found = new Map();
+  let from = [];
+  let first = note;
+  for (const other of notes) {
+    if (other.deleted) continue;
+    const one = reading(other);
+    if (one.name === name && other.created < first.created) first = other;
+    const before = found.get(one.name);
+    if (named.has(one.name) && !(before && before.created <= other.created))
+      found.set(one.name, other);
+    if (name && other.id !== note.id && one.links.has(name)) from.push(other);
+  }
+  // They lead to another one of this name.
+  if (first.id !== note.id) from = [];
+  return {
+    to: linksIn(note.text).map((link) => ({ name: link, note: found.get(fold(link)) })),
+    from: from.sort((a, b) => b.changed - a.changed),
+  };
+}
+
+/** @param {typeof qne.storage} storage */
+export async function loadFolders(storage) {
+  /** @type {Map<string, Folder>} */
+  const folders = new Map();
+  for await (const [, value] of storage.entries(FOLDER)) {
+    const folder = /** @type {Folder} */ (value);
+    folders.set(folder.id, folder);
+  }
+  return folders;
 }
 
 /** @param {typeof qne.storage} storage */

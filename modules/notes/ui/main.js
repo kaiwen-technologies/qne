@@ -1,19 +1,25 @@
-import { ask, el, lengthen, problem } from "./parts.js";
+import { ask, askText, el, lengthen, problem } from "./parts.js";
 import { Saver } from "./saver.js";
 import {
+  FOLDER,
   find,
   isWorthKeeping,
+  links,
+  loadFolders,
   loadNotes,
   NOTE,
+  NOWHERE,
   nameOf,
   newNote,
   putAway,
   readTags,
   versionKey,
 } from "./store.js";
+import { fold } from "./text.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./store.js").Note} Note */
+/** @typedef {import("./store.js").Folder} Folder */
 /** @typedef {import("./store.js").Version} Version */
 
 /** What fits into one call to Qne, unless it is full of quotation marks. */
@@ -24,6 +30,10 @@ let { language } = await qne.ready;
 let notes = new Map();
 /** @type {Note | undefined} */
 let open;
+/** @type {Map<string, Folder>} */
+let folders = new Map();
+/** Of which folder the notes are listed: an id, `NOWHERE`, or empty for all. */
+let folder = "";
 let trash = false;
 let failed = false;
 let loaded = false;
@@ -35,6 +45,12 @@ const search = el("input", { type: "search", oninput: searchFor });
 const create = el("button", { type: "button", className: "primary", onclick: () => write() });
 const toTrash = el("button", { type: "button", className: "quiet", onclick: () => go(!trash) });
 const emptyTrash = el("button", { type: "button", onclick: removeAll });
+const inFolder = el("select", { className: "grow", onchange: () => enter(inFolder.value) });
+const addFolder = el("button", { type: "button", className: "quiet", onclick: () => makeFolder() });
+const renameFolder = el("button", { type: "button", className: "quiet", onclick: rename });
+const removeFolder = el("button", { type: "button", className: "quiet", onclick: dissolve });
+const folderTools = el("div", { className: "row" }, renameFolder, removeFolder);
+const folderRow = el("div", { className: "row" }, inFolder, addFolder);
 const list = el("ul");
 const further = lengthen(list, showList);
 const count = el("p", { role: "status", className: "muted" });
@@ -43,6 +59,10 @@ const title = el("input", { type: "text", id: "title", maxLength: 200, oninput: 
 const text = el("textarea", { id: "text", maxLength: LONGEST, oninput: edit });
 const tags = el("input", { type: "text", id: "tags", maxLength: 500, oninput: edit });
 const tagsLabel = el("label", { htmlFor: "tags", className: "muted" });
+const place = el("select", { id: "place", onchange: move });
+const placeLabel = el("label", { htmlFor: "place", className: "muted" });
+const placeRow = el("div", { className: "row" }, placeLabel, place);
+const linked = el("div", { className: "linked" });
 const pin = el("button", { type: "button", className: "quiet", onclick: togglePin });
 const template = el("button", { type: "button", className: "quiet", onclick: toggleTemplate });
 const copy = el("button", { type: "button", onclick: () => write(open) });
@@ -59,8 +79,10 @@ const editor = el(
   { className: "editor", hidden: true },
   title,
   text,
+  linked,
   tagsLabel,
   tags,
+  placeRow,
   el("div", { className: "row" }, copy, pin, template, older, remove, forever),
   versions,
 );
@@ -72,6 +94,8 @@ document.body.append(
       "div",
       { className: "side" },
       el("div", { className: "row" }, heading, create),
+      folderRow,
+      folderTools,
       search,
       count,
       list,
@@ -125,14 +149,159 @@ function show(note) {
   update();
 }
 
-/** @param {Note} [from] The one of which the new one is a copy. */
+/** @param {string} id */
+function enter(id) {
+  folder = id;
+  further.reset();
+  update();
+}
+
+/** @param {Folder} [before] */
+async function makeFolder(before) {
+  const texts = t();
+  const name = await askText({
+    title: before ? texts.renameFolder : texts.newFolder,
+    value: before?.name,
+    maxLength: 100,
+    cancel: texts.cancel,
+    confirm: before ? texts.rename : texts.make,
+  });
+  if (!name) return;
+  const same = [...folders.values()].find((one) => fold(one.name) === fold(name));
+  if (same && same.id !== before?.id) {
+    // Two with one name could not be told apart.
+    enter(same.id);
+    count.textContent = texts.folderThere(same.name);
+    return;
+  }
+  const made = { id: before?.id ?? crypto.randomUUID(), name };
+  folders.set(made.id, made);
+  saver.save(FOLDER + made.id, made);
+  enter(made.id);
+  inFolder.focus();
+}
+
+function rename() {
+  const one = folders.get(folder);
+  if (one) makeFolder(one);
+}
+
+/** Deletes the folder. Its notes stay, because a folder that is gone counts as none. */
+async function dissolve() {
+  const one = folders.get(folder);
+  const texts = t();
+  if (!one) return;
+  const agreed = await ask({
+    title: texts.askFolder(one.name),
+    meaning: texts.folderMeaning,
+    cancel: texts.cancel,
+    confirm: texts.removeFolder,
+  });
+  if (!agreed) return;
+  folders.delete(one.id);
+  saver.remove([FOLDER + one.id]);
+  enter("");
+  heading.focus();
+}
+
+function move() {
+  if (!open) return;
+  open = { ...open, folder: place.value || undefined };
+  // A new one is not kept before something is written.
+  if (notes.has(open.id)) keep(open);
+  else update();
+}
+
+/** Puts the folders into a list to choose from.
+ * @param {HTMLSelectElement} select
+ * @param {[string, string][]} first
+ * @param {string} chosen */
+function offer(select, first, chosen) {
+  const sorted = [...folders.values()].sort((a, b) => a.name.localeCompare(b.name, language));
+  const all = [...first, ...sorted.map(({ id, name }) => [id, name])];
+  const now = JSON.stringify(all);
+  // Only when it changed, because the user may have it open.
+  if (select.dataset.all !== now) {
+    select.dataset.all = now;
+    select.replaceChildren(...all.map(([value, name]) => el("option", { value }, name)));
+  }
+  select.value = chosen;
+}
+
+function showFolders() {
+  const texts = t();
+  if (!folders.has(folder) && folder !== NOWHERE) folder = "";
+  if (!folders.size) folder = "";
+  offer(
+    inFolder,
+    [
+      ["", texts.allNotes],
+      [NOWHERE, texts.noFolder],
+    ],
+    folder,
+  );
+  offer(place, [["", texts.noFolder]], folders.has(open?.folder ?? "") ? (open?.folder ?? "") : "");
+  inFolder.ariaLabel = placeLabel.textContent = texts.folder;
+  inFolder.hidden = !folders.size;
+  placeRow.hidden = trash || !folders.size;
+  addFolder.textContent = texts.newFolder;
+  renameFolder.textContent = texts.renameFolder;
+  removeFolder.textContent = texts.removeFolder;
+  folderRow.hidden = trash || !loaded;
+  folderTools.hidden = trash || !folders.has(folder);
+}
+
+/** The notes to which the open one links, and those that link to it. */
+function showLinks() {
+  const { to, from } = open && !trash ? links(open, notes.values()) : { to: [], from: [] };
+  const texts = t();
+  /** @param {string} name
+   * @param {(HTMLElement)[]} buttons */
+  const group = (name, buttons) =>
+    buttons.length > 0 &&
+    el(
+      "div",
+      { className: "row", role: "group", "aria-label": name },
+      el("span", { className: "muted" }, name),
+      ...buttons,
+    );
+  /** @param {Note} note */
+  const goTo = (note) => () => {
+    show(notes.get(note.id));
+    text.focus();
+  };
+  const button = (/** @type {string} */ name, /** @type {() => void} */ onclick) =>
+    el("button", { type: "button", className: "quiet link", onclick }, name);
+  linked.replaceChildren(
+    ...[
+      group(
+        texts.linksTo,
+        to.map(({ name, note }) =>
+          note
+            ? button(nameOf(note), goTo(note))
+            : button(texts.writeLinked(name), () =>
+                write({ title: name, text: "", tags: [], folder: open?.folder }),
+              ),
+        ),
+      ),
+      group(
+        texts.linkedFrom,
+        from.slice(0, 50).map((note) => button(nameOf(note) || texts.untitled, goTo(note))),
+      ),
+    ].filter((one) => one !== false),
+  );
+  linked.hidden = !linked.children.length;
+}
+
+/** @param {Version & { folder?: string }} [from] Of which the new one is a copy. */
 function write(from) {
   if (trash) go(false);
   search.value = "";
   further.reset();
+  const inside = from ? from.folder : folder === NOWHERE ? "" : folder;
   const copied = from && { title: from.title, text: from.text, tags: from.tags };
   // Not kept before something is written.
-  show({ ...newNote(), ...copied });
+  show({ ...newNote(), ...copied, ...(inside && { folder: inside }) });
   title.focus();
 }
 
@@ -322,9 +491,20 @@ function searchFor() {
 
 function showList() {
   const texts = t();
-  const found = find(notes.values(), { query: search.value, trash });
+  const found = find(notes.values(), {
+    query: search.value,
+    trash,
+    folder: trash ? "" : folder,
+    folders,
+  });
   const date = new Intl.DateTimeFormat(language, { dateStyle: "medium" });
-  const none = search.value ? texts.nothing : trash ? texts.trashEmpty : texts.empty;
+  const none = search.value
+    ? texts.nothing
+    : trash
+      ? texts.trashEmpty
+      : folder
+        ? texts.folderEmpty
+        : texts.empty;
   count.textContent = !loaded ? "" : found.length ? texts.count(found.length) : none;
   const focused = document.activeElement?.getAttribute("data-id");
   list.replaceChildren(
@@ -383,6 +563,7 @@ function update() {
   title.placeholder = texts.noteTitle;
   title.ariaLabel = texts.noteTitle;
   text.ariaLabel = texts.text;
+  text.placeholder = trash ? "" : texts.linkHint;
   tagsLabel.textContent = texts.tags;
   pin.textContent = open?.pinned ? texts.unpin : texts.pin;
   pin.hidden = trash;
@@ -415,6 +596,8 @@ function update() {
   choose.textContent = texts.choose;
   choose.hidden = Boolean(open) || trash || failed;
   editor.hidden = !open;
+  showFolders();
+  showLinks();
   showList();
 }
 
@@ -426,6 +609,7 @@ qne.onContext((context) => {
 });
 update();
 try {
+  folders = await loadFolders(qne.storage);
   notes = await loadNotes(qne.storage);
   loaded = true;
 } catch {

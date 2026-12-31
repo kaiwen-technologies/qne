@@ -742,3 +742,149 @@ test("a habit reminds in the next days until it is done, renamed or archived", a
     vi.useRealTimers();
   }
 }, 20_000);
+
+/** Answers the dialog that asks for a line of text. */
+const answer = (value) => {
+  const field = document.querySelector("dialog input");
+  field.value = value;
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+};
+
+test("notes are in folders, which can be renamed and deleted without them", async () => {
+  stored.set("note:a", { ...old, id: "a", title: "Outside", text: "" });
+  await import("../notes/ui/main.js");
+  press("New folder");
+  answer("Work");
+  await vi.waitFor(() => expect(first("folder:")).toMatchObject({ name: "Work" }));
+  await vi.waitFor(() => expect(document.querySelectorAll(".note")).toHaveLength(0));
+  press("New note");
+  type("#title", "Inside");
+  await vi.waitFor(() => expect(stored.size).toBe(3));
+  const { id } = first("folder:");
+  expect([...stored.values()].find(({ title }) => title === "Inside").folder).toBe(id);
+
+  press("New folder");
+  answer("WORK"); // It is there already.
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=status]").textContent).toContain("Work"),
+  );
+  expect(stored.size).toBe(3);
+  press("Rename folder");
+  answer("Job");
+  await vi.waitFor(() => expect(stored.get(`folder:${id}`).name).toBe("Job"));
+  expect(document.querySelector(".side select").value).toBe(id);
+
+  press("Delete folder");
+  document.querySelector("dialog button:last-child").click();
+  await vi.waitFor(() => expect(first("folder:")).toBeUndefined());
+  expect(document.querySelectorAll(".note")).toHaveLength(2);
+  expect(document.querySelector("#title").value).toBe("Inside");
+});
+
+test("a link opens its note, or begins one", async () => {
+  stored.set("note:a", { ...old, id: "a", title: "Plan", text: "see [[idea]] and [[<b>New</b>]]" });
+  stored.set("note:b", { ...old, id: "b", title: "Idea", text: "" });
+  await import("../notes/ui/main.js");
+  document.querySelector("[data-id=a]").click();
+  press("Idea");
+  expect(document.querySelector("#title").value).toBe("Idea");
+  expect(document.querySelector(".linked").textContent).toBe("Linked fromPlan");
+  press("Plan");
+  press("<b>New</b> (new note)");
+  expect(document.querySelector("#title").value).toBe("<b>New</b>");
+  expect(stored.size).toBe(2); // Nothing was written into it yet.
+  type("#text", "x");
+  await vi.waitFor(() => expect(stored.size).toBe(3));
+  expect(document.querySelector(".linked").textContent).toBe("Linked fromPlan");
+});
+
+test("a step can be renamed and moved up", async () => {
+  const steps = ["one", "two", "three"].map((title) => ({ title, done: title === "two" }));
+  stored.set("task:a", {
+    id: "a",
+    title: "Move",
+    date: null,
+    time: null,
+    repeat: null,
+    day: 1,
+    created: 1,
+    done: null,
+    steps,
+  });
+  await import("../tasks/ui/main.js");
+  const titles = () =>
+    stored
+      .get("task:a")
+      .steps.map(({ title }) => title)
+      .join();
+  press("Move up: three");
+  await vi.waitFor(() => expect(titles()).toBe("one,three,two"));
+  await vi.waitFor(() => expect(document.activeElement.ariaLabel).toBe("Move up: three"));
+  press("Move up: three");
+  await vi.waitFor(() => expect(titles()).toBe("three,one,two"));
+  await vi.waitFor(() => expect(document.activeElement.ariaLabel).toBe("Edit: three"));
+  press("Edit: two");
+  answer("second");
+  await vi.waitFor(() => expect(titles()).toBe("three,one,second"));
+  expect(stored.get("task:a").steps[2].done).toBe(true);
+
+  // A tick that is stored meanwhile does not undo the new name.
+  document.querySelector("[data-control='done 0']").click();
+  press("Edit: three");
+  answer("third");
+  await vi.waitFor(() =>
+    expect(stored.get("task:a").steps[0]).toEqual({ title: "third", done: true }),
+  );
+  await vi.waitFor(() => press("Edit: one"));
+  refuse = "full";
+  answer("first");
+  await vi.waitFor(() => expect(document.querySelector("dialog input")?.value).toBe("first"));
+  refuse = undefined;
+  press("Save");
+  await vi.waitFor(() => expect(titles()).toBe("third,first,second"));
+});
+
+test("a note is moved between folders, and new ones begin where they belong", async () => {
+  stored.set("folder:f", { id: "f", name: "Work" });
+  stored.set("note:a", { ...old, id: "a", title: "Plan", text: "[[Next]]", template: true });
+  await import("../notes/ui/main.js");
+  document.querySelector(".note").click();
+  const place = document.querySelector("#place");
+  const move = (to) => {
+    place.value = to;
+    place.dispatchEvent(new Event("change"));
+  };
+  move("f");
+  await vi.waitFor(() => expect(stored.get("note:a").folder).toBe("f"));
+  press("Next (new note)");
+  expect(place.value).toBe("f");
+  type("#text", "x");
+  await vi.waitFor(() => expect(stored.size).toBe(3));
+  document.querySelector("[data-id=a]").click();
+  press("New note from this");
+  expect(place.value).toBe("f");
+  document.querySelector("[data-id=a]").click();
+  move("");
+  await vi.waitFor(() => expect(stored.get("note:a").folder).toBeUndefined());
+});
+
+test("only a deliberate Enter in the field confirms a dialog", async () => {
+  const { ask, askText } = await import("../shared/ui/parts.js");
+  const texts = { title: "Delete?", cancel: "Cancel", confirm: "Delete" };
+  const enter = (target, more) =>
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, ...more }));
+  const deleted = ask({ ...texts, meaning: "For good." });
+  const buttons = [...document.querySelectorAll("dialog button")];
+  for (const button of buttons) enter(button);
+  expect(document.querySelector("dialog")).not.toBeNull();
+  buttons[0].click();
+  expect(await deleted).toBe(false);
+
+  const named = askText({ ...texts, value: "old", maxLength: 9 });
+  const field = document.querySelector("dialog input");
+  enter(field, { repeat: true });
+  enter(field, { isComposing: true });
+  expect(document.querySelector("dialog")).not.toBeNull();
+  document.querySelector("dialog").close(); // As Escape does.
+  expect(await named).toBeUndefined();
+});

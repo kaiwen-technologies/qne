@@ -21,43 +21,68 @@ export function el(tag, properties = {}, ...children) {
   return element;
 }
 
-/**
- * Asks before something that cannot be undone. Cancel comes first, so it has the focus.
- * @param {{ title: string, meaning: string, cancel: string, confirm: string }} texts
- * @returns {Promise<boolean>}
- */
-export function ask({ title, meaning, cancel, confirm }) {
+/** @param {{ title: string, cancel: string, confirm: string }} texts
+ * @param {HTMLElement} content Described by it, if it has an id.
+ * @returns {Promise<boolean>} Whether the user confirmed. */
+function confirmed({ title, cancel, confirm }, content) {
   return new Promise((resolve) => {
-    let agreed = false;
+    /** Not left to the `close` event, which can come late.
+     * @param {boolean} agreed */
+    const end = (agreed) => {
+      resolve(agreed);
+      dialog.close();
+      dialog.remove();
+    };
     const dialog = el(
       "dialog",
-      { "aria-labelledby": "ask-title", "aria-describedby": "ask-meaning" },
+      { "aria-labelledby": "ask-title", "aria-describedby": content.id || undefined },
       el("h2", { id: "ask-title" }, title),
-      el("p", { id: "ask-meaning" }, meaning),
+      content,
       el(
         "div",
         { className: "row end" },
-        el("button", { type: "button", onclick: () => dialog.close() }, cancel),
-        el(
-          "button",
-          {
-            type: "button",
-            onclick: () => {
-              agreed = true;
-              dialog.close();
-            },
-          },
-          confirm,
-        ),
+        el("button", { type: "button", onclick: () => end(false) }, cancel),
+        el("button", { type: "button", onclick: () => end(true) }, confirm),
       ),
     );
+    dialog.addEventListener("keydown", (event) => {
+      const { target, key, isComposing, repeat } = event;
+      if (key !== "Enter" || isComposing || repeat || !(target instanceof HTMLInputElement)) return;
+      event.preventDefault();
+      end(true);
+    });
     dialog.addEventListener("close", () => {
       dialog.remove();
-      resolve(agreed);
+      resolve(false); // With Escape. After `end` this does nothing.
     });
     document.body.append(dialog);
     dialog.showModal();
   });
+}
+
+/**
+ * Asks before something that cannot be undone. Cancel comes first, so it has the focus.
+ * @param {{ title: string, meaning: string, cancel: string, confirm: string }} texts
+ */
+export const ask = ({ meaning, ...texts }) =>
+  confirmed(texts, el("p", { id: "ask-meaning" }, meaning));
+
+/**
+ * Asks for one line of text.
+ * @param {{ title: string, value?: string, maxLength: number, cancel: string, confirm: string }} texts
+ * @returns {Promise<string | undefined>} Nothing if the user cancelled or left it empty.
+ */
+export async function askText({ value = "", maxLength, ...texts }) {
+  const field = el("input", {
+    type: "text",
+    "aria-labelledby": "ask-title",
+    maxLength,
+    value,
+  });
+  const answer = confirmed(texts, field);
+  field.focus();
+  field.select();
+  return (await answer) ? field.value.trim() || undefined : undefined;
 }
 
 /** How much of a long list is drawn at first. Drawing thousands makes each key press slow. */
