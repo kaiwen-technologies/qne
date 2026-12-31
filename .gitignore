@@ -23,6 +23,8 @@ coverage/
 
 # Model weights and datasets (spec section 64: no weights in development)
 *.onnx
+# 4 KB of made-up numbers from make.py beside them, for the tests
+!/crates/speech/tests/model/*.onnx
 *.gguf
 *.safetensors
 *.traineddata
