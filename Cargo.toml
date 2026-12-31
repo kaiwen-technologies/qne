@@ -30,6 +30,7 @@ qne-core = { path = "crates/core" }
 qne-jobs = { path = "crates/jobs" }
 qne-module-data = { path = "crates/module-data" }
 qne-package-manager = { path = "crates/package-manager" }
+qne-speech = { path = "crates/speech" }
 qne-storage = { path = "crates/storage" }
 qore-core = { git = "https://github.com/kaiwen-technologies/qore", rev = "fd0bbab1d46b5bb5378f3a8c3196df3939c0ffb8" }
 rusqlite = { version = "0.44", features = ["backup", "bundled-sqlcipher-vendored-openssl"] }

@@ -279,5 +279,28 @@
       "cancelled": "Durduruldu. İndirilen kısım bir sonraki deneme için saklandı.",
       "failed": "Bu işe yaramadı. Hiçbir şey değişmedi. Yeniden deneyin."
     }
+  },
+  "speech": {
+    "dictation": "Dikte",
+    "open": "Dikteyi aç",
+    "speak": "Konuş",
+    "meaning": "Söyledikleriniz burada yazıya dönüşür. Qne ne sesi ne de yazıyı kaydeder: saklamak istediğinizi bu sayfadan ayrılmadan kopyalayın.",
+    "text": "Yazı",
+    "start": "Dikteyi başlat",
+    "stop": "Durdur",
+    "cancel": "Vazgeç",
+    "level": "Ses düzeyi",
+    "starting": "Mikrofon açılıyor…",
+    "listening": "Mikrofon açık. Qne dinliyor.",
+    "finishing": "Mikrofon kapalı. Son sözleriniz yazıya dönüştürülüyor…",
+    "time": "{{seconds}} saniye, en fazla {{limit}} saniye",
+    "nothing": "Bir şey anlaşılmadı.",
+    "problems": {
+      "noMicrophone": "Mikrofon açılamadı. Bir mikrofonun bağlı ve Windows ses ayarlarında seçili olduğundan ve Windows'un masaüstü uygulamalarına izin verdiğinden emin olun.",
+      "denied": "Windows, uygulamaların mikrofonu kullanmasına izin vermiyor. Bunu Windows ayarlarında Gizlilik ve güvenlik, Mikrofon bölümünden değiştirebilirsiniz.",
+      "interrupted": "Dinleme yarıda kesildi, bu yüzden yazı oluşmadı. Mikrofonun bağlantısı kopmuş ya da bilgisayar çok meşgul olabilir.",
+      "busy": "Qne hâlâ önceki konuşma üzerinde çalışıyor. Birazdan yeniden deneyin.",
+      "failed": "Konuşma yazıya dönüştürülemedi."
+    }
   }
 }

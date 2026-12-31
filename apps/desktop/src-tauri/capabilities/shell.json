@@ -37,6 +37,11 @@
     "allow-show-notification-text",
     "allow-wait-for-notifications",
     "allow-understand-command",
+    "allow-can-listen",
+    "allow-listen",
+    "allow-listening",
+    "allow-stop-listening",
+    "allow-cancel-listening",
     "allow-back-up",
     "allow-pick-backup",
     "allow-restore-backup"

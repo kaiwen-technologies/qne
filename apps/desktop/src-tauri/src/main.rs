@@ -8,6 +8,7 @@ mod download;
 mod leave_key;
 mod library;
 mod memory_guard;
+mod microphone;
 mod module_api;
 mod modules;
 mod network;
@@ -15,6 +16,7 @@ mod preferences;
 mod server_trust;
 mod shell_window;
 mod single_instance;
+mod speech;
 mod storage;
 mod toast;
 mod updater;
@@ -101,6 +103,17 @@ fn publisher() -> Result<Option<updater::Publisher>, Box<dyn std::error::Error>>
     Ok(None)
 }
 
+#[cfg(feature = "dev-modules")]
+fn speech() -> speech::Speech {
+    speech::for_development()
+}
+
+/// Without a model until the owner has chosen one (ADR-0019).
+#[cfg(not(feature = "dev-modules"))]
+fn speech() -> speech::Speech {
+    speech::Speech::new(None)
+}
+
 /// Makes a profile without asking, so that tests can start on the home page.
 #[cfg(feature = "dev-modules")]
 fn prepare(storage: &storage::Storage) {
@@ -152,6 +165,11 @@ fn main() {
             background::show_notification_text,
             background::wait_for_notifications,
             commands::understand_command,
+            speech::can_listen,
+            speech::listen,
+            speech::listening,
+            speech::stop_listening,
+            speech::cancel_listening,
             backup::back_up,
             backup::pick_backup,
             backup::restore_backup
@@ -203,6 +221,7 @@ fn main() {
             app.manage(download::Downloads::new(route.clone()));
             app.manage(network::Network::new(route));
             app.manage(memory_guard::Guard::default());
+            app.manage(Arc::new(speech()));
             // Now jobs find the modules and the network.
             storage.wake();
             shell_window::open(app, data)?;

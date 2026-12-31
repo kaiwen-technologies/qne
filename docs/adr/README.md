@@ -24,3 +24,4 @@ Status: **Proposed** (needs evidence or approval), **Accepted** (reversible engi
 | [0016](0016-qore-in-the-command-palette.md) | Qore in the command palette | Accepted |
 | [0017](0017-installer.md) | Installer | Accepted |
 | [0018](0018-self-update.md) | Updating Qne itself | Accepted |
+| [0019](0019-speech.md) | Microphone and speech without a model | Accepted |

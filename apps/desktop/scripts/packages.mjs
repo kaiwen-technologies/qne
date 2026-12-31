@@ -10,6 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   connect,
   fill,
+  HEADING,
   liveProfile,
   PROFILE,
   run,
@@ -990,6 +991,58 @@ const scenarios = {
       await until("Qne has ended", () => app.exitCode !== null);
       assert.equal(app.exitCode, 0);
       assert.deepEqual(paths().slice(before), ["/setup.exe"]);
+    });
+  },
+
+  /** With a stand-in for the model and the microphone, which gives a tone and then silence. */
+  async speech(port) {
+    const { env } = prepare();
+    await run(exe, port, { ...env, QNE_DEV_SPEECH: "Open settings." }, async (shell) => {
+      const { has, press } = drive(shell, port);
+      const invoke = (command, args = {}) =>
+        shell.evaluate(`window.__TAURI_INTERNALS__
+          .invoke("${command}", ${JSON.stringify(args)}).catch((error) => error)`);
+      const typed = () => shell.evaluate("document.querySelector('dialog input')?.value");
+      const listening = () =>
+        until("it listens", async () => {
+          return (await invoke("listening"))?.stage === "listening";
+        });
+      const openPalette = async () => {
+        await press("Search");
+        await press("Speak");
+        await listening();
+      };
+
+      await openPalette();
+      const second = await invoke("listen", { purpose: "command", language: "en" });
+      assert.equal(second, "busy", "only one can listen");
+      // By itself, after the tone and a pause.
+      await until("the command is typed", async () => (await typed()) === "Open settings");
+      assert.equal(await invoke("listening"), null);
+      assert.equal(await shell.evaluate(HEADING), "Home", "nothing ran");
+
+      await press("Speak");
+      await listening();
+      await shell.evaluate("void document.querySelector('dialog').close()");
+      await until("closing ends it", async () => (await invoke("listening")) === null);
+
+      // Nobody asks how it is going, so nobody shows it. The first question is after the time.
+      await shell.evaluate(`void window.__TAURI_INTERNALS__.invoke("listen",
+        { purpose: "dictation", language: "en" }).then((text) => { window.ended = text; })`);
+      await sleep(4000);
+      assert.equal(await shell.evaluate("window.ended"), undefined);
+      await until(
+        "it ends",
+        async () => (await shell.evaluate("window.ended")) === "Open settings.",
+        4000,
+      );
+
+      await shell.evaluate(`void window.__TAURI_INTERNALS__.invoke("listen",
+        { purpose: "dictation", language: "en" })`);
+      await listening();
+      await shell.evaluate("location.reload()");
+      await until("the page is back", () => has("Search"));
+      await until("loading again ends it", async () => (await invoke("listening")) === null, 2000);
     });
   },
 

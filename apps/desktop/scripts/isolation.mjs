@@ -131,7 +131,7 @@ const scenarios = {
       for (const [name, result] of Object.entries(observed)) {
         assert.ok(!result.startsWith("ALLOWED"), `${name}: ${result}`);
         // A command sent from a frame is never answered. Elsewhere a timeout proves nothing.
-        const silent = name.startsWith("invoke ") || ["camera", "preconnect"].includes(name);
+        const silent = name.startsWith("invoke ") || name === "preconnect";
         assert.ok(silent || result !== "timeout", `${name} is inconclusive`);
       }
       const preferences = JSON.parse(

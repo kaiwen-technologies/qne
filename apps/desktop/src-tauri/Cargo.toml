@@ -12,11 +12,14 @@ workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# The microphone (ADR-0019).
+cpal = "0.18"
 qne-background.workspace = true
 qne-core.workspace = true
 qne-jobs.workspace = true
 qne-module-data.workspace = true
 qne-package-manager.workspace = true
+qne-speech.workspace = true
 qne-storage.workspace = true
 qore-core.workspace = true
 # Not Windows' own TLS (ADR-0009).
