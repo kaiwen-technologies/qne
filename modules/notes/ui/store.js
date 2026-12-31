@@ -40,10 +40,12 @@ export function isWorthKeeping(note, text, now = Date.now()) {
 
 /** The note with its present state among the older versions, and what no longer has room there.
  * @param {Note} note
+ * @param {boolean} [trim] Not while one of the old ones is being brought back.
  * @returns {{ note: Note, gone: number[] }} */
-export function putAway(note, now = Date.now()) {
+export function putAway(note, now = Date.now(), trim = true) {
   const all = [...(note.versions ?? []).filter((at) => at !== note.changed), note.changed];
-  const most = Math.max(3, Math.min(VERSIONS, Math.floor(ROOM / (note.text.length + 1))));
+  const room = Math.max(3, Math.min(VERSIONS, Math.floor(ROOM / (note.text.length + 1))));
+  const most = trim ? room : all.length;
   return {
     note: { ...note, versions: all.slice(-most), kept: now },
     gone: all.slice(0, -most),

@@ -66,6 +66,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
+`feat/wp-07-habit-reminders`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. `pnpm check` clean; 66 tests of the modules passed; `personal` in `packages.mjs` passed, now also with six planned reminders of a habit. Another AI agent reviewed it; its findings are fixed, and the fixes were not reviewed again.
+
 `feat/wp-07-depth`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. `pnpm check` clean; 62 tests of the modules and those of `qne-module-cli` passed; `personal` in `packages.mjs` passed, now also with an older version of a note and a step of a task. Another AI agent reviewed it; its nine findings are fixed, and the fixes were not reviewed again.
 
 `feat/wp-07-goals`, Windows 11, 2026-12-31, no CI: the Rust code of `feat/wp-05-background` with two more modules. `pnpm check` clean; 50 tests of the modules and 10 of `qne-module-cli` passed; `personal` in `packages.mjs` passed with all six modules. Another AI agent reviewed Focus and Goals; its findings are fixed, and the fixes were not reviewed again.

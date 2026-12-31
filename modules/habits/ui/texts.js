@@ -6,6 +6,10 @@ export const TEXTS = {
     /** @param {number} days */
     goals: (days) =>
       days === 7 ? "Every day" : days === 1 ? "Once a week" : `${days} days a week`,
+    reminder: "Reminder",
+    /** @param {string} time */
+    remindsAt: (time) => `reminder at ${time}`,
+    reminderFailed: "The habit is saved, but Qne cannot remind you of it.",
     add: "Add",
     save: "Save",
     cancel: "Cancel",
@@ -16,6 +20,7 @@ export const TEXTS = {
     archived: "Archived",
     empty: "You have no habits yet.",
     needsTitle: "Write what you want to do.",
+    needsTime: "Write the whole time, or none.",
     oneAtATime: "Save or cancel this one first.",
     /** @param {number} done
      * @param {number} goal */
@@ -45,6 +50,10 @@ export const TEXTS = {
     goal: "Ne sıklıkta",
     /** @param {number} days */
     goals: (days) => (days === 7 ? "Her gün" : `Haftada ${days} gün`),
+    reminder: "Hatırlatma",
+    /** @param {string} time */
+    remindsAt: (time) => `hatırlatma ${time}`,
+    reminderFailed: "Alışkanlık kaydedildi ama Qne onu hatırlatamıyor.",
     add: "Ekle",
     save: "Kaydet",
     cancel: "Vazgeç",
@@ -55,6 +64,7 @@ export const TEXTS = {
     archived: "Arşiv",
     empty: "Henüz alışkanlığınız yok.",
     needsTitle: "Ne yapmak istediğinizi yazın.",
+    needsTime: "Saati tam yazın ya da boş bırakın.",
     oneAtATime: "Önce bunu kaydedin ya da vazgeçin.",
     /** @param {number} done
      * @param {number} goal */

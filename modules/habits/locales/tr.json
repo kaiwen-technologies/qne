@@ -1,4 +1,5 @@
 {
   "module.name": "Alışkanlıklar",
-  "storage.reason": "Alışkanlıklarınızı saklamak için"
+  "storage.reason": "Alışkanlıklarınızı saklamak için",
+  "notifications.reason": "Bir alışkanlığı seçtiğiniz saatte hatırlatmak için"
 }

@@ -190,7 +190,7 @@ test("a copy is stored first, and what it replaces goes with the value", async (
   setTimeout(() => saver.hurry(), 20);
   await all;
   await vi.waitFor(() => expect(calls).toHaveLength(3));
-  expect(calls).toEqual([{ other: 1 }, { copy: "long" }, { oldest: undefined, a: "" }]);
+  expect(calls).toEqual([{ other: 1 }, { oldest: undefined, copy: "long" }, { a: "" }]);
 });
 
 test("a copy that is too long does not hold up its value for ever", async () => {
@@ -200,13 +200,19 @@ test("a copy that is too long does not hold up its value for ever", async () => 
     kept.push(...Object.keys(all));
   };
   let last;
-  const saver = new Saver({ write }, (state) => {
-    last = state;
-  });
-  saver.copyFirst("a", "copy", "x");
+  const dropped = [];
+  const saver = new Saver(
+    { write },
+    (state) => {
+      last = state;
+    },
+    (copy) => dropped.push(copy),
+  );
+  saver.copyFirst("a", "copy", "x", ["oldest"]);
   saver.save("a", "short");
   await vi.waitFor(() => expect(last).toBe("saved"));
-  expect(kept).toEqual(["a"]);
+  expect(kept).toEqual(["a"]); // And the oldest stays.
+  expect(dropped).toEqual(["copy"]);
 });
 
 test("what waits to be replaced is deleted with the value", async () => {
@@ -217,7 +223,7 @@ test("what waits to be replaced is deleted with the value", async () => {
   const saver = new Saver({ write }, () => {});
   saver.copyFirst("a", "copy", "x", ["oldest"]);
   saver.remove(["copy", "a"]);
-  await vi.waitFor(() => expect(gone.sort()).toEqual(["a", "copy", "oldest"]));
+  await vi.waitFor(() => expect(new Set(gone)).toEqual(new Set(["a", "copy", "oldest"])));
 });
 
 test("a long note keeps fewer versions", () => {

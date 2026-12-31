@@ -9,5 +9,8 @@
   "coreRange": ">=0.0.0",
   "platforms": ["windows-x64"],
   "runtime": { "tier": "isolated", "entrypoint": "ui/index.html" },
-  "permissions": [{ "capability": "storage.module", "reasonKey": "storage.reason" }]
+  "permissions": [
+    { "capability": "storage.module", "reasonKey": "storage.reason" },
+    { "capability": "notifications.show", "reasonKey": "notifications.reason" }
+  ]
 }

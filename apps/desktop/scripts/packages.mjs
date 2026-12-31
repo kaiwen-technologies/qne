@@ -892,10 +892,22 @@ const scenarios = {
       await press("Habits");
       const habits = await use(port, HABITS);
       await habits.shows("You have no habits yet.");
-      await habits.run(`type("input.title", "Kitap oku"); button("Add").click();`);
-      await habits.shows("0 days in a row");
+      await habits.run(`type("input.title", "Kitap oku"); type("[type=time]", "23:59");
+        button("Add").click();`);
+      await habits.shows("reminder at 23:59, this week 0 of 7, 0 days in a row");
       await habits.run(`document.querySelector(".day[aria-current]").click()`);
       await habits.shows("1 day in a row");
+      // Today it is done, so six are left.
+      await until("the next days are planned", () =>
+        habits.run(`return (async () => {
+          let planned = 0;
+          for await (const [, one] of qne.storage.entries("remind:")) if (one) planned++;
+          return planned === 6; })()`),
+      );
+      assert.equal(
+        await habits.run(`return document.querySelector("[role=alert]").textContent`),
+        "",
+      );
       await leave();
 
       await press("Journal");

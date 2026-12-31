@@ -1,4 +1,5 @@
 {
   "module.name": "Habits",
-  "storage.reason": "To keep your habits"
+  "storage.reason": "To keep your habits",
+  "notifications.reason": "To remind you of a habit at a time that you choose"
 }

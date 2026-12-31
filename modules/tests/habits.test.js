@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { makeHabit, monthKey, recentWeeks, streak, thisWeek } from "../habits/ui/habits.js";
+import { makeHabit, monthKey, plan, recentWeeks, streak, thisWeek } from "../habits/ui/habits.js";
 import { count, uncount, weekday } from "../shared/ui/days.js";
 
 // 2027-01-04 was a Monday.
@@ -35,4 +35,20 @@ test("a goal is between one and seven days", () => {
     7, 3, 7, 7,
   ]);
   expect(monthKey("x", "2027-01-05")).toBe("days:x:2027-01");
+});
+
+test("a habit reminds on the days on which it is still to be done", () => {
+  const now = new Date(2027, 0, 6, 10, 0); // A Wednesday.
+  const habit = (fields) => ({ ...makeHabit({ title: "Read", goal: 7 }), id: "a", ...fields });
+  const days = (fields, done = []) =>
+    [...plan([habit(fields)], () => new Set(done), now).keys()].map((key) => key.slice(-2));
+  expect(days({ reminder: "20:00" })).toEqual(["06", "07", "08", "09", "10", "11", "12"]);
+  expect(days({ reminder: "09:00" })).toEqual(["07", "08", "09", "10", "11", "12"]); // Too late.
+  expect(days({ reminder: "20:00" }, ["2027-01-06"])[0]).toBe("07");
+  // The goal of this week is reached.
+  expect(days({ reminder: "20:00", goal: 2 }, ["2027-01-04", "2027-01-05"])).toEqual(["11", "12"]);
+  expect(days({ reminder: null })).toEqual([]);
+  expect(days({ reminder: "20:00", archived: true })).toEqual([]);
+  const [first] = plan([habit({ reminder: "20:00" })], () => new Set(), now).values();
+  expect(first).toEqual({ at: new Date(2027, 0, 6, 20, 0).getTime(), title: "Read" });
 });

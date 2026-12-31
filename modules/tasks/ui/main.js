@@ -8,11 +8,11 @@ import {
   MOST_STEPS,
   makeTask,
   moment,
-  notice,
   REPEATS,
   TASK,
   TELL,
 } from "./tasks.js";
+import { notice } from "./text.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./tasks.js").Step} Step */

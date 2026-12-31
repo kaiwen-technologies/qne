@@ -1,9 +1,21 @@
 import { count, today, uncount } from "./days.js";
-import { DAYS, HABIT, makeHabit, monthKey, recentWeeks, streak, thisWeek } from "./habits.js";
+import {
+  DAYS,
+  HABIT,
+  makeHabit,
+  monthKey,
+  plan,
+  REMIND,
+  recentWeeks,
+  streak,
+  thisWeek,
+} from "./habits.js";
 import { ask, el, problem, turns } from "./parts.js";
+import { notice } from "./text.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./habits.js").Habit} Habit */
+/** @typedef {import("./habits.js").Reminder} Reminder */
 
 const WEEKS = 26;
 const GOALS = [7, 6, 5, 4, 3, 2, 1];
@@ -72,8 +84,78 @@ function change(make, message = "") {
     }
     said.textContent = message;
     show();
+    remind();
     return true;
   });
+}
+
+/** Stores what is known of the reminders, in parts that fit into one call.
+ * @param {[string, Reminder | false | undefined][]} all */
+async function keep(all) {
+  for (let from = 0; from < all.length; from += 100) {
+    const some = all.slice(from, from + 100);
+    await qne.storage.write(/** @type {Record<string, any>} */ (Object.fromEntries(some)));
+    for (const [key, value] of some) {
+      if (value === undefined) stored.delete(key);
+      else stored.set(key, value);
+    }
+  }
+}
+
+let reminding = false;
+let remindAgain = false;
+
+/** So many calls at once, and after them one each time: what the user does goes before. */
+const AT_ONCE = 5;
+const PAUSE = 400;
+
+/** Tells Qne what changed in the reminders of the next days. */
+async function remind() {
+  remindAgain = true;
+  if (reminding || !loaded) return;
+  reminding = true;
+  let calls = 0;
+  while (remindAgain) {
+    remindAgain = false;
+    /** @type {[string, Reminder | undefined][]} */
+    const finished = [];
+    try {
+      const wanted = plan(habits(), doneDays);
+      const known = [...stored].filter(([key]) => key.startsWith(REMIND));
+      // Those of earlier days are only forgotten: the user may not have seen them yet.
+      const [old, present] = [known, known].map((all, index) =>
+        all.filter(([key]) => key.slice(-10) < today() === (index === 0)),
+      );
+      /** @type {[string, Reminder | undefined][]} The next ones first. */
+      const work = [];
+      for (const [key, value] of present ?? []) {
+        const { at = Number.POSITIVE_INFINITY } = /** @type {Partial<Reminder>} */ (value || {});
+        if (!wanted.has(key) && at > Date.now()) work.push([key, undefined]);
+      }
+      for (const [key, one] of [...wanted].sort(([, a], [, b]) => a.at - b.at)) {
+        const has = /** @type {Reminder | false | undefined} */ (stored.get(key));
+        if (!has || has.at !== one.at || has.title !== one.title) work.push([key, one]);
+      }
+      // If the module is closed in between, all of these are asked for again.
+      await keep([
+        ...(old ?? []).map(([key]) => /** @type {[string, undefined]} */ ([key, undefined])),
+        ...work.map(([key]) => /** @type {[string, false]} */ ([key, false])),
+      ]);
+      for (const [key, one] of work) {
+        if (++calls > AT_ONCE) await new Promise((done) => setTimeout(done, PAUSE));
+        // The user did something meanwhile. It is planned again.
+        if (remindAgain) break;
+        if (one) await qne.notifications.show({ ...notice(one.title), at: one.at, key });
+        else await qne.notifications.cancel(key);
+        finished.push([key, one]);
+      }
+      await keep(finished);
+    } catch {
+      // It is tried again with the next change and at the next start.
+      alert.textContent = t().reminderFailed;
+    }
+  }
+  reminding = false;
 }
 
 /** Marks the day as done, or no longer.
@@ -134,6 +216,10 @@ function fields(place, one) {
   });
   const goal = el("select", {}, ...GOALS.map((days) => el("option", { value: String(days) })));
   goal.value = String(one?.goal ?? 7);
+  const time = el("input", { type: "time", value: one?.reminder ?? "" });
+  const timeName = el("label", { className: "row muted" });
+  const timeText = el("span");
+  timeName.append(timeText, time);
   const ok = el("button", { type: "button", className: "primary", onclick: save });
   const cancel = el("button", { type: "button", className: "quiet", onclick: close });
   let busy = false;
@@ -145,8 +231,14 @@ function fields(place, one) {
       title.focus();
       return;
     }
+    // Half a time is none.
+    if (time.validity.badInput) {
+      alert.textContent = t().needsTime;
+      time.focus();
+      return;
+    }
     busy = true;
-    const written = { title: title.value, goal: Number(goal.value) };
+    const written = { title: title.value, goal: Number(goal.value), reminder: time.value };
     const saved = await change(() => {
       const made = makeHabit(written, one && habit(one.id));
       return { [HABIT + made.id]: made };
@@ -157,7 +249,7 @@ function fields(place, one) {
     if (one) close();
     else {
       // The next one may have been begun meanwhile.
-      if (title.value === written.title) title.value = "";
+      if (title.value === written.title) title.value = time.value = "";
       title.focus();
     }
   }
@@ -171,7 +263,7 @@ function fields(place, one) {
     )?.focus();
   }
 
-  place.replaceChildren(title, goal, ok, ...(one ? [cancel] : []));
+  place.replaceChildren(title, goal, timeName, ok, ...(one ? [cancel] : []));
   title.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.isComposing) save();
   });
@@ -180,6 +272,7 @@ function fields(place, one) {
     title.ariaLabel = title.placeholder = texts.what;
     goal.ariaLabel = texts.goal;
     for (const option of goal.options) option.textContent = texts.goals(Number(option.value));
+    timeText.textContent = texts.reminder;
     ok.textContent = texts[one ? "save" : "add"];
     cancel.textContent = texts.cancel;
   };
@@ -241,6 +334,7 @@ function row(one) {
       { className: "muted" },
       [
         texts.goals(one.goal),
+        ...(one.reminder ? [texts.remindsAt(one.reminder)] : []),
         texts.week(thisWeek(done, day), one.goal),
         texts.streak(streak(done, one.goal, day), one.goal),
       ].join(", "),
@@ -342,6 +436,7 @@ setInterval(() => {
   if (day === today()) return;
   day = today();
   show();
+  remind();
 }, 30_000);
 
 show();
@@ -350,6 +445,7 @@ try {
   loaded = true;
   translate = fields(adding);
   show();
+  remind();
 } catch {
   // Writing now could hide what is there.
   alert.textContent = t().loadFailed;

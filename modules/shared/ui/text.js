@@ -22,3 +22,11 @@ export function finder(query) {
     return words.every((word) => all.includes(word));
   };
 }
+
+/** The title of a notification is shorter than what people write.
+ * @param {string} title */
+export function notice(title) {
+  const letters = [...title];
+  if (letters.length <= 100) return { title };
+  return { title: `${letters.slice(0, 99).join("")}…`, body: title };
+}

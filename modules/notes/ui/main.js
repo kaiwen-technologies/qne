@@ -89,16 +89,20 @@ document.body.append(
   ),
 );
 
-const saver = new Saver(qne.storage, (now) => {
-  const error = typeof now === "object";
-  state.textContent = error ? "" : t()[now];
-  // It may be another one than the open one.
-  const id = error ? now.key?.split(":")[1] : undefined; // Of the note or of its version.
-  const other = id !== open?.id && notes.get(id ?? "");
-  const name = other ? `${nameOf(other)}: ` : "";
-  alert.textContent = error ? name + problem(now.error, language) : "";
-  retry.hidden = !error;
-});
+const saver = new Saver(
+  qne.storage,
+  (now) => {
+    const error = typeof now === "object";
+    state.textContent = error ? "" : t()[now];
+    // It may be another one than the open one.
+    const id = error ? now.key?.split(":")[1] : undefined; // Of the note or of its version.
+    const other = id !== open?.id && notes.get(id ?? "");
+    const name = other ? `${nameOf(other)}: ` : "";
+    alert.textContent = error ? name + problem(now.error, language) : "";
+    retry.hidden = !error;
+  },
+  dropped,
+);
 
 /** @param {boolean} toTrash */
 function go(toTrash) {
@@ -137,8 +141,9 @@ function write(from) {
 const lastVersions = new Map();
 let looking = false;
 
-/** Keeps the present state of the open note as an older version. */
-function keepVersion() {
+/** Keeps the present state of the open note as an older version.
+ * @param {boolean} [trim] */
+function keepVersion(trim = true) {
   if (!open || !notes.has(open.id)) return;
   const { id, title, text, tags, changed } = open;
   const version = { title, text, tags };
@@ -148,7 +153,7 @@ function keepVersion() {
     return;
   }
   lastVersions.set(id, same);
-  const { note, gone } = putAway(open);
+  const { note, gone } = putAway(open, Date.now(), trim);
   const old = gone.map((written) => versionKey(id, written));
   saver.copyFirst(NOTE + id, versionKey(id, changed), version, old);
   open = note;
@@ -229,7 +234,7 @@ async function compare(id, written) {
     confirm: t().bringBack,
   });
   if (!agreed || open?.id !== id) return;
-  keepVersion();
+  keepVersion(false);
   open = { ...open, ...version, changed: Date.now() };
   keep(open);
   show(open);
@@ -256,6 +261,34 @@ function leave(said) {
   heading.focus();
 }
 
+/** Forgets a version that could not be stored.
+ * @param {string} copy */
+function dropped(copy) {
+  const [, id = "", written] = copy.split(":");
+  const note = notes.get(id);
+  if (!note) return;
+  const versions = note.versions?.filter((at) => at !== Number(written));
+  lastVersions.delete(id);
+  if (open?.id === id) open = { ...open, versions };
+  notes.set(id, { ...note, versions });
+  saver.save(NOTE + id, { ...note, versions });
+  update();
+}
+
+/** Deletes versions that no note names, because the module was closed at that moment.
+ * @param {Note[]} gone */
+async function sweep(gone) {
+  try {
+    for (const { id } of gone) {
+      const left = [];
+      for await (const [key] of qne.storage.entries(versionKey(id, 0).slice(0, -1))) left.push(key);
+      if (left.length) await saver.remove(left);
+    }
+  } catch {
+    // Everything that the notes name is deleted without this.
+  }
+}
+
 /** @param {Note[]} gone */
 function discard(gone) {
   for (const { id } of gone) notes.delete(id);
@@ -264,6 +297,7 @@ function discard(gone) {
     ...gone.flatMap(({ id, versions = [] }) => versions.map((at) => versionKey(id, at))),
     ...gone.map(({ id }) => NOTE + id),
   ]);
+  sweep(gone);
   leave(t().deleted);
 }
 
