@@ -1,10 +1,11 @@
-// Finds a day, a time and a repetition at the end of what somebody wrote for a task.
+// Finds a day, a time, a repetition and a duration at the end of what somebody wrote for a task.
 import { count, today, two, uncount, weekday } from "./days.js";
+import { LENGTHS } from "./tasks.js";
 import { fold } from "./text.js";
 
 /** @typedef {import("./tasks.js").Repeat} Repeat */
-/** @typedef {{ title: string, date: string, time: string, repeat: Repeat | "" }} Found */
-/** @typedef {{ day?: number, time?: string, repeat?: Repeat, on?: number }} Part */
+/** @typedef {{ title: string, date: string, time: string, repeat: Repeat | "", minutes: number }} Found */
+/** @typedef {{ day?: number, time?: string, repeat?: Repeat, on?: number, minutes?: number }} Part */
 
 // As `fold` leaves them.
 const WEEKDAYS = [
@@ -72,6 +73,11 @@ function clock(hour, minutes = "00", late = false) {
  * @returns {Part | undefined} */
 const onDay = (day) => (day === undefined ? undefined : { day });
 
+/** A duration that a task can have, or nothing.
+ * @param {number} minutes
+ * @returns {Part | undefined} */
+const lasting = (minutes) => (LENGTHS.includes(minutes) ? { minutes } : undefined);
+
 /** What can be written, and what it means on the day `now`.
  * @type {[RegExp, (now: number, ...groups: (string | undefined)[]) => Part | undefined][]} */
 const RULES = [
@@ -134,7 +140,22 @@ const RULES = [
     new RegExp(`^(?:her|every) (${DAY})(?: gunu)?$`),
     (_, name) => ({ repeat: "weekly", on: place(WEEKDAYS, name) }),
   ],
+  [/^(?:for )?(\d{1,3}) ?(?:dk|dakika|min|mins|minutes?)$/, (_, number) => lasting(Number(number))],
+  [
+    /^(?:for )?(\d{1,2})(?:[.,](5))? ?(?:saat|hours?|hr|hrs)(?: (\d{1,2}) ?(?:dk|dakika|min|mins|minutes?))?$/,
+    (_, hours, half, minutes = "0") =>
+      half && minutes !== "0"
+        ? undefined
+        : lasting(Number(hours) * 60 + (half ? 30 : Number(minutes))),
+  ],
+  [/^(?:yarim saat|(?:for )?half an hour)$/, () => lasting(30)],
+  [/^(?:bir bucuk saat)$/, () => lasting(90)],
+  [/^(?:bir saat|(?:for )?(?:an|one) hour)$/, () => lasting(60)],
 ];
+/** Before a duration these give it another meaning, as in "in 30 minutes" or "günde 1 saat". */
+const NOT_LASTING = new Set(
+  "in within after every last first least most her gunde haftada son ilk az fazla".split(" "),
+);
 /** After these the rest of the title would mean something else, as in "every 2 weeks", "last Friday"
  * or "15:00 - 16:00". */
 const OPEN = new Set(
@@ -187,11 +208,13 @@ export function capture(text, at = new Date()) {
   for (;;) {
     const found = last(plain.slice(0, end), now);
     if (!found) break;
-    const { day, time, repeat, on } = found.part;
+    const { day, time, repeat, on, minutes } = found.part;
+    if (minutes && NOT_LASTING.has(plain[end - found.length - 1] ?? "")) break;
     // The second day or time is part of the title, and so is all before it.
     if (
       (time && all.time) ||
       (repeat && all.repeat) ||
+      (minutes && all.minutes) ||
       ((day ?? on) !== undefined && (all.day ?? all.on) !== undefined)
     )
       break;
@@ -200,13 +223,17 @@ export function capture(text, at = new Date()) {
   }
   if (end === words.length || OPEN.has(plain[end - 1] ?? "") || /[-–—]$/.test(words[end - 1] ?? ""))
     return;
-  const { time = "", repeat = "", on } = all;
+  const { time = "", repeat = "", on, minutes = 0 } = all;
   let { day } = all;
+  const title = words.slice(0, end).join(" ");
+  // A duration alone says nothing about a day.
+  if (day === undefined && on === undefined && !time && !repeat)
+    return { title, date: "", time, repeat, minutes };
   if (day === undefined) {
     const over = time && time <= `${two(at.getHours())}:${two(at.getMinutes())}`;
     day = over ? now + 1 : now;
     if (on !== undefined) day += (on - weekday(day) + 7) % 7;
     if (repeat === "weekdays") while (weekday(day) > 4) day++;
   }
-  return { title: words.slice(0, end).join(" "), date: uncount(day), time, repeat };
+  return { title, date: uncount(day), time, repeat, minutes };
 }

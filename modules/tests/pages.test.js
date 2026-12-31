@@ -281,6 +281,23 @@ test("tasks say how long they take, alone and together", async () => {
   await vi.waitFor(() => expect(someday()).toBe("Without a date about 30 min"));
 });
 
+test("a duration in the title of a new task is offered", async () => {
+  await import("../tasks/ui/main.js");
+  type("input.title", "Write report 30 min");
+  const offer = () => buttons().find((b) => b.textContent.startsWith("Use “"));
+  expect(offer().textContent).toBe("Use “Write report”: 30 min");
+  type(".minutes", "5"); // Already chosen.
+  expect(offer()).toBeUndefined();
+  type(".minutes", "");
+  offer().click();
+  expect(document.querySelector(".minutes").value).toBe("30");
+  expect(document.querySelector("[type=date]").value).toBe("");
+  press("Add");
+  await vi.waitFor(() =>
+    expect(first("task:")).toMatchObject({ title: "Write report", minutes: 30, date: null }),
+  );
+});
+
 test("the time of a group counts tasks that are not drawn yet", async () => {
   const task = { date: null, time: null, repeat: null, day: null, done: null, minutes: 60 };
   for (let i = 0; i < 120; i++)
@@ -1139,7 +1156,7 @@ test("a day at the end of a new task is offered, and taken only when the user wa
   await import("../tasks/ui/main.js");
   const offered = () => buttons().find((b) => b.textContent.startsWith("Use “"));
   type("input.title", "Call <b>Ada</b> 2099-01-05 09:30");
-  expect(offered().textContent).toBe("Use “Call <b>Ada</b>” on Jan 5, 2099 09:30");
+  expect(offered().textContent).toBe("Use “Call <b>Ada</b>”: Jan 5, 2099 09:30");
   press("Add"); // Without taking it.
   await vi.waitFor(() => expect(first("task:")).toMatchObject({ date: null }));
   expect(first("task:").title).toBe("Call <b>Ada</b> 2099-01-05 09:30");
@@ -1167,7 +1184,7 @@ test("what is offered is what is taken, also after midnight", async () => {
     await import("../tasks/ui/main.js");
     type("input.title", "Dentist tomorrow");
     vi.setSystemTime(new Date(2027, 0, 7, 0, 1));
-    press("Use “Dentist” on Jan 7, 2027");
+    press("Use “Dentist”: Jan 7, 2027");
     expect(document.querySelector("[type=date]").value).toBe("2027-01-07");
   } finally {
     vi.useRealTimers();

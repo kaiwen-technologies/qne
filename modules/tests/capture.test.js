@@ -80,3 +80,37 @@ test("weekdays begin after the weekend", () => {
   const { date } = capture("Work every weekday", new Date(2027, 0, 9, 10, 0));
   expect(date).toBe("2027-01-11");
 });
+
+test("a duration at the end is found, with or without a day", () => {
+  const all = (text) => {
+    const found = capture(text, NOW);
+    return found && [found.title, found.date.slice(5), found.time, found.minutes].join("|");
+  };
+  for (const [text, expected] of [
+    ["Rapor yaz 30 dk", "Rapor yaz|||30"],
+    ["Rapor yaz yarın 2 saat", "Rapor yaz|01-07||120"],
+    ["Rapor yaz 45 dakika yarın 15:00", "Rapor yaz|01-07|15:00|45"],
+    ["Toplantı yarın saat 9 1 saat", "Toplantı|01-07|09:00|60"],
+    ["Rapor 1,5 saat", "Rapor|||90"],
+    ["Rapor 1 saat 30 dk.", "Rapor|||90"],
+    ["Ütü yarım saat", "Ütü|||30"],
+    ["Ders bir buçuk saat", "Ders|||90"],
+    ["Write report for 2 hours", "Write report|||120"],
+    ["Read half an hour tomorrow", "Read|01-07||30"],
+    ["Call 15min", "Call|||15"],
+    ["İlaç her 30 dk yarın", "İlaç her 30 dk|01-07||0"],
+    ["Dişçi yarın", "Dişçi|01-07||0"],
+  ])
+    expect(all(text), text).toBe(expected);
+  for (const text of [
+    "Rapor 7 dk", // Cannot be chosen.
+    "Rapor 0 dk",
+    "Call back in 30 minutes",
+    "Stretch every 2 hours",
+    "Yürü günde 1 saat",
+    "En az 1 saat",
+    "30 dk",
+    "Ara 2 saat sonra",
+  ])
+    expect(all(text), text).toBeUndefined();
+});

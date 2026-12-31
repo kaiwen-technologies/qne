@@ -8,7 +8,7 @@ Last updated: 2026-12-31.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 57 | 58. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 58 | 59. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-capture-durations`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. The 96 tests of the modules and `personal` in `packages.mjs` passed. Not reviewed by another agent.
 
 `feat/wp-07-task-durations`, Windows 11, 2026-12-31, no CI at the time of writing: no Rust code changed. The 94 tests of the modules and `personal` in `packages.mjs` passed; `personal` does not try durations. Another AI agent found an unclear Turkish word and that a sum looked complete when some tasks had no estimate; both are fixed, and the fixes were not reviewed again.
 
