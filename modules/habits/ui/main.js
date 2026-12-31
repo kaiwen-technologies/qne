@@ -33,6 +33,9 @@ const stored = new Map();
 /** @type {string | undefined} The habit that is being edited. */
 let editing;
 let day = today();
+/** How many weeks before the last seven days are shown, by habit.
+ * @type {Map<string, number>} */
+const back = new Map();
 let loaded = false;
 let translate = () => {};
 let translateRow = () => {};
@@ -300,6 +303,7 @@ async function archive(id, away) {
   const one = habit(id);
   if (!one) return;
   const message = away ? t().nowArchived(one.title) : "";
+  back.delete(id);
   const moved = await change(() => {
     const now = habit(id);
     return now && { [HABIT + id]: { ...now, archived: away } };
@@ -477,9 +481,15 @@ function row(one) {
     return place;
   }
   const done = doneDays(one.id);
-  const short = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" });
+  const ago = back.get(one.id) ?? 0;
+  const short = new Intl.DateTimeFormat(language, {
+    weekday: "short",
+    // Of an earlier week, the weekday alone does not say which day it is.
+    ...(ago ? { day: "numeric", month: "short" } : {}),
+    timeZone: "UTC",
+  });
   const long = new Intl.DateTimeFormat(language, { dateStyle: "full", timeZone: "UTC" });
-  const last = Array.from({ length: 7 }, (_, ago) => uncount(count(day) - 6 + ago));
+  const last = Array.from({ length: 7 }, (_, index) => uncount(count(day) - 7 * ago - 6 + index));
   const { amount, unit = "" } = one;
   const weeks = recentWeeks(day, WEEKS);
   const all = weeks.flat().filter((date) => done.has(date)).length;
@@ -540,7 +550,7 @@ function row(one) {
               "aria-haspopup": "dialog",
               onclick: () => askAmount(one, date, name),
             },
-            much ? `${text} ${written(much)}` : text,
+            much ? `${text}${ago ? ":" : ""} ${written(much)}` : text,
           );
         }
         return el(
@@ -560,8 +570,15 @@ function row(one) {
           text,
         );
       }),
+      // It counts for today, which is not among earlier days.
       Boolean(amount) &&
+        !ago &&
         button(texts.oneMore(unit), one, { onclick: () => enter(one.id, day, (now) => now + 1) }),
+      button(texts.earlier, one, {
+        className: "quiet earlier",
+        onclick: () => leaf(one.id, ago + 1),
+      }),
+      ago > 0 && button(texts.later, one, { onclick: () => leaf(one.id, ago - 1) }),
     ),
     el(
       "div",
@@ -571,6 +588,24 @@ function row(one) {
         .map((date) => el("i", { className: date > day ? "ahead" : done.has(date) ? "done" : "" })),
     ),
   );
+}
+
+/** Shows seven other days of a habit.
+ * @param {string} id
+ * @param {number} weeks Before the last seven days. */
+function leaf(id, weeks) {
+  if (weeks) back.set(id, weeks);
+  else back.delete(id);
+  show();
+  const row = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  // The button to later days is gone once there are none.
+  if (!weeks) /** @type {HTMLElement | null} */ (row?.querySelector(".earlier"))?.focus();
+  const [first, last] = [...(row?.querySelectorAll("[data-date]") ?? [])]
+    .filter((_, index) => index % 6 === 0)
+    .map((button) => new Date(button.getAttribute("data-date") ?? ""));
+  if (!first || !last) return;
+  const range = new Intl.DateTimeFormat(language, { dateStyle: "long", timeZone: "UTC" });
+  said.textContent = `${habit(id)?.title}: ${range.formatRange(first, last)}`;
 }
 
 /** Finds the focus of a list again in the next one. */
@@ -635,6 +670,9 @@ qne.onContext((context) => {
 setInterval(() => {
   if (day === today()) return;
   day = today();
+  // The days that are shown are others now.
+  back.clear();
+  said.textContent = "";
   show();
   remind();
 }, 30_000);
