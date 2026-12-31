@@ -17,7 +17,10 @@ import { finder, fold } from "./text.js";
  * @property {number} [kept] When the last of them was put away.
  *
  * @typedef {Pick<Note, "title" | "text" | "tags">} Version
- * @typedef {{ id: string, name: string }} Folder
+ * @typedef {object} Folder
+ * @property {string} id
+ * @property {string} name
+ * @property {string} [inside] The id of the folder it is in. One that is gone counts as none.
  */
 
 export const NOTE = "note:";
@@ -85,16 +88,85 @@ export function nameOf({ title, text }) {
   return title.trim() || (text.trim().split("\n", 1)[0] ?? "").slice(0, 120);
 }
 
+/** The folder and those it is in, from the inside out.
+ * @param {Map<string, Folder>} folders
+ * @param {string | undefined} id */
+export function outward(folders, id = "") {
+  /** @type {Set<Folder>} */
+  const all = new Set();
+  // It ends even if two are in each other.
+  for (let one = folders.get(id); one && !all.has(one); one = folders.get(one.inside ?? "")) {
+    all.add(one);
+  }
+  return [...all];
+}
+
+/** Whether a folder is the other one or somewhere in it.
+ * @param {Map<string, Folder>} folders
+ * @param {string | undefined} id
+ * @param {string} outer */
+export const isWithin = (folders, id, outer) =>
+  outward(folders, id).some((one) => one.id === outer);
+
+/** The others of this name by the place they are in, which is empty for the top. Two of one name in
+ * one place could not be told apart.
+ * @param {Map<string, Folder>} folders
+ * @param {Folder} one */
+export function namesakes(folders, { id, name }) {
+  const same = [...folders.values()].filter((o) => o.id !== id && fold(o.name) === fold(name));
+  return new Map(same.map((other) => [placeOf(folders, other), other]));
+}
+
+/** @param {Map<string, Folder>} folders
+ * @param {Folder} one */
+export const placeOf = (folders, { inside = "" }) => (folders.has(inside) ? inside : "");
+
+/** Takes a folder away. Those in it go to the top, with another name if theirs is there already.
+ * @param {Map<string, Folder>} folders
+ * @param {string} id
+ * @returns {Folder[]} The ones that changed. */
+export function withoutFolder(folders, id) {
+  const children = [...folders.values()].filter((one) => one.inside === id && one.id !== id);
+  folders.delete(id);
+  return children.map(({ inside: _, ...child }) => {
+    const { name } = child;
+    folders.set(child.id, child);
+    for (let n = 2; namesakes(folders, child).has(""); n += 1) child.name = `${name} (${n})`;
+    return child;
+  });
+}
+
+/** Every folder with its whole name, each one after the one it is in.
+ * @param {Map<string, Folder>} folders
+ * @param {string} language
+ * @returns {[id: string, name: string][]} */
+export function inOrder(folders, language) {
+  const { compare } = new Intl.Collator(language, { numeric: true });
+  const all = [...folders.keys()].map((id) => outward(folders, id).reverse());
+  all.sort((a, b) => {
+    const at = a.findIndex((one, index) => one !== b[index]);
+    const [one, other] = [a[at], b[at]];
+    if (!one || !other) return a.length - b.length;
+    // "Week 1" and "Week 01" are the same here, but what is in them stays apart.
+    return compare(one.name, other.name) || (one.id < other.id ? -1 : 1);
+  });
+  return all.map((path) => [path.at(-1)?.id ?? "", path.map(({ name }) => name).join(" / ")]);
+}
+
 /** Those of the list or of the trash: pinned first, then the last changed.
  * @param {Iterable<Note>} notes
  * @param {{ query?: string, trash?: boolean, folder?: string, folders?: Map<string, Folder> }} [what]
- *   `folder` is an id, `NOWHERE`, or empty for all. */
+ *   `folder` is an id, `NOWHERE`, or empty for all. Folders inside it count as well. */
 export function find(notes, { query = "", trash = false, folder = "", folders } = {}) {
   const matches = finder(query);
+  const known = folders ?? new Map();
+  const wanted = new Set([...known.keys()].filter((id) => isWithin(known, id, folder)));
+  /** @param {string} [id] */
+  const isThere = (id = "") => (folder === NOWHERE ? !known.has(id) : !folder || wanted.has(id));
   const found = [...notes].filter(
     (note) =>
       Boolean(note.deleted) === trash &&
-      (!folder || (folders?.has(note.folder ?? "") ? note.folder : NOWHERE) === folder) &&
+      isThere(note.folder) &&
       matches(note, () => [note.title, note.text, ...note.tags.map((tag) => `#${tag}`)]),
   );
   return found.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.changed - a.changed);

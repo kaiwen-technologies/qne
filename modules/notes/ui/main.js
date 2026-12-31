@@ -6,6 +6,8 @@ import {
   canBeLinked,
   FOLDER,
   find,
+  inOrder,
+  isWithin,
   isWorthKeeping,
   linkingTo,
   links,
@@ -14,12 +16,15 @@ import {
   NOTE,
   NOWHERE,
   nameOf,
+  namesakes,
   newNote,
   nextBox,
+  placeOf,
   putAway,
   readTags,
   relink,
   versionKey,
+  withoutFolder,
 } from "./store.js";
 import { fold } from "./text.js";
 import { TEXTS } from "./texts.js";
@@ -60,9 +65,22 @@ const toTrash = el("button", { type: "button", className: "quiet", onclick: () =
 const emptyTrash = el("button", { type: "button", onclick: removeAll });
 const inFolder = el("select", { className: "grow", onchange: () => enter(inFolder.value) });
 const addFolder = el("button", { type: "button", className: "quiet", onclick: () => makeFolder() });
+const addInside = el("button", {
+  type: "button",
+  className: "quiet",
+  onclick: () => makeFolder({ inside: folder }),
+});
 const renameFolder = el("button", { type: "button", className: "quiet", onclick: rename });
 const removeFolder = el("button", { type: "button", className: "quiet", onclick: dissolve });
-const folderTools = el("div", { className: "row" }, renameFolder, removeFolder);
+const outer = el("select", { id: "outer", className: "grow", onchange: moveFolder });
+const outerLabel = el("label", { htmlFor: "outer", className: "muted" });
+const outerRow = el("div", { className: "row" }, outerLabel, outer);
+const folderTools = el(
+  "div",
+  { className: "tools" },
+  el("div", { className: "row" }, addInside, renameFolder, removeFolder),
+  outerRow,
+);
 const folderRow = el("div", { className: "row" }, inFolder, addFolder);
 const list = el("ul");
 const further = lengthen(list, showList);
@@ -175,25 +193,27 @@ function enter(id) {
   update();
 }
 
-/** @param {Folder} [before] */
-async function makeFolder(before) {
+/** @param {{ before?: Folder, inside?: string }} [what] The one to rename, or where a new one goes. */
+async function makeFolder({ before, inside } = {}) {
   const texts = t();
   const name = await askText({
-    title: before ? texts.renameFolder : texts.newFolder,
+    title: before ? texts.renameFolder : inside ? texts.newInside : texts.newFolder,
     value: before?.name,
     maxLength: 100,
     cancel: texts.cancel,
     confirm: before ? texts.rename : texts.make,
   });
   if (!name) return;
-  const same = [...folders.values()].find((one) => fold(one.name) === fold(name));
-  if (same && same.id !== before?.id) {
-    // Two with one name could not be told apart.
+  const made = {
+    ...(before ?? { id: crypto.randomUUID(), ...(inside && { inside }) }),
+    name,
+  };
+  const same = namesakes(folders, made).get(placeOf(folders, made));
+  if (same) {
     enter(same.id);
     count.textContent = texts.folderThere(same.name);
     return;
   }
-  const made = { id: before?.id ?? crypto.randomUUID(), name };
   folders.set(made.id, made);
   saver.save(FOLDER + made.id, made);
   enter(made.id);
@@ -202,10 +222,20 @@ async function makeFolder(before) {
 
 function rename() {
   const one = folders.get(folder);
-  if (one) makeFolder(one);
+  if (one) makeFolder({ before: one });
 }
 
-/** Deletes the folder. Its notes stay, because a folder that is gone counts as none. */
+/** Puts the folder into another one, or out of it. */
+function moveFolder() {
+  const one = folders.get(folder);
+  if (!one) return;
+  const moved = { id: one.id, name: one.name, ...(outer.value && { inside: outer.value }) };
+  folders.set(moved.id, moved);
+  saver.save(FOLDER + moved.id, moved);
+  update();
+}
+
+/** Deletes the folder. What is in it stays, because a folder that is gone counts as none. */
 async function dissolve() {
   const one = folders.get(folder);
   const texts = t();
@@ -217,7 +247,7 @@ async function dissolve() {
     confirm: texts.removeFolder,
   });
   if (!agreed) return;
-  folders.delete(one.id);
+  for (const child of withoutFolder(folders, one.id)) saver.save(FOLDER + child.id, child);
   saver.remove([FOLDER + one.id]);
   enter("");
   heading.focus();
@@ -231,18 +261,18 @@ function move() {
   else update();
 }
 
-/** Puts the folders into a list to choose from.
+/** Puts folders into a list to choose from.
  * @param {HTMLSelectElement} select
- * @param {[string, string][]} first
+ * @param {[id: string, name: string, disabled?: boolean][]} all
  * @param {string} chosen */
-function offer(select, first, chosen) {
-  const sorted = [...folders.values()].sort((a, b) => a.name.localeCompare(b.name, language));
-  const all = [...first, ...sorted.map(({ id, name }) => [id, name])];
+function offer(select, all, chosen) {
   const now = JSON.stringify(all);
   // Only when it changed, because the user may have it open.
   if (select.dataset.all !== now) {
     select.dataset.all = now;
-    select.replaceChildren(...all.map(([value, name]) => el("option", { value }, name)));
+    select.replaceChildren(
+      ...all.map(([value, name, disabled]) => el("option", { value, disabled }, name)),
+    );
   }
   select.value = chosen;
 }
@@ -251,20 +281,30 @@ function showFolders() {
   const texts = t();
   if (!folders.has(folder) && folder !== NOWHERE) folder = "";
   if (!folders.size) folder = "";
+  const all = inOrder(folders, language);
+  /** @param {string} [id] */
+  const known = (id = "") => (folders.has(id) ? id : "");
+  offer(inFolder, [["", texts.allNotes], [NOWHERE, texts.noFolder], ...all], folder);
+  offer(place, [["", texts.noFolder], ...all], known(open?.folder));
+  // Not into itself, and not where its name is taken.
+  const others = all.filter(([id]) => !isWithin(folders, id, folder));
+  const chosen = folders.get(folder);
+  const taken = chosen && namesakes(folders, chosen);
+  /** @type {[string, string][]} */
+  const places = [["", texts.outermost], ...others];
   offer(
-    inFolder,
-    [
-      ["", texts.allNotes],
-      [NOWHERE, texts.noFolder],
-    ],
-    folder,
+    outer,
+    places.map(([id, name]) => [id, name, taken?.has(id)]),
+    known(chosen?.inside),
   );
-  offer(place, [["", texts.noFolder]], folders.has(open?.folder ?? "") ? (open?.folder ?? "") : "");
+  outerLabel.textContent = texts.inside;
+  outerRow.hidden = !others.length;
+  addInside.textContent = texts.newInside;
   inFolder.ariaLabel = placeLabel.textContent = texts.folder;
   inFolder.hidden = !folders.size;
   placeRow.hidden = trash || !folders.size;
   addFolder.textContent = texts.newFolder;
-  renameFolder.textContent = texts.renameFolder;
+  renameFolder.textContent = texts.rename;
   removeFolder.textContent = texts.removeFolder;
   folderRow.hidden = trash || !loaded;
   folderTools.hidden = trash || !folders.has(folder);
