@@ -21,36 +21,34 @@ export function el(tag, properties = {}, ...children) {
   return element;
 }
 
-/**
- * Asks before something that cannot be undone. Cancel comes first, so it has the focus.
- * @param {{ title: string, meaning: string, cancel: string, confirm: string }} texts
- * @returns {Promise<boolean>}
- */
-export function ask({ title, meaning, cancel, confirm }) {
+/** @param {{ title: string, cancel: string, confirm: string }} texts
+ * @param {HTMLElement} content What the dialog is about, with the id `ask-meaning`.
+ * @returns {Promise<boolean>} Whether the user confirmed. */
+function confirmed({ title, cancel, confirm }, content) {
   return new Promise((resolve) => {
     let agreed = false;
+    const yes = () => {
+      agreed = true;
+      dialog.close();
+    };
     const dialog = el(
       "dialog",
       { "aria-labelledby": "ask-title", "aria-describedby": "ask-meaning" },
       el("h2", { id: "ask-title" }, title),
-      el("p", { id: "ask-meaning" }, meaning),
+      content,
       el(
         "div",
         { className: "row end" },
         el("button", { type: "button", onclick: () => dialog.close() }, cancel),
-        el(
-          "button",
-          {
-            type: "button",
-            onclick: () => {
-              agreed = true;
-              dialog.close();
-            },
-          },
-          confirm,
-        ),
+        el("button", { type: "button", onclick: yes }, confirm),
       ),
     );
+    dialog.addEventListener("keydown", (event) => {
+      const { target, key, isComposing, repeat } = event;
+      if (key !== "Enter" || isComposing || repeat || !(target instanceof HTMLInputElement)) return;
+      event.preventDefault();
+      yes();
+    });
     dialog.addEventListener("close", () => {
       dialog.remove();
       resolve(agreed);
@@ -58,6 +56,32 @@ export function ask({ title, meaning, cancel, confirm }) {
     document.body.append(dialog);
     dialog.showModal();
   });
+}
+
+/**
+ * Asks before something that cannot be undone. Cancel comes first, so it has the focus.
+ * @param {{ title: string, meaning: string, cancel: string, confirm: string }} texts
+ */
+export const ask = ({ meaning, ...texts }) =>
+  confirmed(texts, el("p", { id: "ask-meaning" }, meaning));
+
+/**
+ * Asks for one line of text.
+ * @param {{ title: string, value?: string, maxLength: number, cancel: string, confirm: string }} texts
+ * @returns {Promise<string | undefined>} Nothing if the user cancelled or left it empty.
+ */
+export async function askText({ value = "", maxLength, ...texts }) {
+  const field = el("input", {
+    type: "text",
+    id: "ask-meaning",
+    "aria-labelledby": "ask-title",
+    maxLength,
+    value,
+  });
+  const answer = confirmed(texts, field);
+  field.focus();
+  field.select();
+  return (await answer) ? field.value.trim() || undefined : undefined;
 }
 
 /** How much of a long list is drawn at first. Drawing thousands makes each key press slow. */

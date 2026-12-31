@@ -77,6 +77,11 @@ main {
   resize: none;
 }
 
+.linked {
+  max-height: 20vh;
+  overflow: auto;
+}
+
 .versions {
   max-height: 30vh;
   overflow: auto;

@@ -887,6 +887,10 @@ const scenarios = {
       await notes.run(`button("New note").click(); type("#title", "Alışveriş");
         type("#text", "Süt ve ekmek"); type("#tags", "ev");`);
       await notes.shows("Saved");
+      await notes.run(`button("New folder").click(); document.querySelector("dialog input").value = "Ev";
+        document.querySelector("dialog button:last-child").click();`);
+      await notes.shows("No notes in this folder.");
+      await notes.shows("Saved");
       await leave();
 
       await press("Habits");
@@ -971,6 +975,11 @@ const scenarios = {
       await press("Notes");
       const notes = await use(port + 20, NOTES);
       await notes.shows("Alışveriş");
+      await notes.run(`const select = document.querySelector(".side select");
+        select.value = select.options[2].value; select.dispatchEvent(new Event("change"));`);
+      await notes.shows("No notes in this folder.");
+      await notes.run(`const select = document.querySelector(".side select");
+        select.value = ""; select.dispatchEvent(new Event("change"));`);
       await notes.run(
         `type("[type=search]", "sut EKMEK"); document.querySelector(".note").click();`,
       );

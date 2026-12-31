@@ -149,6 +149,11 @@ dialog p {
   white-space: pre-wrap;
 }
 
+dialog input {
+  width: 24rem;
+  max-width: 100%;
+}
+
 dialog h2 {
   margin-bottom: 0.5rem;
 }

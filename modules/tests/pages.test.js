@@ -742,3 +742,89 @@ test("a habit reminds in the next days until it is done, renamed or archived", a
     vi.useRealTimers();
   }
 }, 20_000);
+
+/** Answers the dialog that asks for a line of text. */
+const answer = (value) => {
+  const field = document.querySelector("dialog input");
+  field.value = value;
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+};
+
+test("notes are in folders, which can be renamed and deleted without them", async () => {
+  stored.set("note:a", { ...old, id: "a", title: "Outside", text: "" });
+  await import("../notes/ui/main.js");
+  press("New folder");
+  answer("Work");
+  await vi.waitFor(() => expect(first("folder:")).toMatchObject({ name: "Work" }));
+  await vi.waitFor(() => expect(document.querySelectorAll(".note")).toHaveLength(0));
+  press("New note");
+  type("#title", "Inside");
+  await vi.waitFor(() => expect(stored.size).toBe(3));
+  const { id } = first("folder:");
+  expect([...stored.values()].find(({ title }) => title === "Inside").folder).toBe(id);
+
+  press("New folder");
+  answer("WORK"); // It is there already.
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=status]").textContent).toContain("Work"),
+  );
+  expect(stored.size).toBe(3);
+  press("Rename folder");
+  answer("Job");
+  await vi.waitFor(() => expect(stored.get(`folder:${id}`).name).toBe("Job"));
+  expect(document.querySelector(".side select").value).toBe(id);
+
+  press("Delete folder");
+  document.querySelector("dialog button:last-child").click();
+  await vi.waitFor(() => expect(first("folder:")).toBeUndefined());
+  expect(document.querySelectorAll(".note")).toHaveLength(2);
+  expect(document.querySelector("#title").value).toBe("Inside");
+});
+
+test("a link opens its note, or begins one", async () => {
+  stored.set("note:a", { ...old, id: "a", title: "Plan", text: "see [[idea]] and [[<b>New</b>]]" });
+  stored.set("note:b", { ...old, id: "b", title: "Idea", text: "" });
+  await import("../notes/ui/main.js");
+  document.querySelector("[data-id=a]").click();
+  press("Idea");
+  expect(document.querySelector("#title").value).toBe("Idea");
+  expect(document.querySelector(".linked").textContent).toBe("Linked fromPlan");
+  press("Plan");
+  press("<b>New</b> (new note)");
+  expect(document.querySelector("#title").value).toBe("<b>New</b>");
+  expect(stored.size).toBe(2); // Nothing was written into it yet.
+  type("#text", "x");
+  await vi.waitFor(() => expect(stored.size).toBe(3));
+  expect(document.querySelector(".linked").textContent).toBe("Linked fromPlan");
+});
+
+test("a step can be renamed and moved up", async () => {
+  const steps = ["one", "two", "three"].map((title) => ({ title, done: title === "two" }));
+  stored.set("task:a", {
+    id: "a",
+    title: "Move",
+    date: null,
+    time: null,
+    repeat: null,
+    day: 1,
+    created: 1,
+    done: null,
+    steps,
+  });
+  await import("../tasks/ui/main.js");
+  const titles = () =>
+    stored
+      .get("task:a")
+      .steps.map(({ title }) => title)
+      .join();
+  press("Move up: three");
+  await vi.waitFor(() => expect(titles()).toBe("one,three,two"));
+  await vi.waitFor(() => expect(document.activeElement.ariaLabel).toBe("Move up: three"));
+  press("Move up: three");
+  await vi.waitFor(() => expect(titles()).toBe("three,one,two"));
+  await vi.waitFor(() => expect(document.activeElement.ariaLabel).toBe("Edit: three"));
+  press("Edit: two");
+  answer("second");
+  await vi.waitFor(() => expect(titles()).toBe("three,one,second"));
+  expect(stored.get("task:a").steps[2].done).toBe(true);
+});

@@ -1,5 +1,5 @@
 import { today } from "./days.js";
-import { el, problem, turns } from "./parts.js";
+import { askText, el, problem, turns } from "./parts.js";
 import {
   complete,
   DONE,
@@ -192,6 +192,38 @@ async function addStep({ id }, field) {
   show();
 }
 
+/** @param {string} id
+ * @param {Step} step */
+async function renameStep(id, step) {
+  const texts = t();
+  const title = await askText({
+    title: texts.editStep,
+    value: step.title,
+    maxLength: 200,
+    cancel: texts.cancel,
+    confirm: texts.save,
+  });
+  if (!title || title === step.title) return;
+  await changeSteps(id, (now) =>
+    now.includes(step) ? now.map((one) => (one === step ? { ...one, title } : one)) : undefined,
+  );
+}
+
+/** Moves a step before the one above it. The focus goes with it.
+ * @param {string} id
+ * @param {Step} step */
+async function raise(id, step) {
+  let to = -1;
+  const moved = await changeSteps(id, (now) => {
+    to = now.indexOf(step) - 1;
+    return to < 0 ? undefined : now.toSpliced(to, 2, step, /** @type {Step} */ (now[to]));
+  });
+  if (!moved) return;
+  const row = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  const again = row?.querySelector(`[data-control="${to ? "up" : "edit"} ${to}"]`);
+  /** @type {HTMLElement | null | undefined} */ (again)?.focus();
+}
+
 /** The steps of a task, folded until the user opens them.
  * @param {Task} task */
 function stepsOf(task) {
@@ -256,6 +288,29 @@ function stepsOf(task) {
             }),
             el("span", { className: "grow" }, step.title),
           ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "quiet",
+              "data-control": `edit ${index}`,
+              ariaLabel: `${texts.edit}: ${step.title}`,
+              onclick: () => renameStep(task.id, step),
+            },
+            texts.edit,
+          ),
+          index > 0 &&
+            el(
+              "button",
+              {
+                type: "button",
+                className: "quiet",
+                "data-control": `up ${index}`,
+                ariaLabel: `${texts.up}: ${step.title}`,
+                onclick: () => raise(task.id, step),
+              },
+              texts.up,
+            ),
           el(
             "button",
             {

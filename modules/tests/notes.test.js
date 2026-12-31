@@ -2,6 +2,9 @@ import { expect, test, vi } from "vitest";
 import {
   find,
   isWorthKeeping,
+  links,
+  linksIn,
+  NOWHERE,
   nameOf,
   newNote,
   putAway,
@@ -230,4 +233,37 @@ test("a long note keeps fewer versions", () => {
   const versions = Array.from({ length: 10 }, (_, n) => n);
   const long = note({ text: "a".repeat(50_000), versions, changed: 50 });
   expect(putAway(long).note.versions).toEqual([8, 9, 50]);
+});
+
+test("notes are found by folder, and one that is gone counts as none", () => {
+  const folders = new Map([["f", { id: "f", name: "Work" }]]);
+  const notes = [
+    note({ title: "in", folder: "f" }),
+    note({ title: "lost", folder: "gone" }),
+    note({ title: "none" }),
+  ];
+  const titles = (folder) =>
+    find(notes, { folder, folders })
+      .map(({ title }) => title)
+      .sort();
+  expect(titles("f")).toEqual(["in"]);
+  expect(titles(NOWHERE)).toEqual(["lost", "none"]);
+  expect(titles("")).toHaveLength(3);
+});
+
+test("links are found by the name that people write, in both directions", () => {
+  expect(linksIn("[[A]] [[ a ]] [[]] [[x\ny]] [[B]]")).toEqual(["a", "B"]);
+  const plan = note({ title: "Işık planı", created: 1 });
+  const twin = note({ title: "ışık PLANI", created: 2 });
+  const gone = note({ title: "Gone", deleted: 1, text: "[[Işık planı]]" });
+  const one = note({ title: "One", text: "[[isik plani]] and [[Gone]] and [[One]]" });
+  const notes = [twin, plan, gone, one];
+  const { to, from } = links(one, notes);
+  expect(to.map(({ name, note }) => [name, note?.id])).toEqual([
+    ["isik plani", plan.id],
+    ["Gone", undefined],
+    ["One", one.id],
+  ]);
+  expect(from).toEqual([]);
+  expect(links(plan, notes).from).toEqual([one]);
 });
