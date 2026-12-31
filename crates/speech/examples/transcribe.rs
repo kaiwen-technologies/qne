@@ -26,8 +26,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (mut text, mut samples) = (String::new(), 0);
     let started = Instant::now();
     for recording in fs::read_to_string(list)?.lines() {
-        let sound: Vec<f32> = (fs::read(recording)?.chunks_exact(4))
-            .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        let sound: Vec<f32> = (fs::read(recording)?.as_chunks().0.iter())
+            .map(|bytes| f32::from_le_bytes(*bytes))
             .collect();
         samples += sound.len();
         let mut listener = model.clone().listen().map_err(|_| "it cannot listen")?;
