@@ -9,6 +9,7 @@ export const TEXTS = {
     /** @param {number} count */
     found: (count) => (count === 1 ? "1 entry" : `${count} entries`),
     nothing: "Nothing found.",
+    more: "Show more",
     empty: "Nothing was written on this day.",
     ahead: "This day is still to come.",
     text: "Text",
@@ -40,6 +41,7 @@ export const TEXTS = {
     /** @param {number} count */
     found: (count) => `${count} kayıt`,
     nothing: "Sonuç yok.",
+    more: "Daha fazla göster",
     empty: "Bu günde kayıt yok.",
     ahead: "Bu gün henüz gelmedi.",
     text: "Metin",

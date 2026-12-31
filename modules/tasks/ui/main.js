@@ -5,6 +5,7 @@ import {
   DONE,
   doneKey,
   group,
+  MOST_STEPS,
   makeTask,
   moment,
   notice,
@@ -14,6 +15,7 @@ import {
 } from "./tasks.js";
 import { TEXTS } from "./texts.js";
 
+/** @typedef {import("./tasks.js").Step} Step */
 /** @typedef {import("./tasks.js").Task} Task */
 /** @typedef {import("./tasks.js").Done} Done */
 
@@ -31,6 +33,11 @@ let editing;
 let before;
 let day = today();
 let failed = false;
+/** What is written beside a task and not added yet, by its id.
+ * @type {Map<string, string>} */
+const steps = new Map();
+/** @type {Set<string>} The tasks of which the steps are shown. */
+const unfolded = new Set();
 /** Puts the texts of the fields into the present language. */
 let translate = () => {};
 let translateRow = () => {};
@@ -87,16 +94,17 @@ const inTurn = turns();
 
 /**
  * Stores first, and shows it afterwards: what is on the page is what is kept.
- * @param {() => { changes: Record<string, unknown>, message: string, undoable?: boolean } | undefined} make
+ * @param {() => { changes: Record<string, unknown>, message: string, undoable?: boolean, tell?: boolean } | undefined} make
  *   Looks at the state when it is its turn. Nothing, if there is no longer anything to change.
  */
 function change(make) {
   return inTurn(async () => {
     const wanted = make();
     if (!wanted) return false;
-    const { changes, message, undoable = false } = wanted;
+    const { changes, message, undoable = false, tell: tells = true } = wanted;
+    // Those of which the reminder may be another one now.
     const ids = Object.keys(changes).flatMap((key) =>
-      key.startsWith(TASK) ? [key.slice(TASK.length)] : [],
+      tells && key.startsWith(TASK) ? [key.slice(TASK.length)] : [],
     );
     alert.textContent = "";
     try {
@@ -150,6 +158,133 @@ function finish(id) {
     const changes = { [TASK + id]: after, ...(done && { [doneKey(done)]: done }) };
     return { changes, message, undoable: true };
   });
+}
+
+/** Changes the steps of a task.
+ * @param {string} id
+ * @param {(steps: Step[]) => Step[] | undefined} make Nothing, if there is nothing to change.
+ * @param {{ message?: string, undoable?: boolean }} [what] */
+function changeSteps(id, make, { message = "", undoable = false } = {}) {
+  return change(() => {
+    const task = tasks.get(id);
+    const steps = task && make(task.steps ?? []);
+    if (!steps) return;
+    const changes = { [TASK + id]: { ...task, steps } };
+    return { changes, message, undoable, tell: false };
+  });
+}
+
+/** @type {Set<string>} The tasks to which a step is being added. */
+const busy = new Set();
+
+/** @param {Task} task
+ * @param {HTMLInputElement} field */
+async function addStep({ id }, field) {
+  const title = field.value.trim();
+  if (!title || busy.has(id)) return;
+  busy.add(id);
+  const written = field.value;
+  const added = await changeSteps(id, (all) => [...all, { title, done: false }]);
+  busy.delete(id);
+  // What could not be stored stays in the field.
+  if (!added || steps.get(id) !== written) return;
+  steps.delete(id);
+  show();
+}
+
+/** The steps of a task, folded until the user opens them.
+ * @param {Task} task */
+function stepsOf(task) {
+  const texts = t();
+  const all = task.steps ?? [];
+  const done = all.filter((step) => step.done).length;
+  const name = all.length ? texts.stepsDone(done, all.length) : texts.steps;
+  const field = el("input", {
+    type: "text",
+    maxLength: 200,
+    className: "grow",
+    ariaLabel: `${texts.newStep}: ${task.title}`,
+    placeholder: texts.newStep,
+    value: steps.get(task.id) ?? "",
+    "data-control": "step",
+    oninput: () => steps.set(task.id, field.value),
+  });
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing) addStep(task, field);
+  });
+  const add = el(
+    "button",
+    {
+      type: "button",
+      ariaLabel: `${texts.addStep}: ${task.title}`,
+      onclick: () => addStep(task, field),
+      "data-control": "add",
+    },
+    texts.addStep,
+  );
+  return el(
+    "details",
+    {
+      open: unfolded.has(task.id),
+      ontoggle: (/** @type {{ currentTarget: HTMLDetailsElement }} */ { currentTarget }) =>
+        currentTarget.open ? unfolded.add(task.id) : unfolded.delete(task.id),
+    },
+    el("summary", { ariaLabel: `${name}: ${task.title}`, "data-control": "steps" }, name),
+    el(
+      "ul",
+      {},
+      ...all.map((step, index) =>
+        el(
+          "li",
+          { className: "row" },
+          el(
+            "label",
+            { className: "row grow" },
+            el("input", {
+              type: "checkbox",
+              checked: step.done,
+              "data-control": `done ${index}`,
+              onchange: (/** @type {{ currentTarget: HTMLInputElement }} */ { currentTarget }) => {
+                const done = currentTarget.checked;
+                changeSteps(task.id, (now) => {
+                  // Another change may have come between, or this step was ticked twice.
+                  const same = now[index]?.title === step.title ? index : -1;
+                  const at = now.includes(step) ? now.indexOf(step) : same;
+                  return at < 0 ? undefined : now.with(at, { title: step.title, done });
+                });
+              },
+            }),
+            el("span", { className: "grow" }, step.title),
+          ),
+          el(
+            "button",
+            {
+              type: "button",
+              className: "quiet",
+              ariaLabel: `${texts.remove}: ${step.title}`,
+              onclick: async (/** @type {MouseEvent} */ { detail }) => {
+                // The second click of a double one would hit the next step.
+                if (detail > 1) return;
+                const message = texts.removed(step.title);
+                const removed = await changeSteps(
+                  task.id,
+                  (now) => (now[index] === step ? now.toSpliced(index, 1) : undefined),
+                  {
+                    message,
+                    undoable: true,
+                  },
+                );
+                // Nor must a key that is held down.
+                if (removed) undo.focus();
+              },
+            },
+            texts.remove,
+          ),
+        ),
+      ),
+    ),
+    all.length < MOST_STEPS && el("div", { className: "row" }, field, add),
+  );
 }
 
 /** @param {string} id */
@@ -324,6 +459,7 @@ function row(task) {
       },
       texts.remove,
     ),
+    stepsOf(task),
   );
 }
 
@@ -333,6 +469,7 @@ function focused() {
   const item = active?.closest("li[data-id]");
   if (!active || !item || !list.contains(item)) return;
   const controls = "button, input, select";
+  const control = active.getAttribute("data-control");
   const index = [...item.querySelectorAll(controls)].indexOf(active);
   const text = active instanceof HTMLInputElement && active.type === "text" ? active : undefined;
   const [start, end] = [text?.selectionStart ?? null, text?.selectionEnd ?? null];
@@ -343,7 +480,10 @@ function focused() {
       return;
     }
     const id = CSS.escape(item.getAttribute("data-id") ?? "");
-    const again = list.querySelector(`[data-id="${id}"]`)?.querySelectorAll(controls)[index];
+    const row = list.querySelector(`[data-id="${id}"]`);
+    const again = control
+      ? row?.querySelector(`[data-control="${control}"]`)
+      : row?.querySelectorAll(controls)[index];
     // It may be done or deleted.
     const next = again ?? (undo.hidden ? heading : undo);
     /** @type {HTMLElement} */ (next).focus();

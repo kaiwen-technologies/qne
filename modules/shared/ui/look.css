@@ -142,6 +142,13 @@ dialog::backdrop {
   background: rgb(0 0 0 / 0.5);
 }
 
+/* An older version of a note can be long. */
+dialog p {
+  max-height: 55vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
 dialog h2 {
   margin-bottom: 0.5rem;
 }

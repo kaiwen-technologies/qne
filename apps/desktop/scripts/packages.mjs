@@ -949,6 +949,9 @@ const scenarios = {
       await again.run(`document.querySelector("li [type=checkbox]").click()`);
       await again.shows("Done: Çiçekleri sula. The next time is");
       await again.shows("Done (1)");
+      await again.run(`document.querySelector(".task details").open = true;
+        type("[data-control=step]", "Balkon"); button("Add step: Çiçekleri sula").click();`);
+      await again.shows("Steps: 0 of 1 done");
     });
 
     await run(exe, port + 20, env, async (shell) => {
@@ -959,12 +962,25 @@ const scenarios = {
       await notes.run(
         `type("[type=search]", "sut EKMEK"); document.querySelector(".note").click();`,
       );
-      assert.equal(await notes.run(`return document.querySelector("#text").value`), "Süt ve ekmek");
+      const text = () => notes.run(`return document.querySelector("#text").value`);
+      assert.equal(await text(), "Süt ve ekmek");
+      // What was there before a big change can be brought back.
+      const long = "Süt ve ekmek. ".repeat(30);
+      await notes.run(`type("#text", ${JSON.stringify(long)}); type("#text", "Hiç");`);
+      await notes.run(`button("Older versions (1)").click();
+        document.querySelector(".versions button").click();`);
+      await until("the older version is shown", () =>
+        notes.run(`return !!button("Go back to this")`),
+      );
+      await notes.run(`button("Go back to this").click()`);
+      await until("the older version is back", async () => (await text()) === long);
+      await notes.shows("Saved");
       await leave();
       await press("Tasks");
       const tasks = await use(port + 20, TASKS);
       await tasks.shows("Later");
       await tasks.shows("Done (1)");
+      await tasks.shows("Steps: 0 of 1 done");
       await leave();
       await press("Habits");
       await (await use(port + 20, HABITS)).shows("1 day in a row");

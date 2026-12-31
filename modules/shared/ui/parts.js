@@ -60,6 +60,33 @@ export function ask({ title, meaning, cancel, confirm }) {
   });
 }
 
+/** How much of a long list is drawn at first. Drawing thousands makes each key press slow. */
+export const PART = 100;
+
+/** The button that shows more of a long list.
+ * @param {HTMLElement} list
+ * @param {() => void} draw Draws the list again, with `limit()` items.
+ * @returns {{ button: HTMLButtonElement, limit: () => number, reset: () => void }} */
+export function lengthen(list, draw) {
+  let shown = PART;
+  const button = el("button", {
+    type: "button",
+    hidden: true,
+    onclick: () => {
+      const first = shown;
+      shown += PART;
+      draw();
+      /** @type {HTMLElement | null | undefined} */ (
+        list.children[first]?.querySelector("button")
+      )?.focus();
+    },
+  });
+  const reset = () => {
+    shown = PART;
+  };
+  return { button, limit: () => shown, reset };
+}
+
 /** Runs what stores something one after the other, each on what the last one left. */
 export function turns() {
   let queue = Promise.resolve();

@@ -77,6 +77,11 @@ main {
   resize: none;
 }
 
+.versions {
+  max-height: 30vh;
+  overflow: auto;
+}
+
 @media (width < 44rem) {
   main {
     grid-template-columns: 1fr;

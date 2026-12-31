@@ -6,12 +6,19 @@ export function fold(text) {
   return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ı", "i");
 }
 
-/** Whether every word of `query` is somewhere in `texts`.
+/** The folded texts of what was searched before. An item that changes is a new object.
+ * @type {WeakMap<object, string>} */
+const known = new WeakMap();
+
+/** Finds the items in whose texts every word of `query` is somewhere.
  * @param {string} query
- * @param {string[]} texts */
-export function matches(query, texts) {
-  const all = fold(texts.join("\n"));
-  return fold(query)
-    .split(/\s+/)
-    .every((word) => all.includes(word));
+ * @returns {(item: object, texts: () => string[]) => boolean} */
+export function finder(query) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  return (item, texts) => {
+    if (!words.length) return true;
+    const all = known.get(item) ?? fold(texts().join("\n"));
+    known.set(item, all);
+    return words.every((word) => all.includes(word));
+  };
 }

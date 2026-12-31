@@ -19,6 +19,12 @@ export const TEXTS = {
     edit: "Edit",
     remove: "Delete",
     undo: "Undo",
+    steps: "Steps",
+    /** @param {number} done
+     * @param {number} all */
+    stepsDone: (done, all) => `Steps: ${done} of ${all} done`,
+    newStep: "New step",
+    addStep: "Add step",
     groups: { overdue: "Overdue", today: "Today", later: "Later", someday: "Without a date" },
     done: "Done",
     empty: "Nothing to do.",
@@ -56,6 +62,12 @@ export const TEXTS = {
     edit: "Düzenle",
     remove: "Sil",
     undo: "Geri al",
+    steps: "Adımlar",
+    /** @param {number} done
+     * @param {number} all */
+    stepsDone: (done, all) => `Adımlar: ${all} adımdan ${done} tamam`,
+    newStep: "Yeni adım",
+    addStep: "Adım ekle",
     groups: { overdue: "Gecikmiş", today: "Bugün", later: "Daha sonra", someday: "Tarihsiz" },
     done: "Tamamlanan",
     empty: "Yapılacak bir şey yok.",
