@@ -43,7 +43,11 @@ const install = (...args) => start(setup, "/S", ...args);
 // It starts a copy of itself and returns at once, so wait for the last thing it does.
 const uninstall = async (...args) => {
   start(join(program, "uninstall.exe"), "/S", ...args);
-  await until("the program is removed", () => !existsSync(program));
+  await until("the program is removed", () => !existsSync(program)).catch((error) => {
+    const left = existsSync(program) ? readdirSync(program, { recursive: true }) : [];
+    const busy = powershell(`(Get-Process | Where-Object Path -like '${program}*').Path`);
+    throw new Error(`${error.message}; left: ${left.join(", ")}; still running: ${busy}`);
+  });
   await until("Windows no longer lists it", () => value("DisplayVersion") === "");
 };
 const value = (name) =>
@@ -114,7 +118,8 @@ const started = `Get-Process qne-desktop -ErrorAction SilentlyContinue |
 await until("Qne starts again", () => powershell(`(${started}).Id`) !== "", 60_000);
 assert.equal(value("DisplayVersion"), version);
 assert.equal(readFileSync(kept, "utf8"), "kept");
-powershell(`${started} | Stop-Process -Force`);
+// Stopping returns before the program has ended, and until then Windows keeps its file.
+powershell(`${started} | ForEach-Object { Stop-Process $_ -Force; $_.WaitForExit(20000) }`);
 console.log("Qne updated itself and started again");
 
 await uninstall();
