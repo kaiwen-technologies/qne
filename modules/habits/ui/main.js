@@ -2,15 +2,18 @@ import { count, today, uncount } from "./days.js";
 import {
   DAYS,
   HABIT,
+  isDaily,
+  MAX,
   MUCH,
   makeHabit,
   monthKey,
   muchKey,
+  needed,
   plan,
   REMIND,
   recentWeeks,
+  sofar,
   streak,
-  thisWeek,
 } from "./habits.js";
 import { ask, askText, el, problem, turns } from "./parts.js";
 import { forField, MOST, notice, readNumber } from "./text.js";
@@ -20,7 +23,8 @@ import { TEXTS } from "./texts.js";
 /** @typedef {import("./habits.js").Reminder} Reminder */
 
 const WEEKS = 26;
-const GOALS = [7, 6, 5, 4, 3, 2, 1];
+/** On how many days of a week. For a month or a year the number is written. */
+const GOALS = ["7", "6", "5", "4", "3", "2", "1", "month", "year"];
 
 let { language } = await qne.ready;
 /** Everything that is stored, by its key.
@@ -314,8 +318,25 @@ function fields(place, one) {
     className: "grow title",
     value: one?.title ?? "",
   });
-  const goal = el("select", {}, ...GOALS.map((days) => el("option", { value: String(days) })));
-  goal.value = String(one?.goal ?? 7);
+  const goal = el("select", {}, ...GOALS.map((value) => el("option", { value })));
+  const { goal: before = 7, per = "week" } = one ?? {};
+  goal.value = per === "week" ? String(before) : per;
+  const times = el("input", {
+    type: "text",
+    inputMode: "numeric",
+    maxLength: 3,
+    className: "times",
+    value: per === "week" ? "" : String(before),
+  });
+  const timesText = el("span");
+  const timesName = el("label", { className: "row muted" }, timesText, times);
+  /** @returns {"week" | "month" | "year"} */
+  const chosen = () => (goal.value === "month" || goal.value === "year" ? goal.value : "week");
+  const choose = () => {
+    timesName.hidden = chosen() === "week";
+  };
+  choose();
+  goal.addEventListener("input", choose);
   const amount = el("input", {
     type: "text",
     inputMode: "decimal",
@@ -348,6 +369,13 @@ function fields(place, one) {
       title.focus();
       return;
     }
+    const every = chosen();
+    const days = Number((every === "week" ? goal : times).value.trim());
+    if (!(Number.isInteger(days) && days >= 1 && days <= MAX[every])) {
+      alert.textContent = t().needsDays(MAX[every]);
+      times.focus();
+      return;
+    }
     const number = amount.value.trim() ? readNumber(amount.value, language) : null;
     if ((amount.value.trim() || unit.value.trim()) && !(number && number > 0)) {
       alert.textContent = t().needsNumber;
@@ -363,7 +391,8 @@ function fields(place, one) {
     busy = true;
     const fresh = {
       title: title.value,
-      goal: Number(goal.value),
+      goal: days,
+      per: every,
       amount: number,
       unit: unit.value,
       reminder: time.value,
@@ -393,8 +422,17 @@ function fields(place, one) {
     )?.focus();
   }
 
-  place.replaceChildren(title, goal, amountName, unitName, timeName, ok, ...(one ? [cancel] : []));
-  for (const field of [title, amount, unit]) {
+  place.replaceChildren(
+    title,
+    goal,
+    timesName,
+    amountName,
+    unitName,
+    timeName,
+    ok,
+    ...(one ? [cancel] : []),
+  );
+  for (const field of [title, times, amount, unit]) {
     field.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.isComposing) save();
     });
@@ -403,7 +441,12 @@ function fields(place, one) {
     const texts = t();
     title.ariaLabel = title.placeholder = texts.what;
     goal.ariaLabel = texts.goal;
-    for (const option of goal.options) option.textContent = texts.goals(Number(option.value));
+    for (const option of goal.options) {
+      const { value } = option;
+      option.textContent =
+        value === "month" || value === "year" ? texts.some[value] : texts.goals(Number(value));
+    }
+    timesText.textContent = texts.days;
     amountText.textContent = texts.amount;
     unitText.textContent = texts.unit;
     timeText.textContent = texts.reminder;
@@ -468,11 +511,11 @@ function row(one) {
       "p",
       { className: "muted" },
       [
-        texts.goals(one.goal),
+        texts.goals(one.goal, one.per),
         ...(one.reminder ? [texts.remindsAt(one.reminder)] : []),
         ...(amount ? [texts.today(progress(one, day))] : []),
-        texts.week(thisWeek(done, day), one.goal),
-        texts.streak(streak(done, one.goal, day), one.goal),
+        texts.sofar(sofar(done, one, day), needed(one, day), one.per),
+        texts.streak(streak(done, one, day), isDaily(one) ? "day" : one.per),
       ].join(", "),
     ),
     el(

@@ -1,11 +1,29 @@
+/** @typedef {import("./habits.js").Per} Per */
+
+/** @type {Record<Per, string>} */
+const IN = { week: "Haftada", month: "Ayda", year: "Yılda" };
+/** @type {Record<Per, string>} */
+const THIS = { week: "bu hafta", month: "bu ay", year: "bu yıl" };
+/** @type {Record<Per | "day", string>} */
+const UNIT = { day: "gün", week: "hafta", month: "ay", year: "yıl" };
+
 export const TEXTS = {
   en: {
     title: "Habits",
     what: "What do you want to do regularly?",
     goal: "How often",
-    /** @param {number} days */
-    goals: (days) =>
-      days === 7 ? "Every day" : days === 1 ? "Once a week" : `${days} days a week`,
+    /** @param {number} days
+     * @param {Per} [per] */
+    goals: (days, per = "week") =>
+      per === "week" && days === 7
+        ? "Every day"
+        : days === 1
+          ? `Once a ${per}`
+          : `${days} days a ${per}`,
+    some: { month: "Some days a month", year: "Some days a year" },
+    days: "On how many days",
+    /** @param {number} most */
+    needsDays: (most) => `Write on how many days, from 1 to ${most}.`,
     amount: "Amount a day, if any",
     unit: "Unit, such as glasses",
     done: "done",
@@ -39,14 +57,12 @@ export const TEXTS = {
     needsTime: "Write the whole time, or none.",
     oneAtATime: "Save or cancel this one first.",
     /** @param {number} done
-     * @param {number} goal */
-    week: (done, goal) => `this week ${done} of ${goal}`,
+     * @param {number} goal
+     * @param {Per} [per] */
+    sofar: (done, goal, per = "week") => `this ${per} ${done} of ${goal}`,
     /** @param {number} length
-     * @param {number} goal */
-    streak: (length, goal) => {
-      const unit = goal === 7 ? "day" : "week";
-      return `${length} ${unit}${length === 1 ? "" : "s"} in a row`;
-    },
+     * @param {Per | "day"} [unit] */
+    streak: (length, unit = "week") => `${length} ${unit}${length === 1 ? "" : "s"} in a row`,
     /** @param {number} days
      * @param {number} weeks */
     picture: (days, weeks) =>
@@ -64,8 +80,14 @@ export const TEXTS = {
     title: "Alışkanlıklar",
     what: "Neyi düzenli yapmak istiyorsunuz?",
     goal: "Ne sıklıkta",
-    /** @param {number} days */
-    goals: (days) => (days === 7 ? "Her gün" : `Haftada ${days} gün`),
+    /** @param {number} days
+     * @param {Per} [per] */
+    goals: (days, per = "week") =>
+      per === "week" && days === 7 ? "Her gün" : `${IN[per]} ${days} gün`,
+    some: { month: "Ayda birkaç gün", year: "Yılda birkaç gün" },
+    days: "Kaç gün",
+    /** @param {number} most */
+    needsDays: (most) => `Kaç gün olduğunu 1 ile ${most} arasında yazın.`,
     amount: "Varsa günlük miktar",
     unit: "Birimi, örneğin bardak",
     done: "yapıldı",
@@ -99,11 +121,12 @@ export const TEXTS = {
     needsTime: "Saati tam yazın ya da boş bırakın.",
     oneAtATime: "Önce bunu kaydedin ya da vazgeçin.",
     /** @param {number} done
-     * @param {number} goal */
-    week: (done, goal) => `bu hafta ${done}/${goal}`,
+     * @param {number} goal
+     * @param {Per} [per] */
+    sofar: (done, goal, per = "week") => `${THIS[per]} ${done}/${goal}`,
     /** @param {number} length
-     * @param {number} goal */
-    streak: (length, goal) => `üst üste ${length} ${goal === 7 ? "gün" : "hafta"}`,
+     * @param {Per | "day"} [unit] */
+    streak: (length, unit = "week") => `üst üste ${length} ${UNIT[unit]}`,
     /** @param {number} days
      * @param {number} weeks */
     picture: (days, weeks) => `Son ${weeks} haftada ${days} gün yapıldı`,

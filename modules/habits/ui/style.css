@@ -36,6 +36,10 @@ h2 {
   padding-inline: 0.5rem;
 }
 
+.fields .times {
+  width: 4rem;
+}
+
 .fields .amount {
   width: 6rem;
 }
