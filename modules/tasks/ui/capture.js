@@ -80,23 +80,26 @@ const RULES = [
   [/^(?:obur gun|(?:the )?day after tomorrow)$/, (now) => ({ day: now + 2 })],
   [/^(?:haftaya(?: bugun)?|in a week)$/, (now) => ({ day: now + 7 })],
   [
-    /^(?:in )?(\d{1,3}) (gun sonra|hafta sonra|days?|weeks?)$/,
-    (now, number, unit = "") => ({ day: now + Number(number) * (/^[hw]/.test(unit) ? 7 : 1) }),
+    /^(?:(\d{1,3}) (gun|hafta) sonra|in (\d{1,3}) (day|week)s?)$/,
+    (now, before, kind, number = before, unit = kind) => ({
+      day: now + Number(number) * (unit === "hafta" || unit === "week" ? 7 : 1),
+    }),
   ],
   [
-    new RegExp(`^(haftaya |next )?(?:on )?(${DAY})(?: gunu)?$`),
+    new RegExp(`^(haftaya |next |bu |this )?(?:on |by |onumuzdeki )?(${DAY})(?: gunu)?$`),
     (now, next, name) => {
       const day = place(WEEKDAYS, name);
-      if (next) return { day: now - weekday(now) + 7 + day };
-      return { day: now + ((day - weekday(now) + 7) % 7 || 7) };
+      if (next === "haftaya " || next === "next ") return { day: now - weekday(now) + 7 + day };
+      const ahead = (day - weekday(now) + 7) % 7;
+      return { day: now + (next ? ahead : ahead || 7) };
     },
   ],
   [
-    new RegExp(`^(?:on )?(\\d{1,2}) (${MONTH})(?: (\\d{4}))?$`),
+    new RegExp(`^(?:on |by )?(\\d{1,2}) (${MONTH})(?: (\\d{4}))?$`),
     (now, day, name, year) => dated(now, day, name, year),
   ],
   [
-    new RegExp(`^(?:on )?(${MONTH}) (\\d{1,2})(?:,? (\\d{4}))?$`),
+    new RegExp(`^(?:on |by )?(${MONTH}) (\\d{1,2})(?:,? (\\d{4}))?$`),
     (now, name, day, year) => dated(now, day, name, year),
   ],
   [
@@ -110,8 +113,13 @@ const RULES = [
   [/^(?:saat |at )?(\d{1,2}):(\d\d)$/, (_, hour, minutes) => clock(Number(hour), minutes)],
   [/^saat (\d{1,2})(?:\.(\d\d))?$/, (_, hour, minutes) => clock(Number(hour), minutes)],
   [
-    /^(sabah|ogleden sonra|aksam)(?: saat)? (\d{1,2})(?:[:.](\d\d))?$/,
-    (_, part, hour, minutes) => clock(Number(hour), minutes, part !== "sabah"),
+    /^(bu |her )?(sabah|ogleden sonra|aksam)(?: saat)? (\d{1,2})(?:[:.](\d\d))?$/,
+    (now, which, part, hour, minutes) => {
+      const time = clock(Number(hour), minutes, part !== "sabah");
+      // Twelve in the evening may be midnight.
+      if (!time || (part === "aksam" && Number(hour) === 12)) return;
+      return { ...time, ...(which && (which === "bu " ? { day: now } : { repeat: "daily" })) };
+    },
   ],
   [
     /^(?:at )?(1[0-2]|0?[1-9])(?::(\d\d))? ?(am|pm)$/,
@@ -127,6 +135,14 @@ const RULES = [
     (_, name) => ({ repeat: "weekly", on: place(WEEKDAYS, name) }),
   ],
 ];
+/** After these the rest of the title would mean something else, as in "every 2 weeks", "last Friday"
+ * or "15:00 - 16:00". */
+const OPEN = new Set(
+  (
+    "- – — her gecen bu sabah aksam gece sonra every last this for from to until till before after " +
+    "between and or morning afternoon evening night"
+  ).split(" "),
+);
 /** Words in the longest of them. */
 const LONGEST = 5;
 
@@ -182,7 +198,8 @@ export function capture(text, at = new Date()) {
     Object.assign(all, found.part);
     end -= found.length;
   }
-  if (end === words.length) return;
+  if (end === words.length || OPEN.has(plain[end - 1] ?? "") || /[-–—]$/.test(words[end - 1] ?? ""))
+    return;
   const { time = "", repeat = "", on } = all;
   let { day } = all;
   if (day === undefined) {

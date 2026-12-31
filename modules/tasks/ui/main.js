@@ -404,6 +404,9 @@ function fields(place, task) {
   const ok = el("button", { type: "button", className: "primary", onclick: save });
   const cancel = el("button", { type: "button", className: "quiet", onclick: close });
   const suggestion = el("button", { type: "button", hidden: true, onclick: take });
+  const offer = el("div", { "aria-live": "polite" }, suggestion);
+  /** What is written on the button. @type {import("./capture.js").Found | undefined} */
+  let offered;
   let busy = false;
 
   /** What the end of the title of a new task means, while no day is chosen. */
@@ -412,6 +415,7 @@ function fields(place, task) {
 
   function suggest() {
     const some = found();
+    offered = some;
     suggestion.hidden = !some;
     if (!some) return;
     const texts = t();
@@ -420,7 +424,8 @@ function fields(place, task) {
   }
 
   function take() {
-    const some = found();
+    // Not looked for again: midnight may have passed.
+    const some = offered;
     if (!some) return;
     title.value = some.title;
     date.value = some.date;
@@ -470,7 +475,7 @@ function fields(place, task) {
     focusOn(task.id);
   }
 
-  place.replaceChildren(title, date, time, repeat, ok, ...(task ? [cancel] : [suggestion]));
+  place.replaceChildren(title, date, time, repeat, ok, ...(task ? [cancel] : [offer]));
   for (const field of [title, date, time, repeat]) field.addEventListener("input", suggest);
   // A frame in a sandbox has no forms, so Enter is ours.
   for (const field of [title, date, time]) {

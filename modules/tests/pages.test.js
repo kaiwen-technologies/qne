@@ -1011,3 +1011,16 @@ test("a day at the end of a new task is offered, and taken only when the user wa
   type("input.title", "Pay tomorrow");
   expect(offered()).toBeUndefined(); // The user chose a day.
 });
+
+test("what is offered is what is taken, also after midnight", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 6, 23, 59) });
+  try {
+    await import("../tasks/ui/main.js");
+    type("input.title", "Dentist tomorrow");
+    vi.setSystemTime(new Date(2027, 0, 7, 0, 1));
+    press("Use “Dentist” on Jan 7, 2027");
+    expect(document.querySelector("[type=date]").value).toBe("2027-01-07");
+  } finally {
+    vi.useRealTimers();
+  }
+});

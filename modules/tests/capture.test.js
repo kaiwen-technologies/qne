@@ -31,6 +31,14 @@ test("a day, a time and a repetition at the end are found in both languages", ()
     ["Report on January 9", "Report|01-09||"],
     ["Report in 2 weeks", "Report|01-20||"],
     ["Stand-up every weekday at 9:15", "Stand-up|01-07|09:15|weekdays"],
+    ["Film bu akşam 8", "Film|01-06|20:00|"],
+    ["Toplantı bu cuma", "Toplantı|01-08||"],
+    ["Toplantı bu çarşamba", "Toplantı|01-06||"],
+    ["Toplantı önümüzdeki cuma", "Toplantı|01-08||"],
+    ["Report by Friday", "Report|01-08||"],
+    ["İlaç her sabah 9'da", "İlaç|01-07|09:00|daily"],
+    ["Spor her akşam 20:00", "Spor|01-06|20:00|daily"],
+    ["Yemek Ali ile yarın", "Yemek Ali ile|01-07||"],
     ["Lunch 12 pm", "Lunch|01-06|12:00|"],
   ])
     expect(read(text), text).toBe(expected);
@@ -50,11 +58,22 @@ test("the rest is left as it was written", () => {
     "2 kilo elma al",
     "Bölüm 12",
     "Pay 15.30",
+    "Water plants every 2 weeks",
+    "Çiçek her 3 gün sonra",
+    "Free trial for 30 days",
+    "Buy food for tomorrow",
+    "Geçen cuma",
+    "Rapor geçen cuma",
+    "Notes from last Friday",
+    "Film akşam 12",
+    "Film akşam 12:30",
+    "Toplantı yarın 15:00 - 16:00",
+    "Toplantı yarın 15:00 – 16:00",
+    "Move Monday meeting to Friday",
   ])
     expect(read(text), text).toBeUndefined();
   // Only the last day counts.
   expect(read("Bugün yarın yarın")).toBe("Bugün yarın|01-07||");
-  expect(read("Move Monday  meeting to Friday")).toBe("Move Monday meeting to|01-08||");
 });
 
 test("weekdays begin after the weekend", () => {
