@@ -8,6 +8,7 @@ export const TEXTS = {
       days === 7 ? "Every day" : days === 1 ? "Once a week" : `${days} days a week`,
     amount: "Amount a day, if any",
     unit: "Unit, such as glasses",
+    done: "done",
     needsNumber: "Write a number above zero as the amount, or leave amount and unit empty.",
     needsAmount: "Write a number, or 0",
     /** @param {string} title
@@ -67,6 +68,7 @@ export const TEXTS = {
     goals: (days) => (days === 7 ? "Her gün" : `Haftada ${days} gün`),
     amount: "Varsa günlük miktar",
     unit: "Birimi, örneğin bardak",
+    done: "yapıldı",
     needsNumber: "Miktar için sıfırdan büyük bir sayı yazın ya da miktarı ve birimi boş bırakın.",
     needsAmount: "Bir sayı ya da 0 yazın",
     /** @param {string} title

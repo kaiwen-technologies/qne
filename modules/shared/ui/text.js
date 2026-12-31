@@ -49,3 +49,9 @@ export function readNumber(text, language) {
   const number = Math.round(Number(plain) * 100) / 100;
   return Math.abs(number) <= MOST ? number : null;
 }
+
+/** A number for a field. Without a sign between thousands it is read as the same in any language.
+ * @param {number} number
+ * @param {"en" | "tr"} language */
+export const forField = (number, language) =>
+  new Intl.NumberFormat(language, { maximumFractionDigits: 2, useGrouping: false }).format(number);

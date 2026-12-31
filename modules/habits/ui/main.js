@@ -13,7 +13,7 @@ import {
   thisWeek,
 } from "./habits.js";
 import { ask, askText, el, problem, turns } from "./parts.js";
-import { MOST, notice, readNumber } from "./text.js";
+import { forField, MOST, notice, readNumber } from "./text.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./habits.js").Habit} Habit */
@@ -69,9 +69,7 @@ function amountOn(one, date) {
   const month = /** @type {Record<string, number> | undefined} */ (
     stored.get(muchKey(one.id, date))
   );
-  // It may have been marked before the habit had an amount.
-  const marked = /** @type {string[] | undefined} */ (stored.get(monthKey(one.id, date)));
-  return month?.[date] ?? (marked?.includes(date) ? (one.amount ?? 0) : 0);
+  return month?.[date] ?? 0;
 }
 
 /** @param {number} number */
@@ -86,7 +84,7 @@ const doneDays = (id) =>
 /**
  * Stores first, and shows it afterwards: what is on the page is what is kept.
  * @param {() => Record<string, unknown> | undefined} make Looks at the state when it is its turn.
- * @param {string} [message]
+ * @param {string | (() => string)} [message]
  */
 function change(make, message = "") {
   return inTurn(async () => {
@@ -104,7 +102,7 @@ function change(make, message = "") {
       if (value === undefined) stored.delete(key);
       else stored.set(key, value);
     }
-    said.textContent = message;
+    said.textContent = typeof message === "string" ? message : message();
     show();
     remind();
     return true;
@@ -180,23 +178,16 @@ async function remind() {
   reminding = false;
 }
 
-/** What to store if `date` is done or not, and how much of it.
+/** What to store if `date` is done or not.
  * @param {string} id
  * @param {string} date
- * @param {boolean} done
- * @param {number} [amount] */
-function dayOf(id, date, done, amount) {
+ * @param {boolean} done */
+function dayOf(id, date, done) {
   const key = monthKey(id, date);
   const days = new Set(/** @type {string[]} */ (stored.get(key) ?? []));
   if (done) days.add(date);
   else days.delete(date);
-  const all = muchKey(id, date);
-  const { [date]: _, ...others } = /** @type {Record<string, number>} */ (stored.get(all) ?? {});
-  const much = amount ? { ...others, [date]: amount } : others;
-  return {
-    [key]: days.size ? [...days].sort() : undefined,
-    [all]: Object.keys(much).length ? much : undefined,
-  };
+  return { [key]: days.size ? [...days].sort() : undefined };
 }
 
 /** Marks the day as done, or no longer.
@@ -205,25 +196,68 @@ function dayOf(id, date, done, amount) {
  * @param {boolean} done */
 const mark = (id, date, done) => change(() => (habit(id) ? dayOf(id, date, done) : undefined));
 
+/** What changes with the amount of a habit.
+ * @param {Habit} one As it will be.
+ * @param {Habit} [before] */
+function withAmount(one, before) {
+  if (!one.amount) return {};
+  /** @type {Record<string, unknown>} */
+  const changes = {};
+  // What was marked without an amount counts as the first one, whatever it is later.
+  for (const key of before?.amount ? [] : months(one.id)) {
+    const days = /** @type {string[]} */ (stored.get(key));
+    const all = muchKey(one.id, `${key.slice(-7)}-01`);
+    const known = /** @type {Record<string, number>} */ (stored.get(all) ?? {});
+    changes[all] = { ...Object.fromEntries(days.map((date) => [date, one.amount])), ...known };
+  }
+  // Today may be done with the new amount, or no longer.
+  const key = muchKey(one.id, today());
+  const month = /** @type {Record<string, number> | undefined} */ (changes[key] ?? stored.get(key));
+  const now = month?.[today()];
+  return { ...changes, ...(now && dayOf(one.id, today(), now >= one.amount)) };
+}
+
 /** @param {string} id
  * @param {string} date
  * @param {(before: number) => number} make */
 function enter(id, date, make) {
-  return change(() => {
-    const one = habit(id);
-    if (!one?.amount) return;
-    const before = amountOn(one, date);
-    const now = Math.min(MOST, Math.max(0, Math.round(make(before) * 100) / 100));
-    return now === before ? undefined : dayOf(id, date, now >= one.amount, now);
-  });
+  return change(
+    () => {
+      const one = habit(id);
+      if (!one?.amount) return;
+      const before = amountOn(one, date);
+      const now = Math.min(MOST, Math.max(0, Math.round(make(before) * 100) / 100));
+      if (now === before) return;
+      // An earlier day may have been done with a smaller amount.
+      const stays = date < today() && now >= before && doneDays(id).has(date);
+      const key = muchKey(id, date);
+      const { [date]: _, ...others } = /** @type {Record<string, number>} */ (
+        stored.get(key) ?? {}
+      );
+      const all = now ? { ...others, [date]: now } : others;
+      return {
+        ...dayOf(id, date, now >= one.amount || stays),
+        [key]: Object.keys(all).length ? all : undefined,
+      };
+    },
+    () => {
+      const one = habit(id);
+      return one ? `${one.title}: ${progress(one, date)}` : "";
+    },
+  );
 }
+
+/** @param {Habit} one
+ * @param {string} date */
+const progress = (one, date) =>
+  t().progress(written(amountOn(one, date)), written(one.amount ?? 0), one.unit ?? "");
 
 /** Asks how much it was on a day.
  * @param {Habit} one
  * @param {string} date
  * @param {string} name Of the day. */
 async function askAmount(one, date, name) {
-  let value = written(amountOn(one, date));
+  let value = forField(amountOn(one, date), language);
   let title = t().howMuch(one.title, name);
   for (;;) {
     const { cancel, save, needsAmount } = t();
@@ -287,7 +321,7 @@ function fields(place, one) {
     inputMode: "decimal",
     maxLength: 20,
     className: "amount",
-    value: one?.amount ? written(one.amount) : "",
+    value: one?.amount ? forField(one.amount, language) : "",
   });
   const unit = el("input", {
     type: "text",
@@ -335,15 +369,9 @@ function fields(place, one) {
       reminder: time.value,
     };
     const saved = await change(() => {
-      const made = makeHabit(fresh, one && habit(one.id));
-      const much = /** @type {Record<string, number> | undefined} */ (
-        stored.get(muchKey(made.id, today()))
-      )?.[today()];
-      return {
-        [HABIT + made.id]: made,
-        // Today may be done with the new amount, or no longer.
-        ...(made.amount && much && dayOf(made.id, today(), much >= made.amount, much)),
-      };
+      const before = one && habit(one.id);
+      const made = makeHabit(fresh, before);
+      return { [HABIT + made.id]: made, ...withAmount(made, before) };
     });
     busy = false;
     // What could not be stored stays in the fields.
@@ -410,9 +438,6 @@ function row(one) {
   const long = new Intl.DateTimeFormat(language, { dateStyle: "full", timeZone: "UTC" });
   const last = Array.from({ length: 7 }, (_, ago) => uncount(count(day) - 6 + ago));
   const { amount, unit = "" } = one;
-  /** @param {string} date */
-  const progress = (date) =>
-    amount ? texts.progress(written(amountOn(one, date)), written(amount), unit) : "";
   const weeks = recentWeeks(day, WEEKS);
   const all = weeks.flat().filter((date) => done.has(date)).length;
   return el(
@@ -445,7 +470,7 @@ function row(one) {
       [
         texts.goals(one.goal),
         ...(one.reminder ? [texts.remindsAt(one.reminder)] : []),
-        ...(amount ? [texts.today(progress(day))] : []),
+        ...(amount ? [texts.today(progress(one, day))] : []),
         texts.week(thisWeek(done, day), one.goal),
         texts.streak(streak(done, one.goal, day), one.goal),
       ].join(", "),
@@ -468,7 +493,7 @@ function row(one) {
             {
               ...properties,
               className: done.has(date) ? "day done" : "day",
-              "aria-label": `${name}: ${progress(date)}`,
+              "aria-label": `${name}: ${progress(one, date)}${done.has(date) ? `, ${texts.done}` : ""}`,
               "aria-haspopup": "dialog",
               onclick: () => askAmount(one, date, name),
             },
