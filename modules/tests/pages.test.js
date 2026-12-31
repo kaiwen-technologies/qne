@@ -374,3 +374,58 @@ test("only one habit is edited at a time, so that no text is lost", async () => 
   expect(document.activeElement).toBe(field());
   expect(alert()).toContain("first");
 });
+
+test("work ends by itself, also while the module is closed", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 1, 9, 0) });
+  try {
+    await import("../focus/ui/main.js");
+    type(".what", "Report");
+    press("Start working");
+    await vi.waitFor(() => expect(reminders.has("end")).toBe(true));
+    expect(reminders.get("end")).toEqual({
+      at: stored.get("now").begun + 25 * 60_000,
+      title: "The time to work is over.",
+    });
+    vi.setSystemTime(new Date(2027, 0, 1, 9, 10));
+    press("Pause");
+    await vi.waitFor(() => expect(reminders.has("end")).toBe(false));
+    press("Continue");
+    await vi.waitFor(() => expect(reminders.has("end")).toBe(true));
+    vi.setSystemTime(new Date(2027, 0, 1, 11, 0));
+
+    // Opened again, long after the end.
+    vi.resetModules();
+    document.body.replaceChildren();
+    await import("../focus/ui/main.js");
+    await vi.waitFor(() => expect(stored.has("now")).toBe(false));
+    expect(first("session:2027-01-01:")).toMatchObject({ what: "Report", minutes: 25 });
+    expect(document.querySelector("[role=status]").textContent).toBe("The time to work is over.");
+    press("Start the short break");
+    await vi.waitFor(() => expect(stored.get("now")).toMatchObject({ kind: "short", minutes: 5 }));
+    press("Stop");
+    await vi.waitFor(() => expect(stored.has("now")).toBe(false));
+    expect(stored.size).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an end that cannot be stored is not tried again every second", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 1, 9, 0) });
+  try {
+    await import("../focus/ui/main.js");
+    press("Start working");
+    await vi.waitFor(() => expect(reminders.has("end")).toBe(true));
+    const write = vi.spyOn(qne.storage, "write");
+    refuse = "full";
+    vi.advanceTimersByTime(25 * 60_000 + 20_000);
+    await vi.waitFor(() => expect(alert()).toContain("no room"));
+    expect(write).toHaveBeenCalledTimes(1);
+    refuse = undefined;
+    vi.advanceTimersByTime(30_000);
+    await vi.waitFor(() => expect(first("session:")).toMatchObject({ minutes: 25 }));
+    expect(write).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

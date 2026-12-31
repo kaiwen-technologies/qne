@@ -851,6 +851,7 @@ const scenarios = {
     const TASKS = "official.tasks";
     const HABITS = "official.habits";
     const JOURNAL = "official.journal";
+    const FOCUS = "official.focus";
     /** Finds elements in a module as a user does. */
     const use = async (port, id) => {
       const frame = await connect(port, "iframe", `qne-module.${id}.i`);
@@ -873,7 +874,7 @@ const scenarios = {
 
     await run(exe, port, env, async (shell) => {
       const { has, press, act, leave } = drive(shell, port);
-      for (const id of [NOTES, TASKS, HABITS, JOURNAL])
+      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS])
         await act(`Install ${id}`, "status", "was installed");
       await press("Notes");
       const notes = await use(port, NOTES);
@@ -903,6 +904,17 @@ const scenarios = {
       await journal.shows("Saved");
       await leave();
 
+      await press("Focus");
+      const focus = await use(port, FOCUS);
+      await focus.shows("You have not worked with it today.");
+      await focus.run(`document.querySelector("details").open = true;
+        const field = document.querySelector("[type=number]"); field.value = "1";
+        field.dispatchEvent(new Event("change"));`);
+      await focus.shows("1:00");
+      await focus.run(`type(".what", "Rapor"); button("Start working").click();`);
+      await focus.shows("Work, Rapor");
+      await leave();
+
       await press("Tasks");
       const tasks = await use(port, TASKS);
       await tasks.shows("Nothing to do.");
@@ -917,9 +929,9 @@ const scenarios = {
       await tasks.shows("Çiçekleri sula");
       await leave();
       const reminded = Date.now() + 75_000;
-      while (Date.now() < reminded && !(await has("Notifications, 1 unread"))) await sleep(1000);
-      assert.ok(await has("Notifications, 1 unread"), "the reminder comes while it is closed");
-      await press("Notifications, 1 unread");
+      while (Date.now() < reminded && !(await has("Notifications, 2 unread"))) await sleep(1000);
+      assert.ok(await has("Notifications, 2 unread"), "both come while the modules are closed");
+      await press("Notifications, 2 unread");
       await press("Open Tasks: Çiçekleri sula");
       const again = await use(port, TASKS);
       await again.shows("Every week");
@@ -953,6 +965,12 @@ const scenarios = {
         await journal.run(`return document.querySelector("li textarea").value`),
         "Bugün güneşli",
       );
+      await leave();
+      await press("Focus");
+      const focus = await use(port + 20, FOCUS);
+      await focus.shows("The time to work is over.");
+      await focus.shows("Rapor");
+      await focus.shows("1 min");
     });
   },
 
