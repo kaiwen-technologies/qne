@@ -52,6 +52,8 @@ export const TEXTS = {
      * @param {number} count */
     renew: (name, count) =>
       `${count === 1 ? "1 note links" : `${count} notes link`} to “${name}”. Use the new title there`,
+    /** @param {string} names */
+    tooLong: (names) => `Not changed, because it would be too long to be saved: ${names}`,
     linksTo: "Links to",
     linkedFrom: "Linked from",
     /** @param {string} name */
@@ -127,6 +129,8 @@ export const TEXTS = {
     /** @param {string} name
      * @param {number} count */
     renew: (name, count) => `${count} not “${name}” başlığına bağlı. Orada yeni başlığı kullan`,
+    /** @param {string} names */
+    tooLong: (names) => `Kaydedilemeyecek kadar uzun olacağı için değişmedi: ${names}`,
     linksTo: "Bağlantılar",
     linkedFrom: "Buraya bağlananlar",
     /** @param {string} name */

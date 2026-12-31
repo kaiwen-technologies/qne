@@ -30,6 +30,9 @@ const tasks = new Map();
 const history = new Map();
 /** @type {string | undefined} The task that is being edited. */
 let editing;
+/** The one that was written last. It is drawn wherever it is, so that nobody writes it again.
+ * @type {string | undefined} */
+let latest;
 /** @type {Record<string, unknown> | undefined} What brings back the state before the last change. */
 let before;
 let day = today();
@@ -454,6 +457,7 @@ function fields(place, task) {
     };
     const saved = await change(() => {
       const made = makeTask(written, task && tasks.get(task.id));
+      latest = made.id;
       return { changes: { [TASK + made.id]: made }, message: "" };
     });
     busy = false;
@@ -614,8 +618,8 @@ function show() {
   further.button.textContent = texts.more;
   further.button.hidden = all <= left;
   const shown = groups.flatMap(([name, some]) => {
-    // The one that is being edited is never left out.
-    const part = some.filter((task) => left-- > 0 || task.id === editing);
+    const kept = [editing, latest]; // Never left out.
+    const part = some.filter((task) => left-- > 0 || kept.includes(task.id));
     return part.length ? [/** @type {const} */ ([name, part])] : [];
   });
   list.replaceChildren(

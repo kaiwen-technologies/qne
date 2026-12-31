@@ -1106,8 +1106,50 @@ test("of many tasks a part is drawn, and never without the one that is edited", 
   expect(document.querySelector("li .title").value).toBe("Changed");
   press("Cancel");
   expect(rows()).toHaveLength(100);
+
+  // What was written last is there, wherever it belongs.
+  type("input.title", "Someday");
+  press("Add");
+  await vi.waitFor(() => expect([...rows()].at(-1).textContent).toContain("Someday"));
+  press("Edit: Task 110");
+  type("li [type=date]", "2099-03-01");
+  press("Save");
+  await vi.waitFor(() =>
+    expect(document.activeElement.closest("li")?.textContent).toContain("110"),
+  );
   press("Show more");
-  expect(rows()).toHaveLength(151);
+  expect(rows()).toHaveLength(152);
   expect(rows()[100].contains(document.activeElement)).toBe(true);
   expect(buttons().map((b) => b.textContent)).not.toContain("Show more");
+});
+
+test("links are not moved to another note, and what does not fit is said", async () => {
+  const many = "[[Plan]] ".repeat(4000);
+  const link = (id, text, more) =>
+    stored.set(`note:${id}`, { ...old, id, title: id, text, ...more });
+  link("a", "", { title: "Plan" });
+  link("ideas", "", { title: "Ideas", created: 0 });
+  link("long", many);
+  for (let i = 0; i < 40; i++) link(`n${i}`, `[[Plan]] ${"x".repeat(5000)}`);
+  await import("../notes/ui/main.js");
+  document.querySelector("[data-id=a]").click();
+  const offered = () => buttons().find((b) => b.textContent.includes("Use the new title"));
+  type("#title", "ideas");
+  expect(offered()).toBeUndefined(); // There is one already.
+  type("#title", "A much longer title");
+  await vi.waitFor(() => expect(stored.get("note:a").title).toBe("A much longer title"));
+
+  refuse = "full";
+  offered().click();
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  expect(offered().textContent).toContain("41 notes");
+  refuse = undefined;
+  const write = vi.spyOn(qne.storage, "write");
+  offered().click();
+  await vi.waitFor(() => expect(alert()).toContain("too long to be saved: long"));
+  expect(write.mock.calls.length).toBeLessThan(6);
+  for (let i = 0; i < 40; i++)
+    expect(stored.get(`note:n${i}`).text).toMatch(/^\[\[A much longer title\]\] x/);
+  expect(stored.get("note:long").text).toBe(many);
+  expect(offered().textContent).toContain("1 note links");
 });
