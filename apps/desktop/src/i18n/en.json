@@ -296,11 +296,31 @@
     "time": "{{seconds}} of at most {{limit}} seconds",
     "nothing": "Nothing was understood.",
     "problems": {
+      "noModel": "There is no speech model on this computer. You can load it in the settings.",
       "noMicrophone": "No microphone could be opened. Check that one is connected and chosen in the Windows sound settings, and that Windows lets desktop apps use it.",
       "denied": "Windows does not let apps use the microphone. You can change this in the Windows settings under Privacy & security, Microphone.",
       "interrupted": "Listening was interrupted, so there is no text. The microphone may have been disconnected, or this computer is too busy.",
       "busy": "Qne is still working on what was said before. Try again in a moment.",
       "failed": "The speech could not be turned into text."
+    },
+    "model": {
+      "title": "Turning speech into text",
+      "installed": "Qne can listen. Speech is turned into text on this computer and never sent anywhere.",
+      "missing": "Qne needs a speech model to understand what you say. It understands Turkish, and English less well, works without the internet, and never sends what you say.",
+      "about": "{{name}} by {{author}}, licence {{license}}, {{size}}",
+      "source": "It is loaded from {{host}}. That server learns the internet address of your computer, but nothing about you or your data.",
+      "load": "Load ({{size}})",
+      "remove": "Remove the speech model",
+      "done": {
+        "load": "Qne can listen now.",
+        "remove": "The speech model was removed."
+      },
+      "problems": {
+        "unreachable": "Qne could not load this from the internet. Check your connection and try again.",
+        "rejected": "What came from the internet is not the model that Qne expects, so it was not kept. Try again.",
+        "failed": "This did not work. Try again.",
+        "remove": "The speech model could not be removed. Try again."
+      }
     }
   }
 }

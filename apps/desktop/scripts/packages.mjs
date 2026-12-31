@@ -85,6 +85,35 @@ async function prepareWeb() {
   };
 }
 
+/** Offers the toy of the speech crate as if it were the real model, which no test loads. */
+async function prepareSpeech() {
+  const { env } = prepare();
+  const folder = new URL("../../../crates/speech/tests/model/", import.meta.url);
+  const files = ["encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"].map((name) => {
+    const bytes = readFileSync(new URL(name, folder));
+    return { name, bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+  });
+  const next = { wrong: false };
+  const web = await serveHttps(["models.invalid"], (request, response) => {
+    const { bytes } = files.find(({ name }) => request.url === `/v1/${name}`);
+    response.end(next.wrong ? Buffer.alloc(bytes.length) : bytes);
+  });
+  const offer = {
+    name: "toy",
+    author: "Qne",
+    license: "none",
+    url: "https://models.invalid/v1/",
+    files: files.map(({ name, bytes, sha256 }) => ({ name, sha256, size: bytes.length })),
+  };
+  const file = join(temporaryDirectory("speech"), "offer.json");
+  writeFileSync(file, JSON.stringify(offer));
+  return {
+    next,
+    requests: web.requests,
+    env: { ...env, ...web.env, QNE_DEV_SPEECH_MODEL: file, QNE_DEV_SPEECH: "Open settings." },
+  };
+}
+
 /** Sends the first half of a package and then, after `then`, nothing more. */
 const half = (then) => (response, bytes) => {
   response.writeHead(200, { "content-length": bytes.length });
@@ -996,8 +1025,8 @@ const scenarios = {
 
   /** With a stand-in for the model and the microphone, which gives a tone and then silence. */
   async speech(port) {
-    const { env } = prepare();
-    await run(exe, port, { ...env, QNE_DEV_SPEECH: "Open settings." }, async (shell) => {
+    const { env, next, requests } = await prepareSpeech();
+    await run(exe, port, env, async (shell) => {
       const { has, press } = drive(shell, port);
       const invoke = (command, args = {}) =>
         shell.evaluate(`window.__TAURI_INTERNALS__
@@ -1012,6 +1041,27 @@ const scenarios = {
         await press("Speak");
         await listening();
       };
+
+      const command = { purpose: "command", language: "en" };
+      const installed = async () => (await invoke("speech_model")).installed;
+      assert.equal(await invoke("listen", command), "noModel");
+      assert.equal(requests.length, 0, "nothing is loaded without a click");
+      next.wrong = true;
+      assert.equal(await invoke("load_speech_model"), "rejected");
+      assert.equal(await installed(), false);
+      next.wrong = false;
+      await press("Settings");
+      await until("it can be loaded", () =>
+        shell.evaluate(`(() => {
+          const button = [...document.querySelectorAll("button")]
+            .find((button) => button.textContent.startsWith("Load ("));
+          button?.click();
+          return Boolean(button);
+        })()`),
+      );
+      await until("it is loaded", () => has("Remove the speech model"));
+      assert.equal(await installed(), true);
+      await press("Back to home");
 
       await openPalette();
       const second = await invoke("listen", { purpose: "command", language: "en" });

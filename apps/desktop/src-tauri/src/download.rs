@@ -93,6 +93,12 @@ pub fn cancel_download(downloads: State<'_, Downloads>) {
     downloads.cancel();
 }
 
+impl Progress {
+    pub fn received(&self) -> u64 {
+        self.received
+    }
+}
+
 impl Downloads {
     pub fn new(route: Route) -> Self {
         Self {

@@ -14,11 +14,29 @@ export interface Progress {
   text: string;
 }
 
-const PROBLEMS = ["noMicrophone", "denied", "interrupted", "busy"] as const;
+const PROBLEMS = ["noModel", "noMicrophone", "denied", "interrupted", "busy"] as const;
 export type SpeechProblem = (typeof PROBLEMS)[number] | "failed";
 
-/** False if this Qne has no speech model. Then nothing can open the microphone. */
-export const canListen = () => invoke<boolean>("can_listen");
+/** The model that turns speech into text. Qne does not come with it. */
+export interface SpeechModel {
+  name: string;
+  author: string;
+  license: string;
+  /** Where it is loaded from. */
+  host: string;
+  /** Bytes. */
+  size: number;
+  /** Without it nothing can open the microphone. */
+  installed: boolean;
+  /** Bytes that are here, while it is being loaded. */
+  received: number | null;
+}
+
+export const speechModel = () => invoke<SpeechModel>("speech_model");
+export const loadSpeechModel = () => invoke<void>("load_speech_model");
+/** What was loaded stays for the next attempt. */
+export const cancelSpeechModel = () => invoke<void>("cancel_speech_model");
+export const removeSpeechModel = () => invoke<void>("remove_speech_model");
 /** Opens the microphone and resolves with the text once it is closed. */
 export const listen = (purpose: Purpose, language: string) =>
   invoke<string>("listen", { purpose, language });

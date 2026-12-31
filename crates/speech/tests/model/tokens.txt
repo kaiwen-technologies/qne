@@ -1,0 +1,7 @@
+<blk> 0
+<sos/eos> 1
+<unk> 2
+▁evet 3
+▁mer 4
+haba 5
+▁dünya 6

@@ -25,3 +25,4 @@ Status: **Proposed** (needs evidence or approval), **Accepted** (reversible engi
 | [0017](0017-installer.md) | Installer | Accepted |
 | [0018](0018-self-update.md) | Updating Qne itself | Accepted |
 | [0019](0019-speech.md) | Microphone and speech without a model | Accepted |
+| [0020](0020-speech-model.md) | The speech model, and what runs it | Accepted |

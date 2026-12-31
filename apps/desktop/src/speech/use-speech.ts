@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   cancelListening,
-  canListen,
   listen,
   listening,
   type Progress,
@@ -14,18 +13,6 @@ import {
 
 /** Between two questions about how it is going. */
 const LOOK = 150;
-
-/** Whether this Qne can listen at all. */
-export function useCanListen(): boolean {
-  const [can, setCan] = useState(false);
-  useEffect(() => {
-    canListen().then(
-      (answer) => setCan(answer === true),
-      () => {},
-    );
-  }, []);
-  return can;
-}
 
 /**
  * Listens for whoever uses it, and no longer than that is shown. `onEnd` gets what was said, or an

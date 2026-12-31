@@ -1,12 +1,15 @@
-//! What Qne does with sound before and after a speech model (ADR-0019). No model is included, and
-//! nothing here opens a microphone, writes a file or logs.
+//! Turns sound into text (ADR-0019, ADR-0020). No model is included. Nothing here opens a microphone or
+//! writes a file, and sound and text are never logged.
 
 mod converter;
 mod detector;
+mod features;
+mod model;
 mod session;
 
 pub use converter::{Converter, UnsupportedSound};
 pub use detector::Detector;
+pub use model::{BadModel, Model, ModelFiles};
 pub use session::{Mode, Session};
 
 /// Samples per second that a [`Recognizer`] gets, of one channel, between -1 and 1.

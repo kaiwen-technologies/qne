@@ -5,10 +5,11 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { App } from "../app";
 import i18n from "../i18n";
 import { DEFAULTS } from "../preferences";
-import type { Progress } from "./api";
+import type { Progress, SpeechModel } from "./api";
 
 let calls: string[];
-let model: boolean;
+let model: SpeechModel;
+let load: { done: () => void; failed: (problem: string) => void };
 let progress: Progress | null;
 let end: { said: (text: string) => void; failed: (problem: string) => void };
 
@@ -16,7 +17,15 @@ const count = (command: string) => calls.filter((call) => call === command).leng
 
 beforeEach(async () => {
   calls = [];
-  model = true;
+  model = {
+    name: "listener",
+    author: "Somebody",
+    license: "MIT",
+    host: "models.example",
+    size: 24_000_000,
+    installed: true,
+    received: null,
+  };
   progress = { stage: "listening", seconds: 2, limit: 30, level: 0.25, text: "open" };
   Object.assign(document, {
     featurePolicy: { features: () => ["focus-without-user-activation"] },
@@ -31,7 +40,12 @@ beforeEach(async () => {
     if (command === "app_info") return { version: "1.2.3" };
     if (command === "list_modules") return { store: false, catalog: null, modules: [] };
     if (command === "understand_command") return { actions: [], negated: false };
-    if (command === "can_listen") return model;
+    if (command === "speech_model") return model;
+    if (command === "load_speech_model")
+      return new Promise<void>((done, failed) => {
+        load = { done, failed };
+      });
+    if (command === "remove_speech_model") model = { ...model, installed: false };
     if (command === "listening") return progress;
     if (command === "listen")
       return new Promise((said, failed) => {
@@ -44,7 +58,7 @@ beforeEach(async () => {
 
 async function openPalette() {
   render(<App initial={DEFAULTS} />);
-  await waitFor(() => expect(calls).toContain("can_listen"));
+  await waitFor(() => expect(calls).toContain("speech_model"));
   await userEvent.keyboard("{Control>}k{/Control}");
   return screen.findByRole<HTMLInputElement>("combobox");
 }
@@ -59,10 +73,44 @@ async function openDictation() {
   return screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Text" });
 }
 
-test("without a model there is nothing to press", async () => {
-  model = false;
-  await userEvent.type(await openPalette(), "dictation");
-  await screen.findByText("Nothing found.");
+test("without a model nothing listens, and dictation offers to load one", async () => {
+  model = { ...model, installed: false };
+  await openDictation();
+  expect(screen.queryByRole("button", { name: "Speak" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start dictating" })).toBeNull();
+  // Before anything is loaded, it says from where, how much, and under which licence.
+  expect(screen.getByText(/loaded from models\.example/)).toBeVisible();
+  expect(screen.getByText(/by Somebody, licence MIT/)).toBeVisible();
+  expect(calls).not.toContain("load_speech_model");
+
+  const button = screen.getByRole("button", { name: /^Load \(/ });
+  await userEvent.click(button);
+  model = { ...model, received: 6_000_000 };
+  expect(await screen.findByRole("progressbar")).toHaveAttribute("value", "6000000");
+  await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(count("cancel_speech_model")).toBe(1);
+  model = { ...model, received: null };
+  await act(async () => load.failed("cancelled"));
+  expect(await screen.findByText(/^Stopped/)).toHaveAttribute("role", "status");
+
+  await userEvent.click(screen.getByRole("button", { name: /^Load \(/ }));
+  await act(async () => load.failed("rejected"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("not the model that Qne expects");
+
+  await userEvent.click(screen.getByRole("button", { name: /^Load \(/ }));
+  model = { ...model, installed: true };
+  await act(async () => load.done());
+  await screen.findByRole("button", { name: "Start dictating" });
+});
+
+test("the model can be removed, and then nothing listens any more", async () => {
+  render(<App initial={DEFAULTS} />);
+  await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Remove the speech model" }));
+  await screen.findByText("The speech model was removed.");
+  await userEvent.click(screen.getByRole("button", { name: "Back to home" }));
+  await userEvent.keyboard("{Control>}k{/Control}");
+  await screen.findByRole("combobox");
   expect(screen.queryByRole("button", { name: "Speak" })).toBeNull();
 });
 

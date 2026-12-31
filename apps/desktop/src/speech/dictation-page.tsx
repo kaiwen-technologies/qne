@@ -1,10 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ListeningPanel } from "./listening-panel";
+import { SpeechModelSection } from "./speech-model-section";
 import { useListening } from "./use-speech";
+import type { SpeechModelState } from "./use-speech-model";
+
+interface Props {
+  speech: SpeechModelState;
+  onClose: () => void;
+}
 
 /** Turns speech into text that the user can correct and copy. Nothing is saved. */
-export function DictationPage({ onClose }: { onClose: () => void }) {
+export function DictationPage({ speech, onClose }: Props) {
   const { t } = useTranslation();
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -53,6 +60,7 @@ export function DictationPage({ onClose }: { onClose: () => void }) {
       <p id={`${id}-meaning`} className="mb-4 text-muted">
         {t("speech.meaning")}
       </p>
+      {!speech.installed && <SpeechModelSection speech={speech} />}
       <label htmlFor={id}>{t("speech.text")}</label>
       <textarea
         ref={field}
@@ -65,7 +73,7 @@ export function DictationPage({ onClose }: { onClose: () => void }) {
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
-      {!listening.active && (
+      {speech.installed && !listening.active && (
         <button
           type="button"
           className="mt-2 rounded-md border border-control px-3 py-1.5 hover:bg-surface"

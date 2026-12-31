@@ -1,4 +1,4 @@
-//! Listens to the user (ADR-0019). The microphone is open only while the main window shows it.
+//! Listens to the user (ADR-0019, ADR-0020). The microphone is open only while the main window shows it.
 //! Neither sound nor text is stored or logged.
 
 use std::{
@@ -18,6 +18,7 @@ use tauri::{State, WebviewWindow};
 use crate::{
     commands::Language,
     microphone::{self, Sound},
+    speech_model::SpeechModel,
 };
 
 /// How long the interface may be silent before the microphone is closed.
@@ -31,12 +32,14 @@ const WAITING: usize = 400;
 
 /// Makes what turns sound into text, for one time of listening.
 type Engine = Arc<dyn Fn(Language) -> Result<Box<dyn Recognizer>, RecognizerFailed> + Send + Sync>;
+/// Whether there is a model. Without one nothing opens the microphone.
+type Ready = Box<dyn Fn() -> bool + Send + Sync>;
 type Microphone = Box<dyn Fn() -> Result<Sound, Error> + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Error {
-    /// This Qne has no speech model.
+    /// The user has not loaded a speech model.
     NoModel,
     /// It is listening already, or still works on what was said before.
     Busy,
@@ -94,18 +97,12 @@ struct Turn {
 }
 
 pub struct Speech {
-    /// None as long as Qne has no speech model.
-    engine: Option<Engine>,
+    ready: Ready,
+    engine: Engine,
     microphone: Microphone,
     turn: Mutex<Option<Arc<Turn>>>,
     /// The thread of the model. It may outlive its turn, because nobody can stop a model.
     model: Mutex<Option<JoinHandle<()>>>,
-}
-
-/// Whether there is something to listen with. If not, the microphone cannot be opened.
-#[tauri::command]
-pub fn can_listen(speech: State<'_, Arc<Speech>>) -> bool {
-    speech.engine.is_some()
 }
 
 /// Opens the microphone and returns what was said once it is closed again. The text is empty if
@@ -159,13 +156,21 @@ impl Drop for Ended<'_> {
 }
 
 impl Speech {
-    /// Without an engine nothing ever opens the microphone.
-    pub fn new(engine: Option<Engine>) -> Self {
-        Self::with(engine, Box::new(microphone::open))
+    pub fn new(model: Arc<SpeechModel>) -> Self {
+        let shared = model.clone();
+        // Read every time, so that it costs no memory while nobody speaks. The chosen model knows both
+        // languages of Qne.
+        let engine = move |_| (shared.open()).map_err(|_| RecognizerFailed)?.listen();
+        Self::with(
+            Box::new(move || model.is_installed()),
+            Arc::new(engine),
+            Box::new(microphone::open),
+        )
     }
 
-    fn with(engine: Option<Engine>, microphone: Microphone) -> Self {
+    fn with(ready: Ready, engine: Engine, microphone: Microphone) -> Self {
         Self {
+            ready,
             engine,
             microphone,
             turn: Mutex::new(None),
@@ -197,7 +202,7 @@ impl Speech {
     }
 
     fn begin(&self) -> Result<Arc<Turn>, Error> {
-        if self.engine.is_none() {
+        if !(self.ready)() {
             return Err(Error::NoModel);
         }
         let mut current = self.turn();
@@ -226,7 +231,7 @@ impl Speech {
     ) -> Result<String, Error> {
         let _ended = Ended(self);
         lock(&turn.progress).limit = mode.limit().as_secs();
-        let engine = self.engine.clone().ok_or(Error::NoModel)?;
+        let engine = self.engine.clone();
         let (events, news) = sync_channel(3);
         let (start, begin) = sync_channel(1);
         let (forward, pieces) = sync_channel(WAITING);
@@ -376,19 +381,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Stands in for a model and a microphone. It understands nothing: whatever it gets, it answers with
-/// the text in `QNE_DEV_SPEECH`. With `QNE_DEV_MICROPHONE` it does so with a real microphone, so that
-/// a person can see whether that works.
+/// With `QNE_DEV_SPEECH`, something stands in for the model and the microphone. It understands nothing:
+/// whatever it gets, it answers with that text. The files of a model must be there all the same.
 #[cfg(feature = "dev-modules")]
-pub fn for_development() -> Speech {
+pub fn for_development(model: Arc<SpeechModel>) -> Speech {
     let Ok(text) = std::env::var("QNE_DEV_SPEECH") else {
-        return Speech::new(None);
+        return Speech::new(model);
     };
-    let engine: Engine = Arc::new(move |_| Ok(Box::new(stand_in::Echo::new(text.clone()))));
-    if std::env::var_os("QNE_DEV_MICROPHONE").is_some() {
-        return Speech::new(Some(engine));
-    }
-    Speech::with(Some(engine), Box::new(|| Ok(stand_in::sound())))
+    Speech::with(
+        Box::new(move || model.is_installed()),
+        Arc::new(move |_| Ok(Box::new(stand_in::Echo::new(text.clone())))),
+        Box::new(|| Ok(stand_in::sound())),
+    )
 }
 
 #[cfg(any(test, feature = "dev-modules"))]
@@ -506,12 +510,13 @@ mod tests {
         let (seen, held) = (open.clone(), stuck.clone());
         let (opened, missing, given) = (open.clone(), lost.clone(), speak.clone());
         let speech = Speech::with(
-            Some(Arc::new(move |_| {
+            Box::new(|| true),
+            Arc::new(move |_| {
                 Ok(Box::new(Fake {
                     open: seen.clone(),
                     stuck: held.clone(),
                 }))
-            })),
+            }),
             Box::new(move || {
                 let (send, pieces) = sync_channel(10);
                 *lock(&given) = Some(send);
@@ -566,14 +571,19 @@ mod tests {
 
     #[test]
     fn without_a_model_the_microphone_is_never_opened() {
-        let speech = Speech::with(None, Box::new(|| panic!("it was opened")));
+        let speech = Speech::with(
+            Box::new(|| false),
+            Arc::new(|_| panic!("there is none")),
+            Box::new(|| panic!("it was opened")),
+        );
         assert_eq!(speech.begin().err(), Some(Error::NoModel));
     }
 
     #[test]
     fn a_model_that_cannot_start_does_not_open_the_microphone() {
         let speech = Speech::with(
-            Some(Arc::new(|_| Err(RecognizerFailed))),
+            Box::new(|| true),
+            Arc::new(|_| Err(RecognizerFailed)),
             Box::new(|| panic!("it was opened")),
         );
         let turn = speech.begin().unwrap();
@@ -666,7 +676,11 @@ mod tests {
     fn a_command_ends_by_itself() {
         let engine: Engine =
             Arc::new(|_| Ok(Box::new(stand_in::Echo::new("open settings".into()))));
-        let speech = Speech::with(Some(engine), Box::new(|| Ok(stand_in::sound())));
+        let speech = Speech::with(
+            Box::new(|| true),
+            engine,
+            Box::new(|| Ok(stand_in::sound())),
+        );
         let turn = speech.begin().unwrap();
         let started = Instant::now();
         let text = speech.run(&turn, Mode::Command, Language::En, Duration::from_secs(60));
