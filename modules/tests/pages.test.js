@@ -246,6 +246,45 @@ test("tasks that cannot be read are not written over", async () => {
   expect(buttons()).toHaveLength(0);
 });
 
+test("a habit is added, marked, archived and deleted with its days", async () => {
+  await import("../habits/ui/main.js");
+  type("input.title", "Read");
+  type("select", "3");
+  press("Add");
+  await vi.waitFor(() => expect(first("habit:")).toMatchObject({ title: "Read", goal: 3 }));
+  const current = () => document.querySelector(".day[aria-current]");
+  current().focus();
+  current().click();
+  await vi.waitFor(() => expect(first("days:")).toHaveLength(1));
+  expect(current().getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(current());
+  expect(document.querySelector(".habit p").textContent).toBe(
+    "3 days a week, this week 1 of 3, 0 weeks in a row",
+  );
+  expect(document.querySelector("[role=img]").ariaLabel).toContain("Done on 1 day in");
+  current().click();
+  await vi.waitFor(() => expect(first("days:")).toBeUndefined());
+  current().click();
+  await vi.waitFor(() => expect(first("days:")).toHaveLength(1));
+
+  press("Archive: Read");
+  await vi.waitFor(() => expect(first("habit:").archived).toBe(true));
+  expect(document.querySelector(".habit")).toBeNull();
+  press("Delete for good: Read");
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(stored.size).toBe(0));
+});
+
+test("a day that cannot be stored is not shown as done", async () => {
+  stored.set("habit:a", { id: "a", title: "Run", goal: 7, created: 1, archived: false });
+  await import("../habits/ui/main.js");
+  refuse = "full";
+  document.querySelector(".day").click();
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  expect(document.querySelector(".day").getAttribute("aria-pressed")).toBe("false");
+  expect(document.querySelector(".day").disabled).toBe(false);
+});
+
 test("both follow the language", async () => {
   await import("../tasks/ui/main.js");
   type("[type=date]", "2099-01-05");

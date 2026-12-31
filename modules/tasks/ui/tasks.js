@@ -1,4 +1,5 @@
 // What a task is, when it is due, and what is written down. Nothing here knows about the page.
+import { count, today, uncount, weekday } from "./days.js";
 
 /** @typedef {"daily" | "weekdays" | "weekly" | "monthly" | "yearly"} Repeat */
 /**
@@ -28,20 +29,6 @@ export const DONE = "done:";
 /** Kept with a change until Qne has been told of it. The module can be closed in between. */
 export const TELL = "tell:";
 
-/** @param {number} number */
-const two = (number) => String(number).padStart(2, "0");
-
-/** The day where the user is. */
-export function today(now = new Date()) {
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
-}
-
-// Days are counted in UTC, where each has 24 hours.
-/** @param {string} date */
-const count = (date) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
-/** @param {number} days */
-const uncount = (days) => new Date(days * 86_400_000).toISOString().slice(0, 10);
-
 /** `day` in the month that is `months` after that of `date`, or its last day.
  * @param {string} date
  * @param {number} months
@@ -67,8 +54,7 @@ export function nextDate({ date, repeat, day }, after) {
   }
   if (repeat === "weekdays") {
     let next = count(from) + 1;
-    // Day 0 was a Thursday.
-    while ((next + 4) % 7 === 0 || (next + 4) % 7 === 6) next++;
+    while (weekday(next) > 4) next++;
     return uncount(next);
   }
   const step = repeat === "monthly" ? 1 : 12;

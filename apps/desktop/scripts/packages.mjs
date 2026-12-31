@@ -848,6 +848,7 @@ const scenarios = {
     registry.publish();
     const NOTES = "official.notes";
     const TASKS = "official.tasks";
+    const HABITS = "official.habits";
     /** Finds elements in a module as a user does. */
     const use = async (port, id) => {
       const frame = await connect(port, "iframe", `qne-module.${id}.i`);
@@ -870,7 +871,8 @@ const scenarios = {
 
     await run(exe, port, env, async (shell) => {
       const { has, press, act, leave } = drive(shell, port);
-      for (const id of [NOTES, TASKS]) await act(`Install ${id}`, "status", "was installed");
+      for (const id of [NOTES, TASKS, HABITS])
+        await act(`Install ${id}`, "status", "was installed");
       await press("Notes");
       const notes = await use(port, NOTES);
       await notes.shows("You have no notes yet.");
@@ -881,6 +883,15 @@ const scenarios = {
       await notes.run(`button("New note").click(); type("#title", "Alışveriş");
         type("#text", "Süt ve ekmek"); type("#tags", "ev");`);
       await notes.shows("Saved");
+      await leave();
+
+      await press("Habits");
+      const habits = await use(port, HABITS);
+      await habits.shows("You have no habits yet.");
+      await habits.run(`type("input.title", "Kitap oku"); button("Add").click();`);
+      await habits.shows("0 days in a row");
+      await habits.run(`document.querySelector(".day[aria-current]").click()`);
+      await habits.shows("1 day in a row");
       await leave();
 
       await press("Tasks");
@@ -922,6 +933,9 @@ const scenarios = {
       const tasks = await use(port + 20, TASKS);
       await tasks.shows("Later");
       await tasks.shows("Done (1)");
+      await leave();
+      await press("Habits");
+      await (await use(port + 20, HABITS)).shows("1 day in a row");
     });
   },
 
