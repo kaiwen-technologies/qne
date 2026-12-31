@@ -636,6 +636,18 @@ function focused() {
   };
 }
 
+/** How long the tasks of a group take, for its heading.
+ * @param {Task[]} some */
+function sum(some) {
+  const minutes = together(some);
+  if (!minutes) return "";
+  const text = t().together(
+    long(minutes),
+    some.every((task) => task.minutes),
+  );
+  return el("span", { className: "muted" }, ` ${text}`);
+}
+
 function show() {
   if (failed) return;
   const refocus = focused();
@@ -653,19 +665,14 @@ function show() {
   const shown = groups.flatMap(([name, some]) => {
     const kept = [editing, latest]; // Never left out.
     const part = some.filter((task) => left-- > 0 || kept.includes(task.id));
-    return part.length ? [/** @type {const} */ ([name, part, together(some)])] : [];
+    return part.length ? [/** @type {const} */ ([name, part, some])] : [];
   });
   list.replaceChildren(
-    ...shown.map(([name, some, minutes]) =>
+    ...shown.map(([name, some, whole]) =>
       el(
         "section",
         {},
-        el(
-          "h2",
-          {},
-          texts.groups[/** @type {keyof typeof texts.groups} */ (name)],
-          minutes > 0 && el("span", { className: "muted" }, ` ${long(minutes)}`),
-        ),
+        el("h2", {}, texts.groups[/** @type {keyof typeof texts.groups} */ (name)], sum(whole)),
         el(
           "ul",
           {},

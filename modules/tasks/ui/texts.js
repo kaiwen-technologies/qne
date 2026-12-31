@@ -14,7 +14,10 @@ export const TEXTS = {
       yearly: "Every year",
     },
     long: "How long it takes",
-    noLength: "No duration",
+    noLength: "No estimate",
+    /** @param {string} time
+     * @param {boolean} all Whether it is known of all of them. */
+    together: (time, all) => `${all ? "about" : "at least"} ${time}`,
     /** @param {string} title
      * @param {string} when */
     take: (title, when) => `Use “${title}” on ${when}`,
@@ -65,7 +68,10 @@ export const TEXTS = {
       yearly: "Her yıl",
     },
     long: "Ne kadar sürer",
-    noLength: "Süresiz",
+    noLength: "Süre yok",
+    /** @param {string} time
+     * @param {boolean} all Whether it is known of all of them. */
+    together: (time, all) => `${all ? "yaklaşık" : "en az"} ${time}`,
     /** @param {string} title
      * @param {string} when */
     take: (title, when) => `“${title}” için ${when} kullan`,
