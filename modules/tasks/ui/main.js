@@ -183,14 +183,13 @@ async function addStep({ id }, field) {
   const title = field.value.trim();
   if (!title || busy.has(id)) return;
   busy.add(id);
-  // What could not be stored stays in the field.
-  if (steps.get(id) === field.value) steps.delete(id);
+  const written = field.value;
   const added = await changeSteps(id, (all) => [...all, { title, done: false }]);
-  if (!added && !steps.has(id)) {
-    steps.set(id, field.value);
-    show();
-  }
   busy.delete(id);
+  // What could not be stored stays in the field.
+  if (!added || steps.get(id) !== written) return;
+  steps.delete(id);
+  show();
 }
 
 /** The steps of a task, folded until the user opens them.
@@ -247,9 +246,12 @@ function stepsOf(task) {
               "data-control": `done ${index}`,
               onchange: (/** @type {{ currentTarget: HTMLInputElement }} */ { currentTarget }) => {
                 const done = currentTarget.checked;
-                changeSteps(task.id, (now) =>
-                  now.map((one, at) => (at === index ? { ...one, done } : one)),
-                );
+                changeSteps(task.id, (now) => {
+                  // Another change may have come between, or this step was ticked twice.
+                  const same = now[index]?.title === step.title ? index : -1;
+                  const at = now.includes(step) ? now.indexOf(step) : same;
+                  return at < 0 ? undefined : now.with(at, { title: step.title, done });
+                });
               },
             }),
             el("span", { className: "grow" }, step.title),
@@ -260,10 +262,11 @@ function stepsOf(task) {
               type: "button",
               className: "quiet",
               ariaLabel: `${texts.remove}: ${step.title}`,
-              onclick: () => {
+              onclick: async (/** @type {MouseEvent} */ { detail }) => {
+                // The second click of a double one would hit the next step.
+                if (detail > 1) return;
                 const message = texts.removed(step.title);
-                // As it was shown: another click may have removed one before it.
-                changeSteps(
+                const removed = await changeSteps(
                   task.id,
                   (now) => (now[index] === step ? now.toSpliced(index, 1) : undefined),
                   {
@@ -271,6 +274,8 @@ function stepsOf(task) {
                     undoable: true,
                   },
                 );
+                // Nor must a key that is held down.
+                if (removed) undo.focus();
               },
             },
             texts.remove,

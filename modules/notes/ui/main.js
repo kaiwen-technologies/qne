@@ -93,8 +93,8 @@ const saver = new Saver(qne.storage, (now) => {
   const error = typeof now === "object";
   state.textContent = error ? "" : t()[now];
   // It may be another one than the open one.
-  const other =
-    error && now.key !== NOTE + open?.id && notes.get(now.key?.slice(NOTE.length) ?? "");
+  const id = error ? now.key?.split(":")[1] : undefined; // Of the note or of its version.
+  const other = id !== open?.id && notes.get(id ?? "");
   const name = other ? `${nameOf(other)}: ` : "";
   alert.textContent = error ? name + problem(now.error, language) : "";
   retry.hidden = !error;
@@ -132,14 +132,25 @@ function write(from) {
   title.focus();
 }
 
+/** The last version of each note, as far as one was kept since the start.
+ * @type {Map<string, string>} */
+const lastVersions = new Map();
+let looking = false;
+
 /** Keeps the present state of the open note as an older version. */
 function keepVersion() {
   if (!open || !notes.has(open.id)) return;
   const { id, title, text, tags, changed } = open;
+  const version = { title, text, tags };
+  const same = JSON.stringify(version);
+  if (lastVersions.get(id) === same) {
+    open = { ...open, kept: Date.now() };
+    return;
+  }
+  lastVersions.set(id, same);
   const { note, gone } = putAway(open);
-  // First the version, then the note that names it.
-  saver.save(versionKey(id, changed), { title, text, tags });
-  if (gone.length) saver.remove(gone.map((written) => versionKey(id, written)));
+  const old = gone.map((written) => versionKey(id, written));
+  saver.copyFirst(NOTE + id, versionKey(id, changed), version, old);
   open = note;
 }
 
@@ -184,10 +195,25 @@ function toggleVersions() {
  * @param {string} id
  * @param {number} written */
 async function lookAt(id, written) {
+  if (looking) return;
+  looking = true;
+  try {
+    await compare(id, written);
+  } finally {
+    looking = false;
+  }
+}
+
+/** @param {string} id
+ * @param {number} written */
+async function compare(id, written) {
+  const key = versionKey(id, written);
   /** @type {Version | undefined} */
   let version;
   try {
-    version = /** @type {Version | undefined} */ (await qne.storage.get(versionKey(id, written)));
+    version = /** @type {Version | undefined} */ (
+      saver.waiting(key) ?? (await qne.storage.get(key))
+    );
   } catch {
     // Said below, like one that is not there.
   }

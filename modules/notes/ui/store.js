@@ -19,8 +19,9 @@ import { finder } from "./text.js";
  */
 
 export const NOTE = "note:";
-/** At most this many older versions of a note stay. */
+/** At most this many older versions of a note stay, and fewer of a long one. */
 export const VERSIONS = 20;
+const ROOM = 200_000;
 const HALF_HOUR = 30 * 60_000;
 
 /** @param {string} id
@@ -42,9 +43,10 @@ export function isWorthKeeping(note, text, now = Date.now()) {
  * @returns {{ note: Note, gone: number[] }} */
 export function putAway(note, now = Date.now()) {
   const all = [...(note.versions ?? []).filter((at) => at !== note.changed), note.changed];
+  const most = Math.max(3, Math.min(VERSIONS, Math.floor(ROOM / (note.text.length + 1))));
   return {
-    note: { ...note, versions: all.slice(-VERSIONS), kept: now },
-    gone: all.slice(0, -VERSIONS),
+    note: { ...note, versions: all.slice(-most), kept: now },
+    gone: all.slice(0, -most),
   };
 }
 

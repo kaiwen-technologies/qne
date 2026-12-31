@@ -565,6 +565,40 @@ test("a note can go back to an older version, and takes its versions with it", a
   await vi.waitFor(() => expect(stored.size).toBe(0));
 });
 
+test("a text is not replaced before its older version is stored", async () => {
+  stored.set("note:a", {
+    ...old,
+    id: "a",
+    title: "Plan",
+    text: "long ".repeat(100),
+    kept: Date.now(),
+  });
+  const { write } = qne.storage;
+  let full = true;
+  qne.storage.write = async (changes) => {
+    // Only what makes a note shorter still has room.
+    if (full && Object.keys(changes).some((key) => key.startsWith("old:")))
+      throw Object.assign(new Error(), { code: "full" });
+    return write(changes);
+  };
+  await import("../notes/ui/main.js");
+  document.querySelector(".note").click();
+  type("#title", "Plans"); // So that the note waits already.
+  type("#text", "");
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  expect(stored.get("note:a").text).toBe("long ".repeat(100));
+  press("Older versions (1)");
+  document.querySelector(".versions button").click();
+  document.querySelector(".versions button").click();
+  await vi.waitFor(() => expect(document.querySelectorAll("dialog")).toHaveLength(1));
+  expect(document.querySelector("dialog p").textContent).toContain("long long");
+  press("Cancel");
+  full = false;
+  press("Try again");
+  await vi.waitFor(() => expect(stored.get("note:a").text).toBe(""));
+  expect([...stored.keys()].filter((key) => key.startsWith("old:"))).toHaveLength(1);
+});
+
 test("a template is copied into a new note and stays as it was", async () => {
   await import("../notes/ui/main.js");
   press("New note");
@@ -617,8 +651,13 @@ test("a task has steps", async () => {
   document.querySelector("[data-control='done 0']").click();
   await vi.waitFor(() => expect(document.querySelector("summary").textContent).toContain("1 of 2"));
   press("Delete: Pack");
-  press("Delete: Pack"); // A double click deletes one.
+  press("Delete: Pack"); // Before the page is drawn again.
   await vi.waitFor(() => expect(first("task:").steps).toEqual([{ title: "Drive", done: false }]));
+  await vi.waitFor(() => expect(document.activeElement.textContent).toBe("Undo"));
+  const second = [...document.querySelectorAll("button")].find(
+    (b) => b.ariaLabel === "Delete: Drive",
+  );
+  second.dispatchEvent(new MouseEvent("click", { detail: 2, bubbles: true })); // Of a double click.
   press("Undo");
   await vi.waitFor(() => expect(first("task:").steps).toHaveLength(2));
 
