@@ -279,6 +279,38 @@ test("a habit is added, marked, archived and deleted with its days", async () =>
   await vi.waitFor(() => expect(stored.size).toBe(0));
 });
 
+test("a habit can have a goal for a month", async () => {
+  await import("../habits/ui/main.js");
+  const times = (place = "") => document.querySelector(`${place} .times`);
+  const about = () => document.querySelector(".habit p").textContent;
+  expect(times().closest("label").hidden).toBe(true);
+  type("input.title", "Swim");
+  type("select", "month");
+  expect(times().closest("label").hidden).toBe(false);
+  for (const wrong of ["", "0", "32", "1.5", "x"]) {
+    type(".times", wrong);
+    press("Add");
+    expect(alert()).toBe("Write on how many days, from 1 to 31.");
+    expect(document.activeElement).toBe(times());
+  }
+  type(".times", "10");
+  press("Add");
+  await vi.waitFor(() => expect(first("habit:")).toMatchObject({ goal: 10, per: "month" }));
+  document.querySelector(".day[aria-current]").click();
+  await vi.waitFor(() =>
+    expect(about()).toBe("10 days a month, this month 1 of 10, 0 months in a row"),
+  );
+  say({ language: "tr", theme: "dark" });
+  expect(about()).toBe("Ayda 10 gün, bu ay 1/10, üst üste 0 ay");
+  say({ language: "en", theme: "dark" });
+
+  press("Edit: Swim");
+  expect(times("li").value).toBe("10");
+  type("li select", "4");
+  press("Save");
+  await vi.waitFor(() => expect(first("habit:")).toMatchObject({ goal: 4, per: "week" }));
+});
+
 test("a day that cannot be stored is not shown as done", async () => {
   stored.set("habit:a", { id: "a", title: "Run", goal: 7, created: 1, archived: false });
   await import("../habits/ui/main.js");
