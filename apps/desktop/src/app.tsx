@@ -15,7 +15,7 @@ import type { ProfileStatus } from "./profile/api";
 import { ProfilePage } from "./profile/profile-page";
 import { Appearance, Settings } from "./settings";
 import { DictationPage } from "./speech/dictation-page";
-import { useCanListen } from "./speech/use-speech";
+import { useSpeechModel } from "./speech/use-speech-model";
 import { THEMES, useTheme } from "./theme/theme";
 import { useQneUpdate } from "./update/use-qne-update";
 
@@ -36,7 +36,7 @@ export function App({ initial, profile = "open" }: AppProps) {
   const [waiting, setWaiting] = useState(profile === "open" ? undefined : profile);
   const library = useLibrary();
   const update = useQneUpdate();
-  const canListen = useCanListen();
+  const speech = useSpeechModel();
   const notifications = useNotifications(!waiting);
   const { list } = notifications;
   const unread = list && list !== "failed" ? list.unread : 0;
@@ -117,9 +117,7 @@ export function App({ initial, profile = "open" }: AppProps) {
       action("navigation.home", "palette.home", none, () => setPage({ at: "home" })),
       action("navigation.settings", "palette.settings", none, () => setPage({ at: "settings" })),
       action("navigation.notifications", "palette.notifications", none, showNotifications),
-      ...(canListen
-        ? [action("navigation.dictation", "speech.open", none, () => setPage({ at: "dictation" }))]
-        : []),
+      action("navigation.dictation", "speech.open", none, () => setPage({ at: "dictation" })),
       // While something changes, a module cannot be opened from the list either.
       ...(busy === "changing" ? [] : (known?.modules ?? [])).flatMap((module) => {
         if (module.hidden) return [];
@@ -235,11 +233,12 @@ export function App({ initial, profile = "open" }: AppProps) {
           theme={preferences.theme}
           updates={preferences.updates}
           update={update}
+          speech={speech}
           onChange={change}
           onClose={home}
         />
       )}
-      {page.at === "dictation" && <DictationPage onClose={home} />}
+      {page.at === "dictation" && <DictationPage speech={speech} onClose={home} />}
       {page.at === "notifications" && (
         <NotificationsPage
           list={list}
@@ -256,7 +255,9 @@ export function App({ initial, profile = "open" }: AppProps) {
         <ModulePage key={page.module.id} module={page.module} onClose={home} />
       )}
       {failure}
-      {searching && <Palette actions={actions()} onClose={() => setSearching(false)} />}
+      {searching && (
+        <Palette actions={actions()} speech={speech} onClose={() => setSearching(false)} />
+      )}
     </>
   );
 }

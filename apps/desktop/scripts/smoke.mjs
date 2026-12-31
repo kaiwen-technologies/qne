@@ -84,8 +84,9 @@ async function check({ send, evaluate }, app) {
   assert.deepEqual(JSON.parse(file), { ...chosen, updates: "automatic" });
   // There is no root key for Qne itself yet, so a release must not look for updates (ADR-0018).
   assert.equal(await evaluate('window.__TAURI_INTERNALS__.invoke("qne_update")'), null);
-  // Without a speech model nothing may open the microphone (ADR-0019).
-  assert.equal(await evaluate('window.__TAURI_INTERNALS__.invoke("can_listen")'), false);
+  // Until the user loads the speech model nothing may open the microphone (ADR-0019, ADR-0020).
+  const model = await evaluate('window.__TAURI_INTERNALS__.invoke("speech_model")');
+  assert.deepEqual([model.host, model.installed, model.received], ["huggingface.co", false, null]);
   const listen = `window.__TAURI_INTERNALS__.invoke("listen",
     { purpose: "command", language: "en" }).catch((error) => error)`;
   assert.equal(await evaluate(listen), "noModel");

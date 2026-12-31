@@ -17,6 +17,7 @@ mod server_trust;
 mod shell_window;
 mod single_instance;
 mod speech;
+mod speech_model;
 mod storage;
 mod toast;
 mod updater;
@@ -103,15 +104,26 @@ fn publisher() -> Result<Option<updater::Publisher>, Box<dyn std::error::Error>>
     Ok(None)
 }
 
+/// Tests offer a toy instead of the real model, which CI never loads.
 #[cfg(feature = "dev-modules")]
-fn speech() -> speech::Speech {
-    speech::for_development()
+fn speech_offer() -> Result<speech_model::Offer, Box<dyn std::error::Error>> {
+    match std::env::var_os("QNE_DEV_SPEECH_MODEL") {
+        Some(file) => Ok(serde_json::from_slice(&std::fs::read(file)?)?),
+        None => Ok(speech_model::Offer::chosen()),
+    }
 }
 
-/// Without a model until the owner has chosen one (ADR-0019).
 #[cfg(not(feature = "dev-modules"))]
-fn speech() -> speech::Speech {
-    speech::Speech::new(None)
+fn speech_offer() -> Result<speech_model::Offer, Box<dyn std::error::Error>> {
+    Ok(speech_model::Offer::chosen())
+}
+
+#[cfg(feature = "dev-modules")]
+use speech::for_development as speech;
+
+#[cfg(not(feature = "dev-modules"))]
+fn speech(model: Arc<speech_model::SpeechModel>) -> speech::Speech {
+    speech::Speech::new(model)
 }
 
 /// Makes a profile without asking, so that tests can start on the home page.
@@ -165,7 +177,10 @@ fn main() {
             background::show_notification_text,
             background::wait_for_notifications,
             commands::understand_command,
-            speech::can_listen,
+            speech_model::speech_model,
+            speech_model::load_speech_model,
+            speech_model::cancel_speech_model,
+            speech_model::remove_speech_model,
             speech::listen,
             speech::listening,
             speech::stop_listening,
@@ -214,14 +229,17 @@ fn main() {
             let updater = Arc::new(updater);
             updater.watch(directory.clone());
             app.manage(updater);
-            app.manage(preferences::Directory(directory));
             app.manage(backup::Picked::default());
             app.manage(modules);
             app.manage(library);
             app.manage(download::Downloads::new(route.clone()));
+            let model = speech_model::SpeechModel::new(speech_offer()?, &directory, route.clone());
+            let model = Arc::new(model);
+            app.manage(Arc::new(speech(model.clone())));
+            app.manage(model);
             app.manage(network::Network::new(route));
+            app.manage(preferences::Directory(directory));
             app.manage(memory_guard::Guard::default());
-            app.manage(Arc::new(speech()));
             // Now jobs find the modules and the network.
             storage.wake();
             shell_window::open(app, data)?;

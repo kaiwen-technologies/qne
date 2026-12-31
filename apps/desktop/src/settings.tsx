@@ -5,6 +5,8 @@ import { LANGUAGES, type Language } from "./i18n";
 import type { Preferences } from "./preferences";
 import { MakeBackup, RestoreBackup } from "./profile/backup";
 import { ChangePassphrase } from "./profile/change-passphrase";
+import { SpeechModelSection } from "./speech/speech-model-section";
+import type { SpeechModelState } from "./speech/use-speech-model";
 import { THEMES, type Theme } from "./theme/theme";
 import { QneUpdate } from "./update/qne-update";
 import type { QneUpdateState } from "./update/use-qne-update";
@@ -13,11 +15,12 @@ interface Props {
   theme: Theme;
   updates: Preferences["updates"];
   update: QneUpdateState;
+  speech: SpeechModelState;
   onChange: (changed: Partial<Preferences>) => void;
   onClose: () => void;
 }
 
-export function Settings({ theme, updates, update, onChange, onClose }: Props) {
+export function Settings({ theme, updates, update, speech, onChange, onClose }: Props) {
   const { t } = useTranslation();
   const heading = useRef<HTMLHeadingElement>(null);
   const [version, setVersion] = useState<string | null>();
@@ -47,6 +50,7 @@ export function Settings({ theme, updates, update, onChange, onClose }: Props) {
       <ChangePassphrase />
       <MakeBackup />
       <RestoreBackup replaces onDone={onClose} />
+      <SpeechModelSection speech={speech} />
       <QneUpdate update={update} updates={updates} onChange={onChange} />
       {version !== undefined && (
         <p className="flex justify-between py-3">

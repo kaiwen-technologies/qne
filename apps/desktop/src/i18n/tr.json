@@ -296,11 +296,32 @@
     "time": "{{seconds}} saniye, en fazla {{limit}} saniye",
     "nothing": "Bir şey anlaşılmadı.",
     "problems": {
+      "noModel": "Bu bilgisayarda konuşma modeli yok. Ayarlardan indirebilirsiniz.",
       "noMicrophone": "Mikrofon açılamadı. Bir mikrofonun bağlı ve Windows ses ayarlarında seçili olduğundan ve Windows'un masaüstü uygulamalarına izin verdiğinden emin olun.",
       "denied": "Windows, uygulamaların mikrofonu kullanmasına izin vermiyor. Bunu Windows ayarlarında Gizlilik ve güvenlik, Mikrofon bölümünden değiştirebilirsiniz.",
       "interrupted": "Dinleme yarıda kesildi, bu yüzden yazı oluşmadı. Mikrofonun bağlantısı kopmuş ya da bilgisayar çok meşgul olabilir.",
       "busy": "Qne hâlâ önceki konuşma üzerinde çalışıyor. Birazdan yeniden deneyin.",
       "failed": "Konuşma yazıya dönüştürülemedi."
+    },
+    "model": {
+      "title": "Konuşmayı yazıya çevirme",
+      "installed": "Qne dinleyebilir. Konuşma bu bilgisayarda yazıya çevrilir ve hiçbir yere gönderilmez.",
+      "missing": "Söylediklerinizi anlamak için Qne'nin bir konuşma modeline ihtiyacı var. Model Türkçe anlar, İngilizceyi daha az anlar, internetsiz çalışır ve söylediklerinizi hiçbir yere göndermez.",
+      "about": "{{name}}, yapan: {{author}}, lisans: {{license}}, {{size}}",
+      "source": "{{host}} adresinden indirilir. Bu sunucu bilgisayarınızın internet adresini öğrenir, sizin ya da verileriniz hakkında bir şey öğrenmez.",
+      "load": "İndir ({{size}})",
+      "remove": "Konuşma modelini sil",
+      "discard": "İnen kısmı sil",
+      "done": {
+        "load": "Qne artık dinleyebilir.",
+        "remove": "Konuşma modeli silindi."
+      },
+      "problems": {
+        "unreachable": "Qne bunu internetten indiremedi. Bağlantınızı denetleyip yeniden deneyin.",
+        "rejected": "İnternetten gelen dosya Qne'nin beklediği model değil, bu yüzden saklanmadı. Yeniden deneyin.",
+        "failed": "Bu işe yaramadı. Yeniden deneyin.",
+        "remove": "Konuşma modeli silinemedi. Yeniden deneyin."
+      }
     }
   }
 }

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   cancelListening,
-  canListen,
   listen,
   listening,
   type Progress,
@@ -11,27 +10,20 @@ import {
   speechProblem,
   stopListening,
 } from "./api";
+import type { SpeechModelState } from "./use-speech-model";
 
 /** Between two questions about how it is going. */
 const LOOK = 150;
-
-/** Whether this Qne can listen at all. */
-export function useCanListen(): boolean {
-  const [can, setCan] = useState(false);
-  useEffect(() => {
-    canListen().then(
-      (answer) => setCan(answer === true),
-      () => {},
-    );
-  }, []);
-  return can;
-}
 
 /**
  * Listens for whoever uses it, and no longer than that is shown. `onEnd` gets what was said, or an
  * empty text.
  */
-export function useListening(purpose: Purpose, onEnd: (text: string) => void) {
+export function useListening(
+  purpose: Purpose,
+  speech: SpeechModelState,
+  onEnd: (text: string) => void,
+) {
   const { i18n } = useTranslation();
   const [progress, setProgress] = useState<Progress>();
   const [result, setResult] = useState<SpeechProblem | "nothing">();
@@ -92,7 +84,10 @@ export function useListening(purpose: Purpose, onEnd: (text: string) => void) {
     running.current = false;
     setActive(false);
     if (problem === "nothing") setResult("nothing");
-    else if (problem !== undefined && problem !== "cancelled") setResult(speechProblem(problem));
+    else if (problem !== undefined && problem !== "cancelled") {
+      setResult(speechProblem(problem));
+      speech.refresh(); // A model that turned out to be damaged is gone now.
+    }
     onEnd(text);
   }
 

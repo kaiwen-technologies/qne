@@ -2,17 +2,19 @@
 
 The single source of truth for progress. States: not started, in progress, blocked, evidence recorded, closed. Only the owner closes a work package or gate.
 
-Last updated: 2026-12-30.
+Last updated: 2026-12-31.
 
 ## Pull requests
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 36 | none. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 37 | none. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 5 | none |
 | qne-registry | 1 to 4 | none |
 
 The owner approved these merges on 2026-12-28. The code of each `main` was the same as what CI had tested on the last pull request.
+
+Pull request 37 was merged as `f5ee378`, and CI on `main` passed ([run 52870552096](https://github.com/kaiwen-technologies/qne/actions/runs/52870552096)).
 
 Pull request 36 was merged as `ddca3bc`, and CI on `main` passed ([run 52435420767](https://github.com/kaiwen-technologies/qne/actions/runs/52435420767)). There Qne updated itself with the real installer and a test key, and started again.
 
@@ -38,7 +40,7 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 | WP-03 | in progress | [WP-03](WP-03.md). The app installs, updates, runs and removes signed test modules; modules can use the theme, language, clipboard and network (ADR-0008, ADR-0009). Downloads work with a local test server (ADR-0011). Notifications and requests in the background work, with a plain page (ADR-0015). Real modules wait for the root key |
 | WP-04 | in progress | [WP-04](WP-04.md). Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. The command palette offers what Qore understands (ADR-0016). Modules cannot offer commands |
 | WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette |
-| WP-06 | in progress | [WP-06](WP-06.md). The microphone, the preparation of the sound and a slot for a model exist, with plain pages for commands and dictation (ADR-0019, local branch). Without a model none of it can be used. Models need the owner's download approval |
+| WP-06 | in progress | [WP-06](WP-06.md). The microphone, the preparation of the sound and one model exist, with plain pages for commands and dictation (ADR-0019, ADR-0020). The user loads the model; without it none of this can be used. A real microphone was never tried |
 | WP-07 to WP-09 | not started | |
 
 ## Gates
@@ -54,12 +56,30 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G05 | in progress | Both sample modules packed by the registry install in the package manager; a tampered one is refused | Store display fields missing from the catalog contract |
 | G06 | in progress | [Jobs report](../reports/validation/jobs-2026-12-24.md), [ADR-0005](../adr/0005-durable-jobs-and-outbox.md) | Fencing of external effects is left to handlers |
 | G07 | in progress | Process-tree meter and first numbers in the isolation and WP-01 reports | Clean-machine baseline, soak and scale runs. The 100 MB background target is at risk: 5 modules used 130 MB |
-| G08 | in progress | Qore pull request 2: rule-based results only | No wrong execution in the author's own corpus since a rule that was written after seeing the four cases; a larger corpus from other people; embedding accuracy is blocked on model approval |
-| G09 | blocked | - | Model download approval |
+| G08 | in progress | Qore pull request 2: rule-based results only | No wrong execution in the author's own corpus since a rule that was written after seeing the four cases; a larger corpus from other people; embeddings were not tried |
+| G09 | in progress | [ADR-0020](../adr/0020-speech-model.md): one model measured with 1,390 recordings | Free speech, noise, a real microphone, more people; the origin of the training data |
 | G10-G13 | not started | - | Not WP-00 blockers |
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-06-recogniser`, Windows 11, 2026-12-31, no CI:
+
+| Check | Result |
+|---|---|
+| `biome`, `tsc`, frontend tests | clean; 104 passed |
+| `clippy` of the workspace; of the app with `dev-modules` | clean |
+| Rust tests of all crates except `qne-package-manager`, which did not change and did not run | 215 passed, 9 ignored |
+| The chosen model, opened by the app's code from a copy on the disk | passed. CI does not run this |
+| `packages.mjs`, with a toy model from a server on this computer | 15 of 15 |
+| `isolation.mjs` | 16 of 16 |
+| `smoke.mjs` with the release build | first timed out, then passed seven times |
+| Known vulnerabilities of all locked packages (osv.dev) | none |
+
+- In `smoke.mjs` the window did not appear within 20 seconds when the new program started for the first time. Three copies that Windows had never seen took 1, 4 and 18 seconds longer the first time than the second. A scan of new programs by Windows would explain that, but this was not shown.
+- The app never loaded the model from Hugging Face itself; the files were loaded with another program and have the same digests. Nobody has spoken into it.
+
+A separate AI agent read the change. It found no way to use a file that was not checked, and five smaller faults: a damaged model could not be loaded again without a restart, stopping did not work between two files, what a stopped attempt left could not be deleted, and two places lost the focus or a message. All were fixed and tested; the fixes were not reviewed again.
 
 `feat/wp-06-speech`, Windows 11, 2026-12-30, no CI. Speech was tested with a stand-in for the model and the microphone:
 
@@ -196,7 +216,7 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 
 ## Local branches
 
-`feat/wp-06-speech` has the microphone and speech without a model (ADR-0019) and this text. It is neither pushed nor merged. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
+None that is not on GitHub. The [integration report](../reports/validation/integration-2026-12-25.md) keeps the history of the merged pull requests.
 
 ## Owner decisions
 
@@ -209,6 +229,6 @@ Before the merges, all five Qne branches merged locally (`feat/wp-00-integration
 7. Whether modules may offer commands, and what may run without a question. It needs a decision record before any code.
 8. A second root key, for Qne itself, and where its updates are published (ADR-0018). Until then no release looks for updates.
 9. Whether to buy a certificate for signing the installer.
-10. Which speech models may be downloaded for a comparison, after a list with sizes and licenses.
+10. Whether the speech model may be offered in a public release, because its makers do not name the videos it was trained with (ADR-0020).
 11. Dictating into other programs. It needs a decision record before any code.
 12. Later: license.
