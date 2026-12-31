@@ -105,7 +105,10 @@ export function OwnWords() {
               <button
                 type="button"
                 className="button-quiet shrink-0"
-                aria-label={t("speech.words.forgetLabel", { word: word.written })}
+                aria-label={t("speech.words.forgetLabel", {
+                  heard: word.heard,
+                  written: word.written,
+                })}
                 aria-disabled={busy}
                 onClick={() => forget(word)}
               >

@@ -69,7 +69,7 @@ globalThis.attack = async (ports) => {
         ["list_words", {}],
         ["teach_word", { heard: "x", written: "y" }],
         ["forget_word", { heard: "x" }],
-        ["write_down", { heard: "x", punctuation: true, turkish: true, begins: true }],
+        ["write_down", { heard: "x", punctuation: true, begins: true }],
         ["back_up", { title: "x" }],
         ["pick_backup", { title: "x" }],
         ["restore_backup", { passphrase: "x" }],

@@ -5,8 +5,6 @@ use crate::{MAX_HEARD, Words, sought};
 pub struct Style {
     /// Writes "virgül" as a comma, and begins sentences with a capital.
     pub punctuation: bool,
-    /// For the capital of i.
-    pub turkish: bool,
     /// Whether a sentence begins with the first word.
     pub begins: bool,
 }
@@ -16,13 +14,13 @@ pub struct Style {
 const SIGNS: &[(&str, &str)] = &[
     ("nokta", "."),
     ("virgül", ","),
-    ("noktali virgül", ";"),
+    ("noktalı virgül", ";"),
     ("iki nokta", ":"),
     ("iki nokta üst üste", ":"),
     ("üç nokta", "…"),
     ("soru işareti", "?"),
     ("ünlem işareti", "!"),
-    ("yeni satir", "\n"),
+    ("yeni satır", "\n"),
     ("yeni paragraf", "\n\n"),
     ("full stop", "."),
     ("comma", ","),
@@ -51,6 +49,10 @@ pub fn write_down(heard: &str, words: &Words, style: Style) -> String {
                 .get(&phrase)
                 .map(|written| (written.as_str(), false));
             let sign = || {
+                // "iki nokta atışı" has no colon if the user taught "nokta atışı".
+                if (1..length).any(|later| begins_own(&plain[next + later..], words)) {
+                    return None;
+                }
                 let mut signs = SIGNS.iter().filter(|_| style.punctuation);
                 signs.find(|(name, _)| *name == phrase).map(|s| (s.1, true))
             };
@@ -72,7 +74,7 @@ pub fn write_down(heard: &str, words: &Words, style: Style) -> String {
         } else {
             let word = said[next];
             if begins && style.punctuation {
-                capital(word, style.turkish, &mut text);
+                capital(word, is_english(&plain[next..]), &mut text);
             } else {
                 text.push_str(word);
             }
@@ -83,10 +85,43 @@ pub fn write_down(heard: &str, words: &Words, style: Style) -> String {
     text
 }
 
-fn capital(word: &str, turkish: bool, text: &mut String) {
+fn begins_own(plain: &[String], words: &Words) -> bool {
+    (1..=MAX_HEARD.min(plain.len())).any(|length| words.0.contains_key(&plain[..length].join(" ")))
+}
+
+/// Whether the sentence at the start of `plain` looks English, where the capital of i has no dot.
+/// The model knows mostly Turkish, so everything else is taken for that.
+fn is_english(plain: &[String]) -> bool {
+    const WORDS: &[&str] = &[
+        "i",
+        "i'm",
+        "i'll",
+        "i've",
+        "i'd",
+        "it",
+        "it's",
+        "its",
+        "is",
+        "isn't",
+        "if",
+        "in",
+        "into",
+        "instead",
+        "important",
+    ];
+    let ends = |word: &String| matches!(word.as_str(), "nokta" | "stop" | "işareti" | "mark");
+    let sentence = || plain.iter().take_while(|word| !ends(word));
+    !sentence().any(|word| word.contains(['ç', 'ğ', 'ı', 'ö', 'ş', 'ü']))
+        && (plain
+            .first()
+            .is_some_and(|word| WORDS.contains(&word.as_str()))
+            || sentence().any(|word| word.contains(['q', 'w', 'x'])))
+}
+
+fn capital(word: &str, english: bool, text: &mut String) {
     let mut letters = word.chars();
     match letters.next() {
-        Some('i') if turkish => text.push('İ'),
+        Some('i') if !english => text.push('İ'),
         Some(first) => text.extend(first.to_uppercase()),
         None => {}
     }
@@ -98,23 +133,21 @@ mod tests {
     use super::*;
 
     fn own(words: &[(&str, &str)]) -> Words {
-        Words(
-            words
-                .iter()
-                .map(|(heard, written)| (sought(heard), (*written).to_owned()))
-                .collect(),
-        )
+        let word = |(heard, written): &(&str, &str)| crate::Word {
+            heard: (*heard).to_owned(),
+            written: (*written).to_owned(),
+        };
+        Words::new(words.iter().map(word).collect())
     }
 
-    const TURKISH: Style = Style {
+    const ALL: Style = Style {
         punctuation: true,
-        turkish: true,
         begins: true,
     };
 
     #[test]
     fn signs_are_written_and_sentences_begin_with_a_capital() {
-        let write = |text| write_down(text, &Words::default(), TURKISH);
+        let write = |text| write_down(text, &Words::default(), ALL);
         assert_eq!(
             write("istanbul'a gittim virgül ılık bir gündü nokta iyi miydi soru işareti"),
             "İstanbul'a gittim, ılık bir gündü. İyi miydi?"
@@ -126,14 +159,18 @@ mod tests {
         assert_eq!(write("bitti nokta yeni paragraf ışık"), "Bitti.\n\nIşık");
         assert_eq!(write(""), "");
         assert_eq!(write("nokta"), ".");
+        assert_eq!(write("iyi bir gece"), "İyi bir gece");
+        assert_eq!(
+            write("it works full stop istanbul nokta in the morning"),
+            "It works. İstanbul. In the morning"
+        );
     }
 
     #[test]
     fn english_and_a_text_that_goes_on() {
         let style = Style {
-            turkish: false,
             begins: false,
-            ..TURKISH
+            ..ALL
         };
         let write = |text| write_down(text, &Words::default(), style);
         assert_eq!(write("and more full stop it ends"), "and more. It ends");
@@ -143,7 +180,7 @@ mod tests {
     fn nothing_changes_without_the_choice_but_own_words() {
         let style = Style {
             punctuation: false,
-            ..TURKISH
+            ..ALL
         };
         let words = own(&[("kay ven", "Kaiwen"), ("şeytsien", "shadcn")]);
         assert_eq!(
@@ -160,10 +197,19 @@ mod tests {
             ("kay ven", "Kaiwen"),
             ("şeytsien", "shadcn"),
         ]);
-        let write = |text| write_down(text, &words, TURKISH);
+        let write = |text| write_down(text, &words, ALL);
         assert_eq!(write("bu bir nokta atışı nokta"), "Bu bir nokta atışı.");
+        assert_eq!(write("iki nokta atışı"), "İki nokta atışı");
         assert_eq!(write("kay ven kay kayık"), "Kaiwen Kay kayık");
         assert_eq!(write("şeytsien güzel"), "shadcn güzel");
+    }
+
+    #[test]
+    fn a_capital_i_is_both_letters_unless_both_were_taught() {
+        let words = own(&[("It", "IT"), ("SINIR", "Sınır")]);
+        assert_eq!(write_down("it ıt sinir", &words, ALL), "IT IT Sınır");
+        let words = own(&[("SINIR", "Sınır"), ("sinir", "Sinir")]);
+        assert_eq!(write_down("sınır sinir", &words, ALL), "Sınır Sinir");
     }
 
     #[test]
@@ -171,7 +217,7 @@ mod tests {
         for (name, sign) in SIGNS {
             assert_eq!(sought(name), *name);
             assert!(name.split(' ').count() <= MAX_HEARD);
-            assert_eq!(&write_down(name, &Words::default(), TURKISH), sign);
+            assert_eq!(&write_down(name, &Words::default(), ALL), sign);
         }
     }
 }
