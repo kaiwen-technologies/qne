@@ -1,0 +1,188 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+let stored;
+let reminders;
+let refuse;
+let say;
+
+beforeEach(() => {
+  vi.resetModules();
+  document.body.replaceChildren();
+  stored = new Map();
+  reminders = new Map();
+  refuse = undefined;
+  const change = (key, value) => {
+    if (refuse) throw Object.assign(new Error(), { code: refuse });
+    if (value === undefined) stored.delete(key);
+    else stored.set(key, structuredClone(value));
+  };
+  vi.stubGlobal("CSS", { escape: String });
+  HTMLDialogElement.prototype.showModal ??= function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close ??= function () {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
+  const context = { language: "en", theme: "light" };
+  vi.stubGlobal("qne", {
+    ready: Promise.resolve(context),
+    onContext: (listener) => {
+      say = listener;
+    },
+    storage: {
+      set: async (key, value) => change(key, value),
+      remove: async (key) => change(key, undefined),
+      write: async (changes) => {
+        for (const [key, value] of Object.entries(changes)) change(key, value);
+      },
+      async *entries(prefix = "") {
+        for (const key of [...stored.keys()].sort())
+          if (key.startsWith(prefix)) yield [key, structuredClone(stored.get(key))];
+      },
+    },
+    notifications: {
+      show: async ({ key, at, title }) => void reminders.set(key, { at, title }),
+      cancel: async (key) => void reminders.delete(key),
+    },
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const buttons = () =>
+  [...document.querySelectorAll("button")].filter((b) => !b.closest("[hidden]"));
+const press = (name) => {
+  const button = buttons().find((b) => (b.ariaLabel ?? b.textContent) === name);
+  if (!button) throw new Error(`no button ${name}: ${buttons().map((b) => b.textContent)}`);
+  button.click();
+};
+const type = (selector, value) => {
+  const field = document.querySelector(selector);
+  field.value = value;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const alert = () => document.querySelector("[role=alert]").textContent;
+const first = (prefix) => [...stored].find(([key]) => key.startsWith(prefix))?.[1];
+
+test("a note is kept while it is written, and found again", async () => {
+  await import("../notes/ui/main.js");
+  press("New note");
+  expect(stored.size).toBe(0); // Nothing was written yet.
+  type("#title", "Shopping");
+  type("#text", "<img src=x onerror=alert(1)>");
+  type("#tags", "home, #food");
+  await vi.waitFor(() =>
+    expect(first("note:")).toMatchObject({ title: "Shopping", tags: ["home", "food"] }),
+  );
+  expect(document.querySelector("img")).toBeNull();
+  press("Pin");
+  await vi.waitFor(() => expect(first("note:").pinned).toBe(true));
+
+  press("Move to trash");
+  await vi.waitFor(() => expect(first("note:").deleted).toBeTypeOf("number"));
+  expect(document.querySelectorAll(".note")).toHaveLength(0);
+  press("Trash");
+  document.querySelector(".note").click();
+  expect(document.querySelector("#text").readOnly).toBe(true);
+  press("Delete for good");
+  const dialog = document.querySelector("dialog");
+  expect(dialog.textContent).toContain("cannot be brought back");
+  [...dialog.querySelectorAll("button")].at(-1).click();
+  await vi.waitFor(() => expect(stored.size).toBe(0));
+});
+
+test("a note that cannot be saved says so and can be tried again", async () => {
+  await import("../notes/ui/main.js");
+  press("New note");
+  refuse = "full";
+  type("#text", "important");
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  expect(document.querySelector("#text").value).toBe("important");
+  refuse = undefined;
+  press("Try again");
+  await vi.waitFor(() => expect(first("note:").text).toBe("important"));
+  await vi.waitFor(() => expect(alert()).toBe(""));
+});
+
+test("notes that cannot be read are not written over", async () => {
+  qne.storage.entries = () => {
+    throw new Error();
+  };
+  await import("../notes/ui/main.js");
+  expect(alert()).toContain("could not be read");
+  expect(buttons().map((b) => b.textContent)).not.toContain("New note");
+});
+
+test("a task is added, reminds, repeats, and can be brought back", async () => {
+  await import("../tasks/ui/main.js");
+  press("Add");
+  expect(alert()).toBe("Write what you have to do.");
+  type("input.title", "Water the plants");
+  type("select", "weekly");
+  press("Add");
+  expect(alert()).toBe("A time or a repetition needs a date.");
+  type("[type=date]", "2099-01-05");
+  type("[type=time]", "09:30");
+  press("Add");
+  await vi.waitFor(() => expect(reminders.size).toBe(1));
+  const [id] = [...reminders.keys()];
+  const at = (day) => new Date(`2099-01-${day}T09:30`).getTime();
+  expect(reminders.get(id)).toEqual({ at: at("05"), title: "Water the plants" });
+  await vi.waitFor(() => expect(first("task:").reminder).toBe(at("05")));
+
+  document.querySelector("li [type=checkbox]").click();
+  await vi.waitFor(() => expect(reminders.get(id).at).toBe(at("12")));
+  expect(first("done:")).toMatchObject({ date: "2099-01-05" });
+  expect(document.querySelector("[role=status]").textContent).toContain("Jan 12, 2099");
+  press("Undo");
+  await vi.waitFor(() => expect(reminders.get(id).at).toBe(at("05")));
+  expect(first("done:")).toBeUndefined();
+
+  press("Delete: Water the plants");
+  await vi.waitFor(() => expect(reminders.size).toBe(0));
+  expect(first("task:")).toBeUndefined();
+  press("Undo");
+  await vi.waitFor(() => expect(reminders.size).toBe(1));
+  expect(first("task:").title).toBe("Water the plants");
+});
+
+test("a change that cannot be stored is not shown as done", async () => {
+  await import("../tasks/ui/main.js");
+  type("input.title", "Call");
+  press("Add");
+  await vi.waitFor(() => expect(document.querySelectorAll("li")).toHaveLength(1));
+  refuse = "unavailable";
+  document.querySelector("li [type=checkbox]").click();
+  await vi.waitFor(() => expect(alert()).toContain("no profile"));
+  expect(document.querySelector("li [type=checkbox]").checked).toBe(false);
+  // The text of a change stays too.
+  press("Edit: Call");
+  type("li .title", "Call them");
+  press("Save");
+  await vi.waitFor(() => expect(document.querySelector("li .title")?.value).toBe("Call them"));
+});
+
+test("a reminder that was not asked for before the module closed is asked for again", async () => {
+  const task = {
+    id: "one",
+    title: "Later",
+    date: "2099-01-05",
+    time: "09:30",
+    repeat: null,
+    day: 5,
+    created: 1,
+    done: null,
+    reminder: null,
+  };
+  stored.set("task:one", task);
+  await import("../tasks/ui/main.js");
+  await vi.waitFor(() => expect(reminders.has("one")).toBe(true));
+});
+
+test("both follow the language", async () => {
+  await import("../tasks/ui/main.js");
+  say({ language: "tr", theme: "dark" });
+  expect(document.querySelector("h1").textContent).toBe("Görevler");
+  expect(document.querySelector("input.title").placeholder).toBe("Ne yapmanız gerekiyor?");
+  expect(document.documentElement.lang).toBe("tr");
+});

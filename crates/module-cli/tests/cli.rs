@@ -119,13 +119,25 @@ fn what_is_only_strange_is_a_note() {
         manifest(folder, |value| value["permissions"] = hosts.clone());
     });
     assert_eq!(allowed, [""; 0]);
-    let none = json!([{"capability": "jobs.enqueue", "reasonKey": "module.name"}]);
+    let none = json!([{"capability": "clipboard.read", "reasonKey": "module.name"}]);
     let early = notes(&|folder| manifest(folder, |value| value["permissions"] = none.clone()));
-    one(&early, &["jobs.enqueue"]);
+    one(&early, &["clipboard.read"]);
     let unserved = notes(&|folder| fs::write(folder.join("ui/a.wasm"), "").unwrap());
     one(&unserved, &["ui/a.wasm"]);
     let untranslated = notes(&|folder| fs::remove_file(folder.join("locales/tr.json")).unwrap());
     one(&untranslated, &["locales/tr.json"]);
+}
+
+#[test]
+fn the_modules_of_qne_pass() {
+    for name in ["notes", "tasks"] {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../modules")
+            .join(name);
+        let report = check(&folder);
+        assert_eq!(report.problems, [""; 0], "{name}");
+        assert_eq!(report.notes, [""; 0], "{name}");
+    }
 }
 
 #[test]

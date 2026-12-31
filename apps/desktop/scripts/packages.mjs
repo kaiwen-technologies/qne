@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { build } from "../../../modules/build.mjs";
 import {
   connect,
   fill,
@@ -836,6 +837,91 @@ const scenarios = {
       await press("Notifications");
       await until("all are gone", () => contains(shell, "There are no notifications."));
       assert.ok(await has("Back to home"));
+    });
+  },
+
+  /** Qne's own modules, as they would be packed. */
+  async personal(port) {
+    const { registry, env } = prepare();
+    for (const { folder } of build(join(temporaryDirectory("modules"), "new")))
+      registry.addFolder(folder);
+    registry.publish();
+    const NOTES = "official.notes";
+    const TASKS = "official.tasks";
+    /** Finds elements in a module as a user does. */
+    const use = async (port, id) => {
+      const frame = await connect(port, "iframe", `qne-module.${id}.i`);
+      const run = (body) =>
+        frame.evaluate(`(() => {
+          const button = (name) => [...document.querySelectorAll("button")].find((b) =>
+            !b.closest("[hidden]") && (b.ariaLabel || b.textContent) === name);
+          const type = (selector, value) => {
+            const field = document.querySelector(selector);
+            field.value = value;
+            field.dispatchEvent(new Event("input", { bubbles: true }));
+          };
+          ${body} })()`);
+      const shows = (text) =>
+        until(`${id} shows ${text}`, () =>
+          run(`return document.body.innerText.includes(${JSON.stringify(text)})`),
+        );
+      return { run, shows };
+    };
+
+    await run(exe, port, env, async (shell) => {
+      const { has, press, act, leave } = drive(shell, port);
+      for (const id of [NOTES, TASKS]) await act(`Install ${id}`, "status", "was installed");
+      await press("Notes");
+      const notes = await use(port, NOTES);
+      await notes.shows("You have no notes yet.");
+      const look = await notes.run(`const style = getComputedStyle(document.body);
+        return document.fonts.ready.then(() => [style.backgroundColor,
+          [...document.fonts].filter((font) => font.status === "loaded").length > 0].join())`);
+      assert.equal(look, "rgb(0, 0, 0),true", "the look of Qne, with its own fonts");
+      await notes.run(`button("New note").click(); type("#title", "Alışveriş");
+        type("#text", "Süt ve ekmek"); type("#tags", "ev");`);
+      await notes.shows("Saved");
+      await leave();
+
+      await press("Tasks");
+      const tasks = await use(port, TASKS);
+      await tasks.shows("Nothing to do.");
+      // The next full minute, which may only be seconds away.
+      await tasks.run(`const at = new Date(Date.now() + 65_000);
+        const two = (n) => String(n).padStart(2, "0");
+        type("input.title", "Çiçekleri sula");
+        type("[type=date]", [at.getFullYear(), two(at.getMonth() + 1), two(at.getDate())].join("-"));
+        type("[type=time]", two(at.getHours()) + ":" + two(at.getMinutes()));
+        type("select", "weekly");
+        button("Add").click();`);
+      await tasks.shows("Çiçekleri sula");
+      await leave();
+      const reminded = Date.now() + 75_000;
+      while (Date.now() < reminded && !(await has("Notifications, 1 unread"))) await sleep(1000);
+      assert.ok(await has("Notifications, 1 unread"), "the reminder comes while it is closed");
+      await press("Notifications, 1 unread");
+      await press("Open Tasks: Çiçekleri sula");
+      const again = await use(port, TASKS);
+      await again.shows("Every week");
+      await again.run(`document.querySelector("li [type=checkbox]").click()`);
+      await again.shows("Done: Çiçekleri sula. The next time is");
+      await again.shows("Done (1)");
+    });
+
+    await run(exe, port + 20, env, async (shell) => {
+      const { press, leave } = drive(shell, port + 20);
+      await press("Notes");
+      const notes = await use(port + 20, NOTES);
+      await notes.shows("Alışveriş");
+      await notes.run(
+        `type("[type=search]", "sut EKMEK"); document.querySelector(".note").click();`,
+      );
+      assert.equal(await notes.run(`return document.querySelector("#text").value`), "Süt ve ekmek");
+      await leave();
+      await press("Tasks");
+      const tasks = await use(port + 20, TASKS);
+      await tasks.shows("Later");
+      await tasks.shows("Done (1)");
     });
   },
 

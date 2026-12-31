@@ -1,7 +1,7 @@
 // A registry for tests: signs a root and catalogs with keys made for this run, and packs modules.
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { crc32 } from "node:zlib";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -155,7 +155,22 @@ export class Registry {
 <button id="add" type="button">0</button><script type="module" src="main.js"></script>`;
     const text = JSON.stringify({ "module.name": `Test ${id.split(".")[1]}` });
     const files = { "manifest.json": bytes, "ui/index.html": page, "ui/main.js": script };
-    const archive = zip({ ...files, "locales/en.json": text, "locales/tr.json": text });
+    this.#release(manifest, { ...files, "locales/en.json": text, "locales/tr.json": text });
+  }
+
+  /** Packs a module from its folder. */
+  addFolder(folder) {
+    const files = readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .map((file) => [relative(folder, file).replaceAll("\\", "/"), readFileSync(file)]);
+    const all = Object.fromEntries(files);
+    this.#release(JSON.parse(all["manifest.json"]), all);
+  }
+
+  #release(manifest, files) {
+    const { id, version } = manifest;
+    const archive = zip(files);
     writeFileSync(join(this.directory, `${id}-${version}.wmod`), archive);
     this.#modules[id] ??= [];
     this.#modules[id].push({
@@ -163,7 +178,7 @@ export class Registry {
       sha256: sha256(archive),
       size: archive.length,
       url: `${this.packages}${id}-${version}.wmod`,
-      manifestSha256: sha256(bytes),
+      manifestSha256: sha256(files["manifest.json"]),
       sdkRange: manifest.sdkRange,
       coreRange: manifest.coreRange,
       platforms: manifest.platforms,
@@ -181,10 +196,13 @@ export class Registry {
       version: ++this.#version,
       generatedAt: day,
       expiresAt: days(20),
-      publishers: [{ id: "test", displayName: "Test", official: false }],
+      publishers: [
+        { id: "test", displayName: "Test", official: false },
+        { id: "kaiwen", displayName: "Kaiwen", official: true },
+      ],
       modules: Object.entries(this.#modules).map(([id, releases]) => ({
         id,
-        publisher: "test",
+        publisher: id.startsWith("official.") ? "kaiwen" : "test",
         category: "tools",
         tags: [],
         firstPublishedAt: day,

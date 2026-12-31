@@ -1,0 +1,19 @@
+{
+  "name": "@qne/modules",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc && biome check .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@fontsource-variable/funnel-display": "6.0.0",
+    "@fontsource-variable/funnel-sans": "6.0.0",
+    "@qne/module-sdk": "workspace:*",
+    "jsdom": "^31.3.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

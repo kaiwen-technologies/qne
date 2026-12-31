@@ -1,0 +1,254 @@
+import { ask, el, problem } from "./parts.js";
+import { find, loadNotes, nameOf, newNote, readTags, Saver } from "./store.js";
+import { TEXTS } from "./texts.js";
+
+/** @typedef {import("./store.js").Note} Note */
+
+/** What fits into one call to Qne, unless it is full of quotation marks. */
+const LONGEST = 50_000;
+
+let { language } = await qne.ready;
+/** @type {Map<string, Note>} */
+let notes = new Map();
+/** @type {Note | undefined} */
+let open;
+let trash = false;
+let failed = false;
+
+const t = () => TEXTS[language];
+
+const heading = el("h1", { tabIndex: -1 });
+const search = el("input", { type: "search", oninput: showList });
+const create = el("button", { type: "button", className: "primary", onclick: write });
+const toTrash = el("button", { type: "button", className: "quiet", onclick: () => go(!trash) });
+const emptyTrash = el("button", { type: "button", onclick: removeAll });
+const list = el("ul");
+const count = el("p", { role: "status", className: "muted" });
+
+const title = el("input", { type: "text", id: "title", maxLength: 200, oninput: edit });
+const text = el("textarea", { id: "text", maxLength: LONGEST, oninput: edit });
+const tags = el("input", { type: "text", id: "tags", maxLength: 500, oninput: edit });
+const tagsLabel = el("label", { htmlFor: "tags", className: "muted" });
+const pin = el("button", { type: "button", className: "quiet", onclick: togglePin });
+const remove = el("button", { type: "button", className: "quiet", onclick: toggleTrash });
+const forever = el("button", { type: "button", className: "quiet", onclick: removeOne });
+const state = el("p", { role: "status", className: "muted grow" });
+const alert = el("p", { role: "alert" });
+const retry = el("button", { type: "button", hidden: true, onclick: () => saver.retry() });
+const choose = el("p", { className: "muted" });
+const editor = el(
+  "section",
+  { className: "editor", hidden: true },
+  title,
+  text,
+  tagsLabel,
+  tags,
+  el("div", { className: "row" }, pin, remove, forever),
+);
+document.body.append(
+  el(
+    "main",
+    {},
+    el(
+      "div",
+      { className: "side" },
+      el("div", { className: "row" }, heading, create),
+      search,
+      count,
+      list,
+      el("div", { className: "row" }, toTrash, emptyTrash),
+    ),
+    el(
+      "div",
+      { className: "content" },
+      choose,
+      editor,
+      alert,
+      el("div", { className: "row" }, state, retry),
+    ),
+  ),
+);
+
+const saver = new Saver(qne.storage, (now) => {
+  const error = typeof now === "object";
+  state.textContent = error ? "" : t()[now];
+  alert.textContent = error ? problem(now.error, language) : "";
+  retry.hidden = !error;
+});
+
+/** @param {boolean} toTrash */
+function go(toTrash) {
+  trash = toTrash;
+  search.value = "";
+  show(undefined);
+  heading.focus();
+}
+
+/** @param {Note | undefined} note */
+function show(note) {
+  open = note;
+  title.value = note?.title ?? "";
+  text.value = note?.text ?? "";
+  tags.value = note?.tags.join(", ") ?? "";
+  // What is in the trash is only looked at.
+  for (const field of [title, text, tags]) field.readOnly = trash;
+  update();
+}
+
+function write() {
+  if (trash) go(false);
+  search.value = "";
+  // Not kept before something is written.
+  show(newNote());
+  title.focus();
+}
+
+function edit() {
+  if (!open || trash) return;
+  open = {
+    ...open,
+    title: title.value,
+    text: text.value,
+    tags: readTags(tags.value),
+    changed: Date.now(),
+  };
+  keep(open);
+}
+
+/** @param {Note} note */
+function keep(note) {
+  notes.set(note.id, note);
+  saver.save(note);
+  update();
+}
+
+function togglePin() {
+  if (!open) return;
+  open = { ...open, pinned: !open.pinned };
+  keep(open);
+}
+
+function toggleTrash() {
+  if (!open) return;
+  const said = t()[trash ? "restored" : "removed"];
+  // A new one that nothing was written into was never kept.
+  if (notes.has(open.id)) keep({ ...open, deleted: trash ? null : Date.now() });
+  leave(said);
+}
+
+/** Back to the list, because what was open is no longer in it.
+ * @param {string} said */
+function leave(said) {
+  show(undefined);
+  count.textContent = said;
+  heading.focus();
+}
+
+/** @param {Note[]} gone */
+function discard(gone) {
+  for (const { id } of gone) notes.delete(id);
+  saver.remove(gone.map(({ id }) => id));
+  leave(t().deleted);
+}
+
+async function removeOne() {
+  const note = open;
+  if (note && (await confirm(t().askOne))) discard([note]);
+}
+
+async function removeAll() {
+  const all = find(notes.values(), { trash: true });
+  if (await confirm(t().askAll(all.length))) discard(all);
+}
+
+/** @param {string} meaning */
+const confirm = (meaning) =>
+  ask({ title: t().askTitle, meaning, cancel: t().cancel, confirm: t().forever });
+
+function showList() {
+  const texts = t();
+  const found = find(notes.values(), { query: search.value, trash });
+  const date = new Intl.DateTimeFormat(language, { dateStyle: "medium" });
+  const none = search.value ? texts.nothing : trash ? texts.trashEmpty : texts.empty;
+  count.textContent = failed ? "" : found.length ? texts.count(found.length) : none;
+  const focused = document.activeElement?.getAttribute("data-id");
+  list.replaceChildren(
+    ...found.map((note) =>
+      el(
+        "li",
+        {},
+        el(
+          "button",
+          {
+            type: "button",
+            className: "note",
+            "data-id": note.id,
+            "aria-current": note.id === open?.id ? "true" : undefined,
+            onclick: () => {
+              show(note);
+              (trash ? title : text).focus();
+            },
+          },
+          el("span", { className: "name" }, nameOf(note) || texts.untitled),
+          el(
+            "span",
+            { className: "muted" },
+            [
+              note.pinned && texts.pinned,
+              date.format(note.changed),
+              ...note.tags.map((tag) => `#${tag}`),
+            ]
+              .filter(Boolean)
+              .join(", "),
+          ),
+        ),
+      ),
+    ),
+  );
+  if (focused) {
+    const again = list.querySelector(`[data-id="${CSS.escape(focused)}"]`);
+    /** @type {HTMLElement | null} */ (again)?.focus();
+  }
+  emptyTrash.hidden = !trash || ![...notes.values()].some((note) => note.deleted);
+}
+
+function update() {
+  const texts = t();
+  document.documentElement.lang = language;
+  heading.textContent = trash ? texts.trash : texts.title;
+  create.textContent = texts.create;
+  create.hidden = failed;
+  search.placeholder = texts.search;
+  search.ariaLabel = texts.search;
+  list.ariaLabel = heading.textContent;
+  toTrash.textContent = trash ? texts.back : texts.trash;
+  emptyTrash.textContent = texts.emptyTrash;
+  title.placeholder = texts.noteTitle;
+  title.ariaLabel = texts.noteTitle;
+  text.ariaLabel = texts.text;
+  tagsLabel.textContent = texts.tags;
+  pin.textContent = open?.pinned ? texts.unpin : texts.pin;
+  pin.hidden = trash;
+  remove.textContent = trash ? texts.restore : texts.remove;
+  forever.textContent = texts.forever;
+  forever.hidden = !trash;
+  retry.textContent = texts.retry;
+  choose.textContent = texts.choose;
+  choose.hidden = Boolean(open) || trash || failed;
+  editor.hidden = !open;
+  showList();
+}
+
+qne.onContext((context) => {
+  ({ language } = context);
+  update();
+});
+update();
+try {
+  notes = await loadNotes(qne.storage);
+} catch {
+  // Writing now could hide what is there.
+  failed = true;
+  alert.textContent = t().loadFailed;
+}
+update();

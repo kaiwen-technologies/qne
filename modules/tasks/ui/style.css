@@ -1,0 +1,51 @@
+main {
+  display: grid;
+  gap: 1rem;
+  max-width: 56rem;
+  margin-inline: auto;
+  padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem;
+}
+
+h1 {
+  outline: none;
+  font-size: clamp(1.75rem, 1.35rem + 1.7vw, 2.5rem);
+}
+
+h2 {
+  margin-bottom: 0.5rem;
+  font-size: 1.25rem;
+}
+
+section {
+  margin-bottom: 2rem;
+}
+
+.fields .title {
+  flex-basis: 16rem;
+}
+
+.said {
+  min-height: 2.75rem;
+}
+
+.task {
+  padding-block: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+label.row {
+  min-height: 2.75rem;
+  gap: 0.75rem;
+  flex-wrap: nowrap;
+  cursor: pointer;
+}
+
+.task .muted {
+  display: block;
+}
+
+summary {
+  min-height: 2.75rem;
+  cursor: pointer;
+  font-weight: 500;
+}
