@@ -292,4 +292,5 @@ None that is not on GitHub. The [integration report](../reports/validation/integ
 9. Whether to buy a certificate for signing the installer.
 10. Whether the speech model may be offered in a public release, because its makers do not name the videos it was trained with (ADR-0020).
 11. Dictating into other programs. It needs a decision record before any code.
-12. Later: license.
+12. Whether modules may read what another one shares (ADR-0022, proposed).
+13. Later: license.
