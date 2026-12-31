@@ -776,13 +776,17 @@ mod tests {
         let parts = host.parts();
         let id: ModuleId = ID.parse().unwrap();
         let mut later = note("later");
+        // Late enough that the module is gone before, also on a slow computer.
+        let due = SystemTime::now() + Duration::from_secs(4);
         if let Call::Notify(notify) = &mut later {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-            notify.at = Some(now.as_millis() as i64 + 500);
+            notify.at = Some(due.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64);
         }
         host.call(later).unwrap();
         let package = parts.modules.packages().remove(&id).unwrap();
-        thread::sleep(Duration::from_secs(2));
+        let left = due.duration_since(SystemTime::now());
+        thread::sleep(
+            left.expect("this computer is too slow for the test") + Duration::from_secs(1),
+        );
         assert!(host.listed().is_empty());
         parts.modules.packages().insert(id, package);
         parts.storage.wake();
