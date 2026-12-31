@@ -156,7 +156,8 @@ function fields(place, one) {
     if (!saved) return;
     if (one) close();
     else {
-      title.value = "";
+      // The next one may have been begun meanwhile.
+      if (title.value === written.title) title.value = "";
       title.focus();
     }
   }
@@ -221,6 +222,13 @@ function row(one) {
       button(texts.edit, one, {
         className: "quiet edit",
         onclick: () => {
+          /** @type {HTMLElement | null} */
+          const open = list.querySelector("input.title");
+          if (open) {
+            alert.textContent = t().oneAtATime;
+            open.focus();
+            return;
+          }
           editing = one.id;
           show();
           /** @type {HTMLElement | null} */ (list.querySelector("input.title"))?.focus();
@@ -249,8 +257,11 @@ function row(one) {
             "aria-pressed": done.has(date),
             "aria-label": long.format(new Date(date)),
             "aria-current": date === day ? "date" : undefined,
+            "data-date": date,
             onclick: (/** @type {{ currentTarget: HTMLButtonElement }} */ { currentTarget }) => {
-              currentTarget.disabled = true;
+              // Not `disabled`, because that would take the focus away.
+              if (currentTarget.ariaDisabled) return;
+              currentTarget.ariaDisabled = "true";
               mark(one.id, date, !done.has(date));
             },
           },
@@ -268,19 +279,22 @@ function row(one) {
   );
 }
 
-/** Finds the focus of the list again in the next one. */
+/** Finds the focus of a list again in the next one. */
 function focused() {
   const active = /** @type {HTMLElement | null} */ (document.activeElement);
   const item = active?.closest("li[data-id]");
-  if (!active || !item || !list.contains(item)) return;
+  const all = item?.parentElement;
+  if (!active || !item || (all !== list && all !== archivedList)) return;
+  const date = active.getAttribute("data-date");
   const index = [...item.querySelectorAll("button, input, select")].indexOf(active);
   return () => {
     if (active.isConnected) return active.focus();
     const id = CSS.escape(item.getAttribute("data-id") ?? "");
-    const again = list
-      .querySelector(`[data-id="${id}"]`)
-      ?.querySelectorAll("button, input, select");
-    /** @type {HTMLElement} */ (again?.[index] ?? heading).focus();
+    const row = all.querySelector(`[data-id="${id}"]`);
+    const again = date
+      ? row?.querySelector(`[data-date="${date}"]`)
+      : row?.querySelectorAll("button, input, select")[index];
+    /** @type {HTMLElement} */ (again ?? heading).focus();
   };
 }
 
@@ -307,7 +321,7 @@ function show() {
     ...away.map((one) =>
       el(
         "li",
-        { className: "row" },
+        { className: "row", "data-id": one.id },
         el("span", { className: "grow" }, one.title),
         button(texts.restore, one, { onclick: () => archive(one.id, false) }),
         button(texts.remove, one, { onclick: () => remove(one) }),

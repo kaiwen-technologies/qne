@@ -336,3 +336,41 @@ test("a day of the journal has several entries, which can be found and brought b
   expect(document.body.textContent).toContain("still to come");
   expect(buttons().map((b) => b.textContent)).not.toContain("New entry");
 });
+
+test("the journal goes on to the next day, but not while somebody writes", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 1, 23, 59) });
+  try {
+    await import("../journal/ui/main.js");
+    press("New entry");
+    type("li textarea", "late");
+    document.querySelector("li textarea").focus();
+    vi.setSystemTime(new Date(2027, 0, 2, 0, 5));
+    vi.advanceTimersByTime(30_000);
+    expect(document.querySelector("h2").textContent).toContain("January 1");
+    expect(document.querySelector(".today").textContent).toBe("2");
+    document.querySelector("h2").focus();
+    press("New entry");
+    expect(document.querySelector("h2").textContent).toContain("January 2");
+    type("li textarea", "early");
+    await vi.waitFor(() => expect(stored.size).toBe(2));
+    expect([...stored.values()].map(({ date, text }) => `${date} ${text}`).sort()).toEqual([
+      "2027-01-01 late",
+      "2027-01-02 early",
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("only one habit is edited at a time, so that no text is lost", async () => {
+  for (const id of ["a", "b"])
+    stored.set(`habit:${id}`, { id, title: id, goal: 7, created: 1, archived: false });
+  await import("../habits/ui/main.js");
+  press("Edit: a");
+  const field = () => document.querySelector("li input.title");
+  field().value = "changed";
+  press("Edit: b");
+  expect(field().value).toBe("changed");
+  expect(document.activeElement).toBe(field());
+  expect(alert()).toContain("first");
+});
