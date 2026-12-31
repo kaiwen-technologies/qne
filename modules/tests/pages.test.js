@@ -708,7 +708,7 @@ test("progress brings a goal to its end", async () => {
 });
 
 test("a goal for each week counts only what was added in this one", async () => {
-  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 5, 10, 0) }); // A Tuesday.
+  vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 5, 10, 0) }); // A Tuesday.
   try {
     await import("../goals/ui/main.js");
     type(".fields .title", "Read");
@@ -729,11 +729,25 @@ test("a goal for each week counts only what was added in this one", async () => 
     await vi.waitFor(() =>
       expect(about()).toBe("this week 10 of 10 pages, 100%, reached 1 week in a row"),
     );
+    const status = () => document.querySelector("[role=status]").textContent;
+    expect(status()).toBe("Reached: Read");
+    press("Edit: Read");
+    expect(document.querySelector("li select").value).toBe("week");
+    type("li .title", "Read more");
+    press("Save");
+    await vi.waitFor(() => expect(first("goal:").title).toBe("Read more"));
+    expect(first("goal:").per).toBe("week");
     vi.setSystemTime(new Date(2027, 0, 11, 10, 0));
+    vi.advanceTimersByTime(30_000);
+    expect(about()).toBe("this week 0 of 10 pages, 0%, reached 1 week in a row");
     say({ language: "tr" });
     expect(about()).toBe("bu hafta 0 / 10 pages, %0, üst üste 1 hafta ulaşıldı");
     say({ language: "en" });
-    press("Finish: Read");
+    type(".amount", "12");
+    press("Add progress: Read more");
+    await vi.waitFor(() => expect(about()).toContain("reached 2 weeks in a row"));
+    expect(status()).toBe("Reached: Read more");
+    press("Finish: Read more");
     await vi.waitFor(() => expect(stored.get(`goal:${id}`).done).toBeGreaterThan(0));
     expect(document.querySelector("details .muted").textContent).toBe("10 pages a week");
   } finally {
