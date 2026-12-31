@@ -8,7 +8,7 @@ Last updated: 2027-01-01.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 60 | 61. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 61 | 62. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-06-decimals`, Windows 11, 2027-01-01, no CI at the time of writing: the 13 tests of `qne-dictation` and Clippy for it passed. The other tests in Rust were not run here. With real speech nothing was measured. Another AI agent found that a second "point" made wrong digits and that "yüz bir buçuk" was taken for a number. Both are fixed, and not reviewed again.
 
 `feat/wp-07-journal-years`, Windows 11, 2027-01-01, no Rust code changed. CI failed on the first run ([run 53041216297](https://github.com/kaiwen-technologies/qne/actions/runs/53041216297)): after the uninstaller, the empty folder of Qne was still there 20 seconds later. The run on `main` minutes before had taken less than a second for it. The cause is not known; a folder in which Qne had been started could be removed at once in three local tries. The check was not weakened, but says more now if it happens again. The 100 tests of the modules and `personal` in `packages.mjs` passed; `personal` does not try the entries of earlier years. These were seen in a browser, also 320 pixels wide. Not reviewed by another agent.
 
