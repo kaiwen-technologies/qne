@@ -852,6 +852,7 @@ const scenarios = {
     const HABITS = "official.habits";
     const JOURNAL = "official.journal";
     const FOCUS = "official.focus";
+    const GOALS = "official.goals";
     /** Finds elements in a module as a user does. */
     const use = async (port, id) => {
       const frame = await connect(port, "iframe", `qne-module.${id}.i`);
@@ -874,7 +875,7 @@ const scenarios = {
 
     await run(exe, port, env, async (shell) => {
       const { has, press, act, leave } = drive(shell, port);
-      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS])
+      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS, GOALS])
         await act(`Install ${id}`, "status", "was installed");
       await press("Notes");
       const notes = await use(port, NOTES);
@@ -913,6 +914,16 @@ const scenarios = {
       await focus.shows("1:00");
       await focus.run(`type(".what", "Rapor"); button("Start working").click();`);
       await focus.shows("Work, Rapor");
+      await leave();
+
+      await press("Goals");
+      const goals = await use(port, GOALS);
+      await goals.shows("You have no goals yet.");
+      await goals.run(`const [title, target] = document.querySelectorAll(".fields input");
+        title.value = "Kitap oku"; target.value = "12"; button("Add").click();`);
+      await goals.shows("0 of 12, 0%");
+      await goals.run(`type(".amount", "3"); button("Add progress: Kitap oku").click();`);
+      await goals.shows("3 of 12, 25%");
       await leave();
 
       await press("Tasks");
@@ -971,6 +982,9 @@ const scenarios = {
       await focus.shows("The time to work is over.");
       await focus.shows("Rapor");
       await focus.shows("1 min");
+      await leave();
+      await press("Goals");
+      await (await use(port + 20, GOALS)).shows("3 of 12, 25%");
     });
   },
 

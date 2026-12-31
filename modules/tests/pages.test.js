@@ -486,3 +486,43 @@ test("a task that is being edited is not lost when another is opened", async () 
   expect(field().value).toBe("changed");
   expect(alert()).toContain("first");
 });
+
+test("progress brings a goal to its end", async () => {
+  await import("../goals/ui/main.js");
+  const inputs = () => document.querySelectorAll("main > .fields input");
+  const [title, target, unit] = inputs();
+  title.value = "Read";
+  target.value = "many";
+  press("Add");
+  expect(alert()).toContain("number");
+  expect(document.activeElement).toBe(target);
+  target.value = "2,5";
+  unit.value = "books";
+  press("Add");
+  await vi.waitFor(() => expect(first("goal:")).toMatchObject({ target: 2.5, unit: "books" }));
+  type(".amount", "1");
+  document.querySelector(".amount").focus();
+  press("Add progress: Read");
+  press("Add progress: Read"); // A double click adds it once.
+  await vi.waitFor(() => expect(document.body.textContent).toContain("1 of 2.5 books, 40%"));
+  expect([...stored.keys()].filter((key) => key.startsWith("step:"))).toHaveLength(1);
+  expect(document.activeElement).toBe(document.querySelector(".amount"));
+  expect(document.activeElement.value).toBe("");
+
+  refuse = "full";
+  type(".amount", "1.5");
+  press("Add progress: Read");
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  refuse = undefined;
+  say({ language: "en" }); // Everything is drawn anew.
+  expect(document.querySelector(".amount").value).toBe("1.5");
+  press("Add progress: Read");
+  await vi.waitFor(() =>
+    expect(document.querySelector("[role=status]").textContent).toBe("Reached: Read"),
+  );
+  press("Finish: Read");
+  await vi.waitFor(() => expect(first("goal:").done).toBeGreaterThan(0));
+  press("Delete for good: Read");
+  press("Delete for good");
+  await vi.waitFor(() => expect(stored.size).toBe(0));
+});

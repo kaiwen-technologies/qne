@@ -12,8 +12,24 @@
     "noUnusedParameters": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "rootDirs": ["shared/ui", "focus/ui", "habits/ui", "journal/ui", "notes/ui", "tasks/ui"],
+    "rootDirs": [
+      "shared/ui",
+      "focus/ui",
+      "goals/ui",
+      "habits/ui",
+      "journal/ui",
+      "notes/ui",
+      "tasks/ui"
+    ],
     "types": ["@qne/module-sdk"]
   },
-  "include": ["shared/ui", "focus/ui", "habits/ui", "journal/ui", "notes/ui", "tasks/ui"]
+  "include": [
+    "shared/ui",
+    "focus/ui",
+    "goals/ui",
+    "habits/ui",
+    "journal/ui",
+    "notes/ui",
+    "tasks/ui"
+  ]
 }
