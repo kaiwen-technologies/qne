@@ -324,9 +324,9 @@
       }
     },
     "punctuation": {
-      "title": "Punctuation",
-      "spoken": "Write the punctuation that I say",
-      "meaning": "When you say “full stop”, “comma”, “question mark”, “colon”, “exclamation mark” or “new line”, Qne writes the sign, and it begins sentences with a capital. It does not guess signs by itself."
+      "title": "Punctuation and numbers",
+      "spoken": "Write the punctuation and numbers that I say",
+      "meaning": "When you say “full stop”, “comma”, “question mark”, “colon”, “exclamation mark” or “new line”, Qne writes the sign, and it begins sentences with a capital. It does not guess signs by itself. Numbers of several words, such as “twenty five”, are written in digits; a single word such as “one” stays, because it can mean something else."
     },
     "words": {
       "title": "Your own words",
