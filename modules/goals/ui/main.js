@@ -1,16 +1,7 @@
 import { today } from "./days.js";
-import {
-  daysLeft,
-  GOAL,
-  inOrder,
-  MANY,
-  makeGoal,
-  percent,
-  readNumber,
-  STEP,
-  sum,
-} from "./goals.js";
+import { daysLeft, GOAL, inOrder, MANY, makeGoal, percent, STEP, sum } from "./goals.js";
 import { ask, el, problem, turns } from "./parts.js";
+import { readNumber } from "./text.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./goals.js").Goal} Goal */

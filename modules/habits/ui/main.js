@@ -2,16 +2,18 @@ import { count, today, uncount } from "./days.js";
 import {
   DAYS,
   HABIT,
+  MUCH,
   makeHabit,
   monthKey,
+  muchKey,
   plan,
   REMIND,
   recentWeeks,
   streak,
   thisWeek,
 } from "./habits.js";
-import { ask, el, problem, turns } from "./parts.js";
-import { notice } from "./text.js";
+import { ask, askText, el, problem, turns } from "./parts.js";
+import { MOST, notice, readNumber } from "./text.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./habits.js").Habit} Habit */
@@ -55,6 +57,26 @@ const habit = (id) => /** @type {Habit | undefined} */ (stored.get(HABIT + id));
 
 /** @param {string} id */
 const months = (id) => [...stored.keys()].filter((key) => key.startsWith(`${DAYS}${id}:`));
+
+/** @param {string} id */
+const amounts = (id) => [...stored.keys()].filter((key) => key.startsWith(`${MUCH}${id}:`));
+
+/** How much was done on a day.
+ * @param {Habit} one
+ * @param {string} date
+ * @returns {number} */
+function amountOn(one, date) {
+  const month = /** @type {Record<string, number> | undefined} */ (
+    stored.get(muchKey(one.id, date))
+  );
+  // It may have been marked before the habit had an amount.
+  const marked = /** @type {string[] | undefined} */ (stored.get(monthKey(one.id, date)));
+  return month?.[date] ?? (marked?.includes(date) ? (one.amount ?? 0) : 0);
+}
+
+/** @param {number} number */
+const written = (number) =>
+  new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(number);
 
 /** The days on which it was done.
  * @param {string} id */
@@ -158,19 +180,60 @@ async function remind() {
   reminding = false;
 }
 
+/** What to store if `date` is done or not, and how much of it.
+ * @param {string} id
+ * @param {string} date
+ * @param {boolean} done
+ * @param {number} [amount] */
+function dayOf(id, date, done, amount) {
+  const key = monthKey(id, date);
+  const days = new Set(/** @type {string[]} */ (stored.get(key) ?? []));
+  if (done) days.add(date);
+  else days.delete(date);
+  const all = muchKey(id, date);
+  const { [date]: _, ...others } = /** @type {Record<string, number>} */ (stored.get(all) ?? {});
+  const much = amount ? { ...others, [date]: amount } : others;
+  return {
+    [key]: days.size ? [...days].sort() : undefined,
+    [all]: Object.keys(much).length ? much : undefined,
+  };
+}
+
 /** Marks the day as done, or no longer.
  * @param {string} id
  * @param {string} date
  * @param {boolean} done */
-function mark(id, date, done) {
+const mark = (id, date, done) => change(() => (habit(id) ? dayOf(id, date, done) : undefined));
+
+/** @param {string} id
+ * @param {string} date
+ * @param {(before: number) => number} make */
+function enter(id, date, make) {
   return change(() => {
-    if (!habit(id)) return;
-    const key = monthKey(id, date);
-    const days = new Set(/** @type {string[]} */ (stored.get(key) ?? []));
-    if (done) days.add(date);
-    else days.delete(date);
-    return { [key]: days.size ? [...days].sort() : undefined };
+    const one = habit(id);
+    if (!one?.amount) return;
+    const before = amountOn(one, date);
+    const now = Math.min(MOST, Math.max(0, Math.round(make(before) * 100) / 100));
+    return now === before ? undefined : dayOf(id, date, now >= one.amount, now);
   });
+}
+
+/** Asks how much it was on a day.
+ * @param {Habit} one
+ * @param {string} date
+ * @param {string} name Of the day. */
+async function askAmount(one, date, name) {
+  let value = written(amountOn(one, date));
+  let title = t().howMuch(one.title, name);
+  for (;;) {
+    const { cancel, save, needsAmount } = t();
+    const text = await askText({ title, value, maxLength: 20, cancel, confirm: save });
+    if (text === undefined) return;
+    const amount = readNumber(text, language);
+    if (amount !== null && amount >= 0) return enter(one.id, date, () => amount);
+    value = text;
+    title = needsAmount;
+  }
 }
 
 /** @param {Habit} one */
@@ -184,7 +247,10 @@ async function remove(one) {
   });
   if (!agreed) return;
   const gone = await change(
-    () => Object.fromEntries([HABIT + one.id, ...months(one.id)].map((key) => [key, undefined])),
+    () =>
+      Object.fromEntries(
+        [HABIT + one.id, ...months(one.id), ...amounts(one.id)].map((key) => [key, undefined]),
+      ),
     texts.removed(one.title),
   );
   if (gone) heading.focus();
@@ -216,6 +282,23 @@ function fields(place, one) {
   });
   const goal = el("select", {}, ...GOALS.map((days) => el("option", { value: String(days) })));
   goal.value = String(one?.goal ?? 7);
+  const amount = el("input", {
+    type: "text",
+    inputMode: "decimal",
+    maxLength: 20,
+    className: "amount",
+    value: one?.amount ? written(one.amount) : "",
+  });
+  const unit = el("input", {
+    type: "text",
+    maxLength: 40,
+    className: "unit",
+    value: one?.unit ?? "",
+  });
+  const amountText = el("span");
+  const amountName = el("label", { className: "row muted" }, amountText, amount);
+  const unitText = el("span");
+  const unitName = el("label", { className: "row muted" }, unitText, unit);
   const time = el("input", { type: "time", value: one?.reminder ?? "" });
   const timeName = el("label", { className: "row muted" });
   const timeText = el("span");
@@ -231,6 +314,12 @@ function fields(place, one) {
       title.focus();
       return;
     }
+    const number = amount.value.trim() ? readNumber(amount.value, language) : null;
+    if ((amount.value.trim() || unit.value.trim()) && !(number && number > 0)) {
+      alert.textContent = t().needsNumber;
+      amount.focus();
+      return;
+    }
     // Half a time is none.
     if (time.validity.badInput) {
       alert.textContent = t().needsTime;
@@ -238,10 +327,23 @@ function fields(place, one) {
       return;
     }
     busy = true;
-    const written = { title: title.value, goal: Number(goal.value), reminder: time.value };
+    const fresh = {
+      title: title.value,
+      goal: Number(goal.value),
+      amount: number,
+      unit: unit.value,
+      reminder: time.value,
+    };
     const saved = await change(() => {
-      const made = makeHabit(written, one && habit(one.id));
-      return { [HABIT + made.id]: made };
+      const made = makeHabit(fresh, one && habit(one.id));
+      const much = /** @type {Record<string, number> | undefined} */ (
+        stored.get(muchKey(made.id, today()))
+      )?.[today()];
+      return {
+        [HABIT + made.id]: made,
+        // Today may be done with the new amount, or no longer.
+        ...(made.amount && much && dayOf(made.id, today(), much >= made.amount, much)),
+      };
     });
     busy = false;
     // What could not be stored stays in the fields.
@@ -249,7 +351,7 @@ function fields(place, one) {
     if (one) close();
     else {
       // The next one may have been begun meanwhile.
-      if (title.value === written.title) title.value = time.value = "";
+      if (title.value === fresh.title) title.value = time.value = amount.value = unit.value = "";
       title.focus();
     }
   }
@@ -263,15 +365,19 @@ function fields(place, one) {
     )?.focus();
   }
 
-  place.replaceChildren(title, goal, timeName, ok, ...(one ? [cancel] : []));
-  title.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) save();
-  });
+  place.replaceChildren(title, goal, amountName, unitName, timeName, ok, ...(one ? [cancel] : []));
+  for (const field of [title, amount, unit]) {
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) save();
+    });
+  }
   const translate = () => {
     const texts = t();
     title.ariaLabel = title.placeholder = texts.what;
     goal.ariaLabel = texts.goal;
     for (const option of goal.options) option.textContent = texts.goals(Number(option.value));
+    amountText.textContent = texts.amount;
+    unitText.textContent = texts.unit;
     timeText.textContent = texts.reminder;
     ok.textContent = texts[one ? "save" : "add"];
     cancel.textContent = texts.cancel;
@@ -303,6 +409,10 @@ function row(one) {
   const short = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" });
   const long = new Intl.DateTimeFormat(language, { dateStyle: "full", timeZone: "UTC" });
   const last = Array.from({ length: 7 }, (_, ago) => uncount(count(day) - 6 + ago));
+  const { amount, unit = "" } = one;
+  /** @param {string} date */
+  const progress = (date) =>
+    amount ? texts.progress(written(amountOn(one, date)), written(amount), unit) : "";
   const weeks = recentWeeks(day, WEEKS);
   const all = weeks.flat().filter((date) => done.has(date)).length;
   return el(
@@ -335,6 +445,7 @@ function row(one) {
       [
         texts.goals(one.goal),
         ...(one.reminder ? [texts.remindsAt(one.reminder)] : []),
+        ...(amount ? [texts.today(progress(day))] : []),
         texts.week(thisWeek(done, day), one.goal),
         texts.streak(streak(done, one.goal, day), one.goal),
       ].join(", "),
@@ -342,16 +453,35 @@ function row(one) {
     el(
       "div",
       { className: "row days", role: "group", "aria-label": one.title },
-      ...last.map((date) =>
-        el(
+      ...last.map((date) => {
+        const name = long.format(new Date(date));
+        const properties = {
+          type: "button",
+          "aria-current": date === day ? "date" : undefined,
+          "data-date": date,
+        };
+        const text = short.format(new Date(date));
+        if (amount) {
+          const much = amountOn(one, date);
+          return el(
+            "button",
+            {
+              ...properties,
+              className: done.has(date) ? "day done" : "day",
+              "aria-label": `${name}: ${progress(date)}`,
+              "aria-haspopup": "dialog",
+              onclick: () => askAmount(one, date, name),
+            },
+            much ? `${text} ${written(much)}` : text,
+          );
+        }
+        return el(
           "button",
           {
-            type: "button",
+            ...properties,
             className: "day",
             "aria-pressed": done.has(date),
-            "aria-label": long.format(new Date(date)),
-            "aria-current": date === day ? "date" : undefined,
-            "data-date": date,
+            "aria-label": name,
             onclick: (/** @type {{ currentTarget: HTMLButtonElement }} */ { currentTarget }) => {
               // Not `disabled`, because that would take the focus away.
               if (currentTarget.ariaDisabled) return;
@@ -359,9 +489,11 @@ function row(one) {
               mark(one.id, date, !done.has(date));
             },
           },
-          short.format(new Date(date)),
-        ),
-      ),
+          text,
+        );
+      }),
+      Boolean(amount) &&
+        button(texts.oneMore(unit), one, { onclick: () => enter(one.id, day, (now) => now + 1) }),
     ),
     el(
       "div",
