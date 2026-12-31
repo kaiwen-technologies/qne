@@ -11,6 +11,7 @@ import {
   ofDay,
   TEMPLATE,
   weeksOf,
+  yearsBefore,
 } from "./store.js";
 import { TEXTS } from "./texts.js";
 
@@ -18,6 +19,9 @@ import { TEXTS } from "./texts.js";
 
 /** What fits into one call to Qne, unless it is full of quotation marks. */
 const LONGEST = 50_000;
+
+/** Of earlier years, for one day. The search finds the others. */
+const MOST_BEFORE = 20;
 
 let { language } = await qne.ready;
 /** By their keys.
@@ -64,6 +68,10 @@ const status = el("p", { role: "status", className: "muted" });
 const undo = el("button", { type: "button", hidden: true, onclick: bringBack });
 const list = el("ul");
 const further = lengthen(list, showDay);
+/** What was written on this day in other years. */
+const pastName = el("h3");
+const pastList = el("ul");
+const past = el("section", { hidden: true }, pastName, pastList);
 const state = el("p", { role: "status", className: "muted grow" });
 const alert = el("p", { role: "alert" });
 const retry = el("button", { type: "button", hidden: true, onclick: () => saver.retry() });
@@ -104,6 +112,7 @@ document.body.append(
       list,
       el("div", { className: "row" }, further.button),
       el("div", { className: "row" }, state, retry),
+      past,
     ),
   ),
 );
@@ -290,6 +299,10 @@ function showDay() {
   const query = search.value.trim();
   write.hidden = !loaded || Boolean(query) || day > today();
   dayName.textContent = query ? texts.search : say(day, { dateStyle: "full" });
+  const before = query ? [] : yearsBefore(entries.values(), day);
+  past.hidden = !before.length;
+  pastName.textContent = texts.yearsBefore;
+  pastList.replaceChildren(...before.slice(0, MOST_BEFORE).map(foundOne));
   if (query) {
     leaveFresh();
     forget();
