@@ -41,7 +41,8 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 | WP-04 | in progress | [WP-04](WP-04.md). Resolver, host contract (Qore's ADR-0003) and a TypeScript SDK exist in the Qore repository. The command palette offers what Qore understands (ADR-0016). Modules cannot offer commands |
 | WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette; every page has the design language of Kaiwen |
 | WP-06 | in progress | [WP-06](WP-06.md). The microphone, the preparation of the sound and one model exist, with plain pages for commands and dictation (ADR-0019, ADR-0020). The user loads the model; without it none of this can be used. A real microphone was never tried |
-| WP-07 to WP-09 | not started | |
+| WP-07 | in progress | [WP-07](WP-07.md). First versions of Notes and Tasks work as isolated modules with test signatures. Nobody can install them before the root key exists |
+| WP-08 to WP-09 | not started | |
 
 ## Gates
 
@@ -62,6 +63,14 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-notes-tasks`, Windows 11, 2026-12-31, no CI:
+
+| Check | Result |
+|---|---|
+| `pnpm check`; tests of the modules | clean; 23 passed |
+| `clippy` and tests of `qne-module-cli`, the only changed Rust code | clean; 10 passed |
+| `packages.mjs` with the app of `feat/wp-05-design` | 16 of 16. After the fixes that followed the review only `personal` ran again, and passed |
 
 `feat/wp-05-design`, Windows 11, 2026-12-31, no CI:
 

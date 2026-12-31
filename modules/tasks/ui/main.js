@@ -1,5 +1,17 @@
 import { el, problem } from "./parts.js";
-import { complete, DONE, doneKey, group, makeTask, moment, REPEATS, TASK, today } from "./tasks.js";
+import {
+  complete,
+  DONE,
+  doneKey,
+  group,
+  makeTask,
+  moment,
+  notice,
+  REPEATS,
+  TASK,
+  TELL,
+  today,
+} from "./tasks.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./tasks.js").Task} Task */
@@ -18,6 +30,10 @@ let editing;
 /** @type {Record<string, unknown> | undefined} What brings back the state before the last change. */
 let before;
 let day = today();
+let failed = false;
+/** Puts the texts of the fields into the present language. */
+let translate = () => {};
+let translateRow = () => {};
 
 const t = () => TEXTS[language];
 
@@ -43,7 +59,7 @@ document.body.append(
   ),
 );
 
-/** Changes the lists and what is stored together. `undefined` removes something.
+/** Changes the lists as the storage was changed. `undefined` removes something.
  * @param {Record<string, unknown>} changes */
 function apply(changes) {
   for (const [key, value] of Object.entries(changes)) {
@@ -67,72 +83,96 @@ function current(changes) {
   );
 }
 
-/**
- * Stores first, and shows it afterwards: what is on the page is what is kept.
- * @param {Record<string, unknown>} changes
- * @param {string} message
- * @param {boolean} [undoable]
- */
-async function change(changes, message, undoable = false) {
-  alert.textContent = "";
-  try {
-    await qne.storage.write(changes);
-  } catch (error) {
-    alert.textContent = problem(error, language);
-    show();
-    return false;
-  }
-  before = undoable ? current(changes) : undefined;
-  apply(changes);
-  said.textContent = message;
-  undo.hidden = !undoable;
-  show();
-  for (const key of Object.keys(changes)) if (key.startsWith(TASK)) remind(key.slice(TASK.length));
-  return true;
+/** Everything that stores something runs one after the other, on what the last one left. */
+let queue = Promise.resolve();
+
+/** @template T
+ * @param {() => Promise<T>} work
+ * @returns {Promise<T>} */
+function inTurn(work) {
+  const result = queue.then(work);
+  queue = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
 }
 
-/** One after the other, so that Qne hears of the last change last. */
-let reminding = Promise.resolve();
+/**
+ * Stores first, and shows it afterwards: what is on the page is what is kept.
+ * @param {() => { changes: Record<string, unknown>, message: string, undoable?: boolean } | undefined} make
+ *   Looks at the state when it is its turn. Nothing, if there is no longer anything to change.
+ */
+function change(make) {
+  return inTurn(async () => {
+    const wanted = make();
+    if (!wanted) return false;
+    const { changes, message, undoable = false } = wanted;
+    const ids = Object.keys(changes).flatMap((key) =>
+      key.startsWith(TASK) ? [key.slice(TASK.length)] : [],
+    );
+    alert.textContent = "";
+    try {
+      const tell = Object.fromEntries(ids.map((id) => [TELL + id, true]));
+      await qne.storage.write({ ...changes, ...tell });
+    } catch (error) {
+      alert.textContent = problem(error, language);
+      show();
+      return false;
+    }
+    before = undoable ? current(changes) : undefined;
+    apply(changes);
+    said.textContent = message;
+    undo.hidden = !undoable;
+    show();
+    for (const id of ids) inTurn(() => remind(id));
+    return true;
+  });
+}
 
 /** Asks Qne to remind at the time of the task, or no longer to.
  * @param {string} id */
-function remind(id) {
-  reminding = reminding.then(() => remindNow(id));
-  return reminding;
-}
-
-/** @param {string} id */
-async function remindNow(id) {
+async function remind(id) {
   const task = tasks.get(id);
   const at = task ? moment(task) : null;
+  const ahead = at !== null && at > Date.now();
   try {
-    if (task && at && at > Date.now()) {
-      await qne.notifications.show({ title: task.title, at, key: id });
-    } else await qne.notifications.cancel(id);
+    if (task && ahead) await qne.notifications.show({ ...notice(task.title), at, key: id });
+    else await qne.notifications.cancel(id);
+    await qne.storage.remove(TELL + id);
   } catch {
-    // It can only be missed if there was something to remind of.
-    if (at && at > Date.now()) alert.textContent = t().reminderFailed;
-    return;
+    // It is tried again at the next start.
+    if (ahead) alert.textContent = t().reminderFailed;
   }
-  const now = tasks.get(id);
-  if (!now || now !== task || now.reminder === at) return;
-  // So that the next start knows whether this was reached.
-  const noted = { ...now, reminder: at };
-  tasks.set(id, noted);
-  await qne.storage.set(TASK + id, noted).catch(() => {});
-  show();
 }
 
 async function takeBack() {
-  if (before) await change(before, t().undone);
+  const changes = before;
+  if (changes) await change(() => ({ changes, message: t().undone }));
   heading.focus();
 }
 
-/** @param {Task} task */
-function finish(task) {
-  const { task: after, done } = complete(task);
-  const message = done && after.date ? t().next(task.title, when(after)) : t().finished(task.title);
-  change({ [TASK + task.id]: after, ...(done && { [doneKey(done)]: done }) }, message, true);
+/** @param {string} id */
+function finish(id) {
+  return change(() => {
+    const task = tasks.get(id);
+    if (!task || task.done) return;
+    const { task: after, done } = complete(task);
+    const message =
+      done && after.date ? t().next(task.title, when(after)) : t().finished(task.title);
+    const changes = { [TASK + id]: after, ...(done && { [doneKey(done)]: done }) };
+    return { changes, message, undoable: true };
+  });
+}
+
+/** @param {string} id */
+function remove(id) {
+  return change(() => {
+    const task = tasks.get(id);
+    if (!task) return;
+    const changes = { [TASK + id]: undefined };
+    return { changes, message: t().removed(task.title), undoable: true };
+  });
 }
 
 /** Day and time in the user's words.
@@ -147,88 +187,84 @@ function when({ date, time }) {
 
 /** The fields of a new task or of one that is changed.
  * @param {Element} place
- * @param {Task} [task] */
+ * @param {Task} [task]
+ * @returns {() => void} Puts the texts into the present language. */
 function fields(place, task) {
-  const texts = t();
   const title = el("input", {
     type: "text",
     maxLength: 500,
     className: "grow title",
-    ariaLabel: texts.what,
-    placeholder: texts.what,
     value: task?.title ?? "",
   });
-  const date = el("input", { type: "date", ariaLabel: texts.date, value: task?.date ?? "" });
-  const time = el("input", { type: "time", ariaLabel: texts.time, value: task?.time ?? "" });
-  date.max = "9999-12-31";
+  const date = el("input", { type: "date", max: "9999-12-31", value: task?.date ?? "" });
+  const time = el("input", { type: "time", value: task?.time ?? "" });
   const repeat = el(
     "select",
-    { ariaLabel: texts.repeat },
-    el("option", { value: "" }, texts.repeats.none),
-    ...REPEATS.map((name) => el("option", { value: name }, texts.repeats[name])),
+    {},
+    el("option", { value: "" }),
+    ...REPEATS.map((name) => el("option", { value: name })),
   );
   repeat.value = task?.repeat ?? "";
+  const ok = el("button", { type: "button", className: "primary", onclick: save });
+  const cancel = el("button", { type: "button", className: "quiet", onclick: close });
   let busy = false;
 
   async function save() {
     if (busy) return;
     if (!title.value.trim() || ((time.value || repeat.value) && !date.value)) {
       const missing = title.value.trim() ? "needsDate" : "needsTitle";
-      alert.textContent = texts[missing];
+      alert.textContent = t()[missing];
       (missing === "needsDate" ? date : title).focus();
       return;
     }
     busy = true;
-    const now = task && tasks.get(task.id);
-    const made = makeTask(
-      {
-        title: title.value,
-        date: date.value,
-        time: time.value,
-        repeat: /** @type {never} */ (repeat.value),
-      },
-      now,
-    );
-    if (task) editing = undefined;
-    const saved = await change({ [TASK + made.id]: made }, "");
+    const written = {
+      title: title.value,
+      date: date.value,
+      time: time.value,
+      repeat: /** @type {never} */ (repeat.value),
+    };
+    const saved = await change(() => {
+      const made = makeTask(written, task && tasks.get(task.id));
+      return { changes: { [TASK + made.id]: made }, message: "" };
+    });
     busy = false;
-    if (task) {
-      if (!saved) editing = task.id;
-      show();
-      focusOn(task.id);
-    } else if (saved) {
-      fields(place);
-      place.querySelector("input")?.focus();
+    // What could not be stored stays in the fields.
+    if (!saved) return;
+    if (task) close();
+    else {
+      for (const field of [title, date, time, repeat]) field.value = "";
+      title.focus();
     }
   }
 
-  place.replaceChildren(
-    title,
-    date,
-    time,
-    repeat,
-    el(
-      "button",
-      { type: "button", className: "primary", onclick: save },
-      texts[task ? "save" : "add"],
-    ),
-  );
-  if (task) {
-    const close = () => {
-      editing = undefined;
-      show();
-      focusOn(task.id);
-    };
-    place.append(
-      el("button", { type: "button", className: "quiet", onclick: close }, texts.cancel),
-    );
+  function close() {
+    if (!task) return;
+    editing = undefined;
+    show();
+    focusOn(task.id);
   }
+
+  place.replaceChildren(title, date, time, repeat, ok, ...(task ? [cancel] : []));
   // A frame in a sandbox has no forms, so Enter is ours.
   for (const field of [title, date, time]) {
     field.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.isComposing) save();
     });
   }
+  const translate = () => {
+    const texts = t();
+    title.ariaLabel = title.placeholder = texts.what;
+    date.ariaLabel = texts.date;
+    time.ariaLabel = texts.time;
+    repeat.ariaLabel = texts.repeat;
+    for (const option of repeat.options)
+      option.textContent = texts.repeats[/** @type {"none"} */ (option.value || "none")];
+    ok.textContent = texts[task ? "save" : "add"];
+    cancel.textContent = texts.cancel;
+  };
+  translate();
+  return translate;
 }
 
 /** @param {string} selector */
@@ -242,7 +278,7 @@ function row(task) {
   const texts = t();
   if (editing === task.id) {
     const place = el("li", { className: "row fields", "data-id": task.id });
-    fields(place, task);
+    translateRow = fields(place, task);
     return place;
   }
   const about = [when(task), task.repeat && texts.repeats[task.repeat]].filter(Boolean).join(", ");
@@ -252,7 +288,13 @@ function row(task) {
     el(
       "label",
       { className: "row grow" },
-      el("input", { type: "checkbox", onchange: () => finish(task) }),
+      el("input", {
+        type: "checkbox",
+        onchange: (/** @type {{ currentTarget: HTMLInputElement }} */ { currentTarget }) => {
+          currentTarget.disabled = true;
+          finish(task.id);
+        },
+      }),
       el(
         "span",
         { className: "grow" },
@@ -280,17 +322,39 @@ function row(task) {
         type: "button",
         className: "quiet",
         ariaLabel: `${texts.remove}: ${task.title}`,
-        onclick: async () => {
-          if (await change({ [TASK + task.id]: undefined }, texts.removed(task.title), true))
-            undo.focus();
-        },
+        onclick: () => remove(task.id),
       },
       texts.remove,
     ),
   );
 }
 
+/** Where the focus is in the list, to find it in the next one. */
+function focused() {
+  const active = /** @type {HTMLElement | null} */ (document.activeElement);
+  const item = active?.closest("li[data-id]");
+  if (!active || !item || !list.contains(item)) return;
+  const controls = "button, input, select";
+  const index = [...item.querySelectorAll(controls)].indexOf(active);
+  const text = active instanceof HTMLInputElement && active.type === "text" ? active : undefined;
+  const [start, end] = [text?.selectionStart ?? null, text?.selectionEnd ?? null];
+  return () => {
+    if (active.isConnected) {
+      active.focus();
+      text?.setSelectionRange(start, end);
+      return;
+    }
+    const id = CSS.escape(item.getAttribute("data-id") ?? "");
+    const again = list.querySelector(`[data-id="${id}"]`)?.querySelectorAll(controls)[index];
+    // It may be done or deleted.
+    const next = again ?? (undo.hidden ? heading : undo);
+    /** @type {HTMLElement} */ (next).focus();
+  };
+}
+
 function show() {
+  if (failed) return;
+  const refocus = focused();
   const texts = t();
   document.documentElement.lang = language;
   heading.textContent = texts.title;
@@ -317,6 +381,7 @@ function show() {
     ),
   );
   if (!groups.length) list.append(el("p", { className: "muted" }, texts.empty));
+  refocus?.();
 
   const finished = [...[...tasks.values()].filter((task) => task.done), ...history.values()].sort(
     (a, b) => Number(b.done) - Number(a.done),
@@ -340,8 +405,8 @@ function show() {
 
 qne.onContext((context) => {
   ({ language } = context);
-  // What was being written would be in two languages, so it is not touched.
-  if (!adding.querySelector("input")?.value) fields(adding);
+  translate();
+  translateRow();
   show();
 });
 // Another day may have begun.
@@ -356,19 +421,19 @@ show();
 try {
   /** @type {Record<string, unknown>} */
   const stored = {};
+  /** @type {string[]} */
+  const untold = [];
   for await (const [key, value] of qne.storage.entries()) {
     if (key.startsWith(TASK) || key.startsWith(DONE)) stored[key] = value;
+    else if (key.startsWith(TELL)) untold.push(key.slice(TELL.length));
   }
   apply(stored);
-  fields(adding);
+  translate = fields(adding);
   show();
-  // The module may have been closed between storing a task and asking for its reminder.
-  for (const task of [...tasks.values()]) {
-    const at = moment(task);
-    if (at && at > Date.now() && task.reminder !== at) await remind(task.id);
-  }
+  for (const id of untold) inTurn(() => remind(id));
 } catch {
   // Writing now could hide what is there.
+  failed = true;
   list.replaceChildren();
   alert.textContent = t().loadFailed;
 }

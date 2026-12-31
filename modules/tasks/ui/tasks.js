@@ -11,7 +11,6 @@
  * @property {number | null} day Of the month on which it repeats, because February may be shorter.
  * @property {number} created Milliseconds since 1970.
  * @property {number | null} done
- * @property {number | null} reminder For when Qne has been asked to remind.
  */
 /**
  * One time that a repeating task was done. It stays when the task goes on.
@@ -26,6 +25,8 @@
 export const REPEATS = ["daily", "weekdays", "weekly", "monthly", "yearly"];
 export const TASK = "task:";
 export const DONE = "done:";
+/** Kept with a change until Qne has been told of it. The module can be closed in between. */
+export const TELL = "tell:";
 
 /** @param {number} number */
 const two = (number) => String(number).padStart(2, "0");
@@ -85,6 +86,14 @@ export function moment({ date, time, done }) {
   return Number.isNaN(at) ? null : at;
 }
 
+/** The title of a notification is shorter than that of a task.
+ * @param {string} title */
+export function notice(title) {
+  const letters = [...title];
+  if (letters.length <= 100) return { title };
+  return { title: `${letters.slice(0, 99).join("")}…`, body: title };
+}
+
 /**
  * @param {{ title: string, date?: string | null, time?: string | null, repeat?: Repeat | null }} fields
  * @param {Task} [before]
@@ -103,7 +112,6 @@ export function makeTask({ title, date, time, repeat }, before) {
     day,
     created: before?.created ?? Date.now(),
     done: before?.done ?? null,
-    reminder: before?.reminder ?? null,
   };
 }
 

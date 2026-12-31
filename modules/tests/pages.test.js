@@ -34,6 +34,7 @@ beforeEach(() => {
       set: async (key, value) => change(key, value),
       remove: async (key) => change(key, undefined),
       write: async (changes) => {
+        await undefined;
         for (const [key, value] of Object.entries(changes)) change(key, value);
       },
       async *entries(prefix = "") {
@@ -42,7 +43,10 @@ beforeEach(() => {
       },
     },
     notifications: {
-      show: async ({ key, at, title }) => void reminders.set(key, { at, title }),
+      show: async ({ key, at, title }) => {
+        if ([...title].length > 100) throw Object.assign(new Error(), { code: "invalid" });
+        reminders.set(key, { at, title });
+      },
       cancel: async (key) => void reminders.delete(key),
     },
   });
@@ -128,7 +132,8 @@ test("a task is added, reminds, repeats, and can be brought back", async () => {
   const [id] = [...reminders.keys()];
   const at = (day) => new Date(`2099-01-${day}T09:30`).getTime();
   expect(reminders.get(id)).toEqual({ at: at("05"), title: "Water the plants" });
-  await vi.waitFor(() => expect(first("task:").reminder).toBe(at("05")));
+  // Nothing is left to be told.
+  await vi.waitFor(() => expect(first("tell:")).toBeUndefined());
 
   document.querySelector("li [type=checkbox]").click();
   await vi.waitFor(() => expect(reminders.get(id).at).toBe(at("12")));
@@ -158,30 +163,94 @@ test("a change that cannot be stored is not shown as done", async () => {
   // The text of a change stays too.
   press("Edit: Call");
   type("li .title", "Call them");
+  qne.storage.write = async () => {
+    throw Object.assign(new Error(), { code: "full" });
+  };
   press("Save");
-  await vi.waitFor(() => expect(document.querySelector("li .title")?.value).toBe("Call them"));
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  expect(document.querySelector("li .title").value).toBe("Call them");
 });
 
-test("a reminder that was not asked for before the module closed is asked for again", async () => {
-  const task = {
-    id: "one",
-    title: "Later",
-    date: "2099-01-05",
-    time: "09:30",
-    repeat: null,
-    day: 5,
-    created: 1,
-    done: null,
-    reminder: null,
-  };
-  stored.set("task:one", task);
+const LATER = {
+  id: "one",
+  title: "Later",
+  date: "2099-01-05",
+  time: "09:30",
+  repeat: "daily",
+  day: 5,
+  created: 1,
+  done: null,
+};
+
+test("what Qne was not told before the module closed is told at the next start", async () => {
+  stored.set("task:one", LATER);
+  stored.set("tell:one", true);
+  // This one was deleted.
+  stored.set("tell:gone", true);
+  reminders.set("gone", {});
   await import("../tasks/ui/main.js");
-  await vi.waitFor(() => expect(reminders.has("one")).toBe(true));
+  await vi.waitFor(() => expect([...reminders.keys()]).toEqual(["one"]));
+  await vi.waitFor(() => expect(first("tell:")).toBeUndefined());
+});
+
+test("a task that is deleted while Qne is told of it stays deleted", async () => {
+  stored.set("task:one", LATER);
+  stored.set("tell:one", true);
+  const { show } = qne.notifications;
+  let go;
+  qne.notifications.show = async (what) => {
+    await new Promise((resolve) => {
+      go = resolve;
+    });
+    await show(what);
+  };
+  await import("../tasks/ui/main.js");
+  await vi.waitFor(() => expect(go).toBeTypeOf("function"));
+  press("Delete: Later");
+  go();
+  await vi.waitFor(() => expect(first("task:")).toBeUndefined());
+  await vi.waitFor(() => expect(stored.size + reminders.size).toBe(0));
+});
+
+test("two clicks finish a task only once, and the focus goes on", async () => {
+  stored.set("task:one", { ...LATER, repeat: null });
+  await import("../tasks/ui/main.js");
+  const box = document.querySelector("li [type=checkbox]");
+  box.focus();
+  box.click();
+  box.click();
+  await vi.waitFor(() => expect(document.activeElement.textContent).toBe("Undo"));
+  press("Undo");
+  await vi.waitFor(() => expect(first("task:").done).toBeNull());
+});
+
+test("a long title is shortened for the reminder only", async () => {
+  await import("../tasks/ui/main.js");
+  type("input.title", "ş".repeat(300));
+  type("[type=date]", "2099-01-05");
+  type("[type=time]", "09:30");
+  press("Add");
+  await vi.waitFor(() => expect(reminders.size).toBe(1));
+  expect([...[...reminders.values()][0].title]).toHaveLength(100);
+  expect(first("task:").title).toHaveLength(300);
+  expect(alert()).toBe("");
+});
+
+test("tasks that cannot be read are not written over", async () => {
+  qne.storage.entries = () => {
+    throw new Error();
+  };
+  await import("../tasks/ui/main.js");
+  say({ language: "tr", theme: "dark" });
+  expect(alert()).toContain("could not be read");
+  expect(buttons()).toHaveLength(0);
 });
 
 test("both follow the language", async () => {
   await import("../tasks/ui/main.js");
+  type("[type=date]", "2099-01-05");
   say({ language: "tr", theme: "dark" });
+  expect(document.querySelector("[type=date]").value).toBe("2099-01-05");
   expect(document.querySelector("h1").textContent).toBe("Görevler");
   expect(document.querySelector("input.title").placeholder).toBe("Ne yapmanız gerekiyor?");
   expect(document.documentElement.lang).toBe("tr");

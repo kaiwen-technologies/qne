@@ -7,6 +7,7 @@ Authority: `docs/specifications/MASTER_SPECIFICATION.md` (Turkish; sections 61-6
 - `crates/core`: platform-independent contracts and domain types. No I/O, no Tauri, no async runtime.
 - Other `crates/*`: infrastructure. They depend on `core`, never on each other's internals, never on `apps/`.
 - `apps/desktop`: the Tauri composition root. Wiring only.
+- `modules/`: Qne's own modules. They use only `packages/module-sdk`, like those of anybody else.
 - `schemas/` and `fixtures/`: cross-repository contracts. Changing one is a contract change: see `docs/architecture/CONTRACTS.md`.
 
 Create a crate or package when it has real code, not in advance.

@@ -43,7 +43,14 @@ function slow() {
       answer = { resolve, reject };
     });
   return {
-    storage: { set: (_, value) => wait(value.text), remove: (key) => wait(key) },
+    storage: {
+      write: (all) =>
+        wait(
+          Object.values(all)
+            .map((value) => value?.text)
+            .join(),
+        ),
+    },
     written,
     answer: (error) => (error ? answer.reject(error) : answer.resolve()),
   };
@@ -58,6 +65,8 @@ test("the last state is always written, and never two at once", async () => {
   saver.save({ ...one, text: "ab" });
   saver.save({ ...one, text: "abc" });
   expect(written).toEqual(["a"]);
+  // Does not wait for the end of the pause.
+  setTimeout(() => saver.hurry(), 20);
   answer();
   await vi.waitFor(() => expect(written).toEqual(["a", "abc"]));
   expect(states).toEqual(["saving"]);
@@ -71,7 +80,7 @@ test("what could not be written is kept for the next attempt", async () => {
   const saver = new Saver(storage, (state) => states.push(state));
   saver.save(note({ text: "a" }));
   answer({ code: "full" });
-  await vi.waitFor(() => expect(states.at(-1)).toEqual({ error: { code: "full" } }));
+  await vi.waitFor(() => expect(states.at(-1)).toMatchObject({ error: { code: "full" } }));
   saver.retry();
   expect(written).toEqual(["a", "a"]);
   answer();
@@ -79,4 +88,44 @@ test("what could not be written is kept for the next attempt", async () => {
   // Nothing is left.
   saver.retry();
   expect(written).toHaveLength(2);
+});
+
+test("a note that cannot be written does not hold up the others", async () => {
+  const kept = new Map();
+  const write = async (all) => {
+    for (const [key, value] of Object.entries(all)) {
+      if (value?.text === "too long") throw { code: "too-long" };
+      if (value) kept.set(key, value.text);
+      else kept.delete(key);
+    }
+  };
+  let last;
+  const saver = new Saver({ write }, (state) => {
+    last = state;
+  });
+  const [long, short, old] = [
+    note({ text: "too long" }),
+    note({ text: "short" }),
+    note({ text: "old" }),
+  ];
+  await saver.save(old);
+  await saver.save(long);
+  expect(last).toMatchObject({ error: { code: "too-long" }, note: long });
+  await saver.save(short);
+  await saver.remove([old.id]);
+  expect([...kept.values()]).toEqual(["short"]);
+  expect(last).toMatchObject({ note: long }); // It is still said.
+  await saver.save({ ...long, text: "shorter" });
+  expect(last).toBe("saved");
+  expect([...kept.values()].sort()).toEqual(["short", "shorter"]);
+});
+
+test("the trash is emptied in one step", async () => {
+  const calls = [];
+  const saver = new Saver(
+    { write: async (all) => void calls.push(Object.keys(all).length) },
+    () => {},
+  );
+  await saver.remove(Array.from({ length: 30 }, (_, n) => String(n)));
+  expect(calls).toEqual([30]);
 });

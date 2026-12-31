@@ -14,6 +14,7 @@ let notes = new Map();
 let open;
 let trash = false;
 let failed = false;
+let loaded = false;
 
 const t = () => TEXTS[language];
 
@@ -72,7 +73,9 @@ document.body.append(
 const saver = new Saver(qne.storage, (now) => {
   const error = typeof now === "object";
   state.textContent = error ? "" : t()[now];
-  alert.textContent = error ? problem(now.error, language) : "";
+  // It may be another one than the open one.
+  const name = error && now.note && now.note.id !== open?.id ? `${nameOf(now.note)}: ` : "";
+  alert.textContent = error ? name + problem(now.error, language) : "";
   retry.hidden = !error;
 });
 
@@ -170,7 +173,7 @@ function showList() {
   const found = find(notes.values(), { query: search.value, trash });
   const date = new Intl.DateTimeFormat(language, { dateStyle: "medium" });
   const none = search.value ? texts.nothing : trash ? texts.trashEmpty : texts.empty;
-  count.textContent = failed ? "" : found.length ? texts.count(found.length) : none;
+  count.textContent = !loaded ? "" : found.length ? texts.count(found.length) : none;
   const focused = document.activeElement?.getAttribute("data-id");
   list.replaceChildren(
     ...found.map((note) =>
@@ -217,7 +220,7 @@ function update() {
   document.documentElement.lang = language;
   heading.textContent = trash ? texts.trash : texts.title;
   create.textContent = texts.create;
-  create.hidden = failed;
+  create.hidden = !loaded;
   search.placeholder = texts.search;
   search.ariaLabel = texts.search;
   list.ariaLabel = heading.textContent;
@@ -239,6 +242,8 @@ function update() {
   showList();
 }
 
+// Whoever closes the module clicks beside it first.
+addEventListener("blur", () => saver.hurry());
 qne.onContext((context) => {
   ({ language } = context);
   update();
@@ -246,6 +251,7 @@ qne.onContext((context) => {
 update();
 try {
   notes = await loadNotes(qne.storage);
+  loaded = true;
 } catch {
   // Writing now could hide what is there.
   failed = true;
