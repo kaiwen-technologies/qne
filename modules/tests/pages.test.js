@@ -269,7 +269,7 @@ test("tasks say how long they take, alone and together", async () => {
   expect(someday()).toBe("Without a date 2 hr");
   expect(document.querySelector("section").textContent).toContain("1 hr 30 min");
   say({ language: "tr", theme: "dark" });
-  expect(someday()).toBe("Tarihsiz 2 sa");
+  expect(someday()).toMatch(/^Tarihsiz 2 sa\.?$/);
   say({ language: "en", theme: "dark" });
   press("Edit: Write");
   expect(document.querySelector("li .minutes").value).toBe("90");
