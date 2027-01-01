@@ -120,9 +120,3 @@ export function partsOf(text) {
   if (from < text.length) parts.push({ kind: "plain", text: text.slice(from) });
   return parts;
 }
-
-/** What is read out of them, without the signs.
- * @param {Part[]} parts
- * @returns {string} */
-export const wordsOf = (parts) =>
-  parts.map((part) => ("parts" in part ? wordsOf(part.parts) : part.text)).join("");

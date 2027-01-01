@@ -379,6 +379,7 @@ function one(entry) {
         if (!(target instanceof HTMLInputElement)) return;
         const now = entries.get(key)?.text ?? "";
         change(key, { text: marked(now, Number(target.dataset.index), target.checked) });
+        showCalendar(); // It may have been a new one.
       },
     },
     ...(reading ? drawPage(entry.text, { heading: 3 }) : []),

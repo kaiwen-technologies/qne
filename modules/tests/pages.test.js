@@ -1659,6 +1659,7 @@ test("the entries of a day are shown as their signs mean them, and can be ticked
   expect(document.querySelector(".entry textarea")).toBeNull();
   expect(document.querySelector(".entry h3").textContent).toBe("Trip");
   expect(document.querySelector(".page").textContent).toContain("Pack [[bag]]");
+  expect(document.querySelector(".page input").ariaLabel).toBe("Pack [[bag]]");
   for (const box of document.querySelectorAll(".page input")) box.click();
   await vi.waitFor(() => expect(first("entry:").text).toBe(text.replaceAll("[ ]", "[x]")));
   press("Edit the text");
@@ -1670,4 +1671,26 @@ test("the entries of a day are shown as their signs mean them, and can be ticked
   document.activeElement.value = "x";
   document.activeElement.dispatchEvent(new Event("input", { bubbles: true }));
   await vi.waitFor(() => expect(stored.size).toBe(2));
+});
+
+test("a new entry that only got a tick is kept, marks its day and comes back after Undo", async () => {
+  stored.set("template", "- [ ] Water");
+  await import("../journal/ui/main.js");
+  const marked = () => document.querySelector(".day.today").classList.contains("written");
+  press("New entry");
+  press("Show formatted");
+  expect(marked()).toBe(false);
+  document.querySelector(".page input").click();
+  expect(marked()).toBe(true);
+  await vi.waitFor(() => expect(first("entry:")?.text).toBe("- [x] Water"));
+  buttons()
+    .find((button) => button.ariaLabel?.startsWith("Delete the entry"))
+    .click();
+  await vi.waitFor(() => expect(first("entry:")).toBeUndefined());
+  press("Undo");
+  expect(document.querySelector(".page input").checked).toBe(true);
+  await vi.waitFor(() => expect(first("entry:")?.text).toBe("- [x] Water"));
+  // Nothing to show as formatted in what the search finds.
+  type("[type=search]", "Water");
+  expect(buttons().map((button) => button.textContent)).not.toContain("Edit the text");
 });

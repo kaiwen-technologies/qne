@@ -1,6 +1,6 @@
 // Shows a text as its signs mean it. Nothing in it is read as HTML.
 
-import { blocksOf, wordsOf } from "./format.js";
+import { blocksOf } from "./format.js";
 import { el } from "./parts.js";
 
 /** @typedef {import("./format.js").Block} Block */
@@ -56,7 +56,7 @@ function drawItem({ box, number, parts }, options) {
     "data-index": box.index,
     checked: box.done,
     disabled: options.locked ?? false,
-    ariaLabel: wordsOf(parts),
+    ariaLabel: words.textContent,
   });
   // A click on a link in it is no click on the box.
   return words.querySelector("button")
