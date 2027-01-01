@@ -1,4 +1,5 @@
 import { differences } from "./differences.js";
+import { blocksOf, wordsOf } from "./format.js";
 import { ask, askText, confirmed, el, lengthen, problem } from "./parts.js";
 import { Saver } from "./saver.js";
 import {
@@ -54,6 +55,8 @@ let folder = "";
 /** The name of the open note when it was opened. Others may still link to that. */
 let nameBefore = "";
 let trash = false;
+/** Whether the text is shown as its signs mean it, instead of being written. */
+let reading = false;
 let failed = false;
 let loaded = false;
 
@@ -89,6 +92,8 @@ const count = el("p", { role: "status", className: "muted" });
 
 const title = el("input", { type: "text", id: "title", maxLength: 200, oninput: edit });
 const text = el("textarea", { id: "text", maxLength: LONGEST, oninput: edit });
+const page = el("article", { className: "page", tabIndex: 0, hidden: true, onchange: tick });
+const read = el("button", { type: "button", className: "quiet", onclick: toggleReading });
 const tags = el("input", { type: "text", id: "tags", maxLength: 500, oninput: edit });
 const tagsLabel = el("label", { htmlFor: "tags", className: "muted" });
 const place = el("select", { id: "place", onchange: move });
@@ -115,12 +120,13 @@ const editor = el(
   { className: "editor", hidden: true },
   title,
   text,
+  page,
   boxes,
   linked,
   tagsLabel,
   tags,
   placeRow,
-  el("div", { className: "row" }, copy, box, pin, template, older, remove, forever),
+  el("div", { className: "row" }, copy, read, box, pin, template, older, remove, forever),
   versions,
 );
 document.body.append(
@@ -354,7 +360,7 @@ function tick({ target }) {
 /** The lines of the open note that can be ticked. The list has them in the order of the text. */
 function showBoxes() {
   const all = open && !trash ? boxesIn(open.text) : [];
-  boxes.hidden = !all.length;
+  boxes.hidden = reading || !all.length; // The page has them in their places.
   const done = all.filter((one) => one.done).length;
   boxesTitle.textContent = t().boxes(done, all.length);
   boxesList.ariaLabel = t().list;
@@ -451,7 +457,7 @@ async function renew() {
   }
   renewing = false;
   update();
-  if (open?.id === id) text.focus();
+  if (open?.id === id) focusText();
 }
 
 /** The notes to which the open one links, and those that link to it. */
@@ -471,7 +477,7 @@ function showLinks() {
   /** @param {Note} note */
   const goTo = (note) => () => {
     show(notes.get(note.id));
-    text.focus();
+    focusText();
   };
   const button = (/** @type {string} */ name, /** @type {() => void} */ onclick) =>
     el("button", { type: "button", className: "quiet link", onclick }, name);
@@ -503,8 +509,122 @@ function showLinks() {
   linked.hidden = !linked.children.length;
 }
 
+function toggleReading() {
+  reading = !reading;
+  update();
+}
+
+const focusText = () => (reading ? page : text).focus();
+
+/** What the page shows now, so that it is not drawn again for nothing. */
+let drawn = "";
+/** @type {string | undefined} */
+let drawnNote;
+
+function showPage() {
+  page.hidden = !reading;
+  text.hidden = reading;
+  page.ariaLabel = t().text;
+  const now = JSON.stringify([reading, trash, open?.id, reading && text.value]);
+  if (now === drawn) return;
+  drawn = now;
+  const top = drawnNote === open?.id ? page.scrollTop : 0;
+  drawnNote = open?.id;
+  const active = page.contains(document.activeElement) ? document.activeElement : null;
+  const index = active?.getAttribute("data-index");
+  page.replaceChildren(...(reading ? drawAll(blocksOf(text.value)) : []));
+  page.scrollTop = top;
+  /** @type {HTMLElement | null | undefined} */
+  const again = index ? page.querySelector(`[data-index="${index}"]`) : undefined;
+  again?.focus({ preventScroll: true });
+}
+
+/** @typedef {import("./format.js").Block} Block */
+
+/** @param {Block[]} blocks */
+function drawAll(blocks) {
+  /** @type {HTMLElement[]} */
+  const all = [];
+  /** @type {{ depth: number, list: HTMLElement }[]} The lists that are open, the innermost last. */
+  let lists = [];
+  for (const block of blocks) {
+    if (block.kind !== "item") {
+      lists = [];
+      all.push(drawBlock(block));
+      continue;
+    }
+    while (lists.length > 1 && block.depth < (lists.at(-1)?.depth ?? 0)) lists.pop();
+    let last = lists.at(-1);
+    if (!last || block.depth > last.depth) {
+      const list = el("ul");
+      if (last) last.list.lastElementChild?.append(list);
+      else all.push(list);
+      last = { depth: block.depth, list };
+      lists.push(last);
+    }
+    last.list.append(el("li", {}, drawItem(block)));
+  }
+  return all;
+}
+
+/** @param {Extract<Block, { kind: "item" }>} item */
+function drawItem({ box, number, parts }) {
+  const words = el("div", {}, ...parts.map(drawPart));
+  if (!box) {
+    const mark =
+      number === undefined
+        ? el("span", { className: "mark", "aria-hidden": "true" }, "•")
+        : el("span", { className: "mark" }, `${number}.`);
+    return el("div", { className: "item" }, mark, words);
+  }
+  const field = el("input", {
+    type: "checkbox",
+    "data-index": box.index,
+    checked: box.done,
+    disabled: trash,
+    ariaLabel: wordsOf(parts),
+  });
+  // A click on a link in it is no click on the box.
+  return words.querySelector("button")
+    ? el("div", { className: "item box" }, el("label", {}, field), words)
+    : el("label", { className: "item box" }, field, words);
+}
+
+/** @param {Exclude<Block, { kind: "item" }>} block */
+function drawBlock(block) {
+  if (block.kind === "line") return el("hr");
+  if (block.kind === "code") return el("pre", { tabIndex: 0 }, block.text);
+  const parts = block.parts.map(drawPart);
+  if (block.kind === "heading") {
+    return el(/** @type {const} */ (["h2", "h3", "h4"])[block.level - 1] ?? "h4", {}, ...parts);
+  }
+  return el(block.kind === "quote" ? "blockquote" : "p", {}, ...parts);
+}
+
+/** @param {import("./format.js").Part} part
+ * @returns {Node} */
+function drawPart(part) {
+  if (part.kind === "plain") return document.createTextNode(part.text);
+  if (part.kind === "code") return el("code", {}, part.text);
+  if ("parts" in part) return el(part.kind, {}, ...part.parts.map(drawPart));
+  if (trash) return document.createTextNode(part.text);
+  const onclick = () => follow(part.text.trim());
+  return el("button", { type: "button", className: "inline", onclick }, part.text.trim());
+}
+
+/** Opens the note of that name, or begins it.
+ * @param {string} name */
+function follow(name) {
+  if (!open || !name) return;
+  const note = links(open, notes.values()).to.find((one) => fold(one.name) === fold(name))?.note;
+  if (!note) return write({ title: name, text: "", tags: [], folder: open.folder });
+  show(notes.get(note.id));
+  page.focus();
+}
+
 /** @param {Version & { folder?: string }} [from] Of which the new one is a copy. */
 function write(from) {
+  reading = false;
   if (trash) go(false);
   search.value = "";
   further.reset();
@@ -614,7 +734,7 @@ async function compare(id, written) {
   open = { ...open, ...version, changed: Date.now() };
   keep(open);
   show(open);
-  text.focus();
+  focusText();
 }
 
 /** The older version, with what would go away and what would come back.
@@ -767,7 +887,8 @@ function showList() {
             "aria-current": note.id === open?.id ? "true" : undefined,
             onclick: () => {
               show(note);
-              (trash ? title : text).focus();
+              if (trash) title.focus();
+              else focusText();
             },
           },
           el("span", { className: "name" }, nameOf(note) || texts.untitled),
@@ -814,7 +935,8 @@ function update() {
   pin.textContent = open?.pinned ? texts.unpin : texts.pin;
   pin.hidden = trash;
   box.textContent = texts.box;
-  box.hidden = trash;
+  box.hidden = trash || reading;
+  read.textContent = reading ? (trash ? texts.asWritten : texts.writing) : texts.reading;
   template.textContent = open?.template ? texts.noTemplate : texts.makeTemplate;
   template.hidden = trash;
   copy.textContent = texts.copy;
@@ -846,6 +968,7 @@ function update() {
   editor.hidden = !open;
   showFolders();
   showBoxes();
+  showPage();
   showLinks();
   showList();
 }

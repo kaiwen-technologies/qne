@@ -88,6 +88,116 @@ main {
   resize: none;
 }
 
+.page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 0.5rem;
+}
+
+.page > * {
+  max-width: 46rem;
+  margin: 0 0 0.75rem;
+}
+
+.page > :where(ul + :not(ul)) {
+  margin-top: 0.75rem;
+}
+
+.page :is(h2, h3, h4) {
+  margin-top: 1.25rem;
+}
+
+.page > :first-child {
+  margin-top: 0;
+}
+
+.page h2 {
+  font-size: 1.5rem;
+}
+
+.page h3 {
+  font-size: 1.25rem;
+}
+
+.page h4 {
+  font-size: 1rem;
+}
+
+.page :is(p, blockquote) {
+  white-space: pre-wrap;
+}
+
+.page blockquote {
+  padding-inline-start: 1rem;
+  border-inline-start: 2px solid var(--border);
+  color: var(--muted);
+}
+
+.page :is(pre, code) {
+  border-radius: 0.25rem;
+  background: var(--surface);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.9375em;
+}
+
+.page pre {
+  overflow: auto;
+  overflow-wrap: normal;
+  padding: 0.75rem;
+}
+
+.page code {
+  padding-inline: 0.25rem;
+}
+
+.page hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.page ul {
+  margin-inline: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page ul ul {
+  padding-inline-start: 1.5rem;
+}
+
+.page .item {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.page .item > div {
+  min-width: 0;
+}
+
+.page .box {
+  cursor: pointer;
+  align-items: center;
+  min-height: 2.75rem;
+  margin: 0;
+}
+
+.page .mark {
+  min-width: 1.25rem;
+}
+
+.page .inline {
+  display: inline;
+  min-height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.125rem;
+  text-align: start;
+  text-decoration: underline;
+}
+
 .boxes {
   max-height: 30vh;
   overflow: auto;
@@ -144,6 +254,13 @@ main {
   display: none;
 }
 
+.page .box > label {
+  display: grid;
+  place-items: center start;
+  min-width: 1.75rem;
+  min-height: 2.75rem;
+}
+
 @media (width < 44rem) {
   main {
     grid-template-columns: minmax(0, 1fr);
@@ -160,7 +277,8 @@ main {
     max-height: 40vh;
   }
 
-  #text {
+  #text,
+  .page {
     min-height: 50vh;
   }
 }

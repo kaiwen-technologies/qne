@@ -19,6 +19,9 @@ export const TEXTS = {
     makeTemplate: "Use as a template",
     noTemplate: "No longer a template",
     copy: "New note from this",
+    reading: "Show formatted",
+    writing: "Edit the text",
+    asWritten: "Show as written",
     more: "Show more",
     /** @param {number} count */
     versions: (count) => `Older versions (${count})`,
@@ -103,6 +106,9 @@ export const TEXTS = {
     makeTemplate: "Şablon yap",
     noTemplate: "Şablon olmaktan çıkar",
     copy: "Bundan yeni not",
+    reading: "Biçimli göster",
+    writing: "Metni düzenle",
+    asWritten: "Yazıldığı gibi göster",
     more: "Daha fazla göster",
     /** @param {number} count */
     versions: (count) => `Önceki sürümler (${count})`,
