@@ -114,6 +114,36 @@ main {
   overflow: auto;
 }
 
+.compared {
+  overflow-wrap: anywhere;
+}
+
+.compared .row {
+  flex-wrap: nowrap;
+  min-height: 2.75rem;
+}
+
+.compared .muted {
+  margin-bottom: 0.75rem;
+}
+
+.compared ins {
+  text-decoration: underline 2px;
+  text-underline-offset: 0.2em;
+}
+
+.compared del {
+  color: var(--muted);
+}
+
+.compared .plain ins {
+  text-decoration: none;
+}
+
+.compared .plain del {
+  display: none;
+}
+
 @media (width < 44rem) {
   main {
     grid-template-columns: minmax(0, 1fr);

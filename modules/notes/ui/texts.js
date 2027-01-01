@@ -23,6 +23,8 @@ export const TEXTS = {
     /** @param {number} count */
     versions: (count) => `Older versions (${count})`,
     bringBack: "Go back to this",
+    noDifference: "It is the same as now.",
+    showDifferences: "Underline what comes back, strike through what goes away",
     versionFailed: "This version could not be read.",
     remove: "Move to trash",
     restore: "Restore",
@@ -106,6 +108,8 @@ export const TEXTS = {
     versions: (count) => `Önceki sürümler (${count})`,
     bringBack: "Bu sürüme dön",
     versionFailed: "Bu sürüm okunamadı.",
+    noDifference: "Şimdikiyle aynı.",
+    showDifferences: "Geri geleceklerin altını, gideceklerin üstünü çiz",
     remove: "Çöpe taşı",
     restore: "Geri getir",
     forever: "Kalıcı olarak sil",

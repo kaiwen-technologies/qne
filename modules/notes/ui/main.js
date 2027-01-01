@@ -1,4 +1,5 @@
-import { ask, askText, el, lengthen, problem } from "./parts.js";
+import { differences } from "./differences.js";
+import { ask, askText, confirmed, el, lengthen, problem } from "./parts.js";
 import { Saver } from "./saver.js";
 import {
   addBox,
@@ -605,18 +606,43 @@ async function compare(id, written) {
     alert.textContent = t().versionFailed;
     return;
   }
-  const agreed = await ask({
-    title: sayWhen(written),
-    meaning: [version.title, version.text].filter(Boolean).join("\n\n"),
-    cancel: t().cancel,
-    confirm: t().bringBack,
-  });
-  if (!agreed || open?.id !== id) return;
+  const texts = { title: sayWhen(written), cancel: t().cancel, confirm: t().bringBack };
+  const answer = confirmed(texts, compared(version, open));
+  document.querySelector("dialog :is(ins, del)")?.scrollIntoView({ block: "nearest" });
+  if (!(await answer) || open?.id !== id) return;
   keepVersion(false);
   open = { ...open, ...version, changed: Date.now() };
   keep(open);
   show(open);
   text.focus();
+}
+
+/** The older version, with what would go away and what would come back.
+ * @param {Version} version
+ * @param {Version} now */
+function compared(version, now) {
+  const texts = t();
+  const tagsOf = (/** @type {Version} */ { tags }) => tags.map((tag) => `#${tag}`).join(" ");
+  const tagged = tagsOf(version) !== tagsOf(now);
+  const whole = (/** @type {Version} */ one) =>
+    [one.title, one.text, tagged && tagsOf(one)].filter(Boolean).join("\n\n");
+  const pieces = differences(whole(now), whole(version));
+  const names = /** @type {const} */ ({ both: "span", before: "del", after: "ins" });
+  const shown = el("p", {}, ...pieces.map(([side, piece]) => el(names[side], {}, piece)));
+  const same = pieces.every(([side]) => side === "both");
+  const marks = el("input", {
+    type: "checkbox",
+    checked: true,
+    onchange: () => shown.classList.toggle("plain", !marks.checked),
+  });
+  return el(
+    "div",
+    { id: "ask-meaning", className: "compared" },
+    same
+      ? el("p", { className: "muted" }, texts.noDifference)
+      : el("label", { className: "row" }, marks, texts.showDifferences),
+    shown,
+  );
 }
 
 /** @param {number} at */

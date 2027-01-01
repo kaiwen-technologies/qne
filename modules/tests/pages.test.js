@@ -18,6 +18,7 @@ beforeEach(() => {
     else stored.set(key, structuredClone(value));
   };
   vi.stubGlobal("CSS", { escape: String });
+  Element.prototype.scrollIntoView = () => {}; // jsdom has no layout.
   HTMLDialogElement.prototype.showModal ??= function () {
     this.open = true;
   };
@@ -798,7 +799,17 @@ test("a note can go back to an older version, and takes its versions with it", a
   press("Older versions (1)");
   document.querySelector(".versions button").click();
   await vi.waitFor(() => expect(document.querySelector("dialog")).not.toBeNull());
-  expect(document.querySelector("dialog p").textContent).toBe("Plan\n\na <b>long</b> text");
+  const shown = [...document.querySelectorAll("dialog p *")];
+  expect(shown.map(({ tagName, textContent }) => [tagName, textContent])).toEqual([
+    ["SPAN", "Plan\n\n"],
+    ["DEL", "oops"],
+    ["INS", "a <b>long</b> text"],
+  ]);
+  // Only a key press on a button decides here.
+  const marks = document.querySelector("dialog input");
+  marks.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  marks.click();
+  expect(document.querySelector("dialog .plain")).not.toBeNull();
   press("Go back to this");
   await vi.waitFor(() => expect(stored.get("note:a").text).toBe("a <b>long</b> text"));
   expect(document.querySelector("#text").value).toBe("a <b>long</b> text");

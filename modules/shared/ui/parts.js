@@ -21,10 +21,11 @@ export function el(tag, properties = {}, ...children) {
   return element;
 }
 
-/** @param {{ title: string, cancel: string, confirm: string }} texts
+/** Asks with anything in the dialog.
+ * @param {{ title: string, cancel: string, confirm: string }} texts
  * @param {HTMLElement} content Described by it, if it has an id.
  * @returns {Promise<boolean>} Whether the user confirmed. */
-function confirmed({ title, cancel, confirm }, content) {
+export function confirmed({ title, cancel, confirm }, content) {
   return new Promise((resolve) => {
     /** Not left to the `close` event, which can come late.
      * @param {boolean} agreed */
@@ -47,7 +48,8 @@ function confirmed({ title, cancel, confirm }, content) {
     );
     dialog.addEventListener("keydown", (event) => {
       const { target, key, isComposing, repeat } = event;
-      if (key !== "Enter" || isComposing || repeat || !(target instanceof HTMLInputElement)) return;
+      if (key !== "Enter" || isComposing || repeat) return;
+      if (!(target instanceof HTMLInputElement) || target.type !== "text") return;
       event.preventDefault();
       end(true);
     });

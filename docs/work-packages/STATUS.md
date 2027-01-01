@@ -8,7 +8,7 @@ Last updated: 2027-01-01.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 62 | 63. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 63 | 64. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-compare-versions`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 107 tests of the modules and `personal` passed; `personal` does not try the comparison. It was looked at in a browser at 320 and 1211 px. `personal` had failed twice under load: before a page is drawn, `innerText` also has what is hidden, so the check went on before the diary had loaded. It waits for the page now, and passed six times in a row under the same load.
 
 `feat/wp-07-nested-folders`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 104 tests of the modules and `personal` passed; `personal` does not try folders. Notes was looked at in a browser at 320, 500 and 1211 px. There a long folder name made the narrow page wider than the window, which is fixed. Another AI agent found that deleting a folder could leave two of one name at the top. This and three smaller findings are fixed, and not reviewed again or looked at in a browser.
 
