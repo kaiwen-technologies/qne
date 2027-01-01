@@ -856,6 +856,7 @@ const scenarios = {
     const BOARD = "official.board";
     const FITNESS = "official.fitness";
     const FINANCE = "official.finance";
+    const CALENDAR = "official.calendar";
     /** Gives a field a picture that is hard to make small, as if the user had chosen it. */
     const choosePhoto = (field, then) => `
       const canvas = Object.assign(document.createElement("canvas"), { width: 2000, height: 1500 });
@@ -897,7 +898,18 @@ const scenarios = {
 
     await run(exe, port, env, async (shell) => {
       const { has, press, act, leave } = drive(shell, port);
-      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS, GOALS, BOARD, FITNESS, FINANCE])
+      for (const id of [
+        NOTES,
+        TASKS,
+        HABITS,
+        JOURNAL,
+        FOCUS,
+        GOALS,
+        BOARD,
+        FITNESS,
+        FINANCE,
+        CALENDAR,
+      ])
         await act(`Install ${id}`, "status", "was installed");
       await press("Notes");
       const notes = await use(port, NOTES);
@@ -1032,6 +1044,25 @@ const scenarios = {
       await finance.shows("$57.00 of $100.00, 57%");
       await leave();
 
+      await press("Calendar");
+      const calendar = await use(port, CALENDAR);
+      await calendar.shows("Nothing is planned.");
+      await calendar.run(`button("New event").click(); type("dialog input", "Toplantı");
+        document.querySelector("dialog button:last-child").click();`);
+      await calendar.shows("Toplantı");
+      await calendar.run(`
+        const text = "BEGIN:VEVENT\\nUID:ş 1\\nDTSTART;TZID=Europe/Istanbul:20300101T100000\\n" +
+          "SUMMARY:Yılbaşı\\nEND:VEVENT";
+        const files = new DataTransfer();
+        files.items.add(new File([text], "a.ics", { type: "text/calendar" }));
+        const field = document.querySelector("[type=file]");
+        field.files = files.files;
+        field.dispatchEvent(new Event("change"));`);
+      await calendar.shows("1 event will be added.");
+      await calendar.run(`document.querySelector("dialog button:last-child").click()`);
+      await calendar.shows("1 event was stored.");
+      await leave();
+
       await press("Vision Board");
       const board = await use(port, BOARD);
       await board.shows("A board holds what you want to keep in sight");
@@ -1151,6 +1182,16 @@ const scenarios = {
         finance.run(`return document.querySelector("dialog textarea").value.includes(",-1250.50")`),
       );
       await finance.run(`button("Close").click()`);
+      await leave();
+      await press("Calendar");
+      const calendar = await use(port + 20, CALENDAR);
+      await calendar.shows("Toplantı");
+      await calendar.run(`button("For other calendars (ICS)").click()`);
+      await until("both events are there", () =>
+        calendar.run(`const { value } = document.querySelector("dialog textarea");
+          return value.includes("SUMMARY:Toplantı") && value.includes("SUMMARY:Yılbaşı");`),
+      );
+      await calendar.run(`button("Close").click()`);
       await leave();
       await press("Vision Board");
       const board = await use(port + 20, BOARD);

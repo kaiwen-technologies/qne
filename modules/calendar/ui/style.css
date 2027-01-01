@@ -1,0 +1,193 @@
+main,
+main > div:not(.row),
+section {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+main {
+  max-width: 84rem;
+  margin-inline: auto;
+  padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem;
+}
+
+h1,
+h2 {
+  outline: none;
+}
+
+h1 {
+  font-size: clamp(1.75rem, 1.35rem + 1.7vw, 2.5rem);
+}
+
+h2 {
+  font-size: 1.375rem;
+}
+
+h3,
+h4 {
+  margin: 0;
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+h3 {
+  margin-top: 0.5rem;
+  font-size: 1.0625rem;
+}
+
+[role="alert"]:empty,
+main > [role="status"]:empty {
+  margin-top: -1rem;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
+  gap: 2.5rem;
+}
+
+table {
+  width: 100%;
+  border-spacing: 0.125rem;
+  table-layout: fixed;
+}
+
+th {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.875rem;
+}
+
+td {
+  height: 6.5rem;
+  padding: 0;
+}
+
+.day {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.125rem;
+  width: 100%;
+  height: 100%;
+  padding: 0.375rem 0.5rem;
+  border-color: var(--border);
+  text-align: start;
+}
+
+.day.other {
+  color: var(--muted);
+}
+
+.day.today {
+  border-color: var(--control);
+  font-weight: 700;
+}
+
+.day[aria-pressed="true"] {
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.name {
+  overflow: hidden;
+  font-weight: 400;
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list,
+.list ul {
+  display: grid;
+  gap: 1rem;
+}
+
+.list li {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.list .row {
+  margin: 0.25rem 0 0 -0.75rem;
+}
+
+.text {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.files {
+  margin-left: -0.75rem;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  align-items: end;
+}
+
+.fields label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.fields :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.fields :is(.wide, [role="alert"]) {
+  grid-column: 1 / -1;
+}
+
+dialog textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+dialog textarea[readonly] {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.875rem;
+}
+
+@media (width < 60rem) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width < 40rem) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  td {
+    height: auto;
+  }
+
+  .day {
+    position: relative;
+    align-items: center;
+    padding: 0.5rem 0;
+    border-color: transparent;
+  }
+
+  .name {
+    display: none;
+  }
+
+  .day.busy::after {
+    position: absolute;
+    bottom: 0.25rem;
+    width: 0.625rem;
+    height: 0.25rem;
+    border-radius: 1px 3px 1px 3px;
+    background: currentColor;
+    content: "";
+  }
+}
