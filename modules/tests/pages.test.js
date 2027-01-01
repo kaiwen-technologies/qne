@@ -857,6 +857,35 @@ test("a note can go back to an older version, and takes its versions with it", a
   await vi.waitFor(() => expect(stored.size).toBe(0));
 });
 
+test("a note is shown as its signs mean it, and can be ticked and followed there", async () => {
+  const text = "# Plan\n\n- [ ] **Milk** <b>\n- [x] Bread\n\nSee [[Idea]] and [[New]]";
+  stored.set("note:a", { ...old, id: "a", title: "A", text });
+  stored.set("note:b", { ...old, id: "b", title: "Idea", text: "*soon*", changed: 0 });
+  await import("../notes/ui/main.js");
+  document.querySelector("[data-id=a]").click();
+  press("Show formatted");
+  const page = document.querySelector(".page");
+  expect(document.querySelector("#text").hidden).toBe(true);
+  expect(page.querySelector("h2").textContent).toBe("Plan");
+  expect(page.querySelector("strong").textContent).toBe("Milk");
+  expect(page.querySelector("b")).toBeNull();
+  const box = page.querySelector("input");
+  box.focus();
+  box.click();
+  await vi.waitFor(() => expect(stored.get("note:a").text).toBe(text.replace("[ ]", "[x]")));
+  expect(document.activeElement).toBe(page.querySelector("input"));
+  expect(document.activeElement.checked).toBe(true);
+  page.querySelector(".inline").click();
+  expect(document.querySelector("#title").value).toBe("Idea");
+  expect(page.querySelector("em").textContent).toBe("soon");
+  expect(document.activeElement).toBe(page);
+  document.querySelector("[data-id=a]").click();
+  page.querySelectorAll(".inline")[1].click();
+  // A new one is written first.
+  expect(document.querySelector("#title").value).toBe("New");
+  expect(document.querySelector("#text").hidden).toBe(false);
+});
+
 test("an older version says what would change in the title and the tags as well", async () => {
   const now = { ...old, id: "a", title: "Plan", text: "buy milk", tags: ["home"] };
   stored.set("note:a", { ...now, versions: [1, 2, 3] });
