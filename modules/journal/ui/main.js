@@ -1,4 +1,6 @@
 import { today } from "./days.js";
+import { marked } from "./format.js";
+import { drawPage } from "./page.js";
 import { el, lengthen, problem } from "./parts.js";
 import { Saver } from "./saver.js";
 import {
@@ -34,6 +36,8 @@ let following = true;
 /** @type {"saving" | "saved" | { error: unknown, key?: string } | undefined} */
 let saving;
 let loaded = false;
+/** Whether the entries are shown as their signs mean them, instead of being written. */
+let reading = false;
 /** A new one that nothing was written into. It is not kept.
  * @type {string | undefined} */
 let fresh;
@@ -64,6 +68,7 @@ const calendar = el("table");
 const search = el("input", { type: "search", oninput: searchFor });
 const dayName = el("h2", { tabIndex: -1 });
 const write = el("button", { type: "button", className: "primary", onclick: add });
+const read = el("button", { type: "button", className: "quiet", onclick: toggleReading });
 const status = el("p", { role: "status", className: "muted" });
 const undo = el("button", { type: "button", hidden: true, onclick: bringBack });
 const list = el("ul");
@@ -106,7 +111,7 @@ document.body.append(
     el(
       "div",
       { className: "content" },
-      el("div", { className: "row" }, el("div", { className: "grow" }, dayName), write),
+      el("div", { className: "row" }, el("div", { className: "grow name" }, dayName), read, write),
       el("div", { className: "row" }, status, undo),
       alert,
       list,
@@ -169,8 +174,14 @@ function forget() {
   undo.hidden = true;
 }
 
+function toggleReading() {
+  reading = !reading;
+  showDay();
+}
+
 function add() {
   followToday();
+  reading = false;
   leaveFresh();
   const entry = newEntry(day, template.value);
   fresh = keyOf(entry);
@@ -300,6 +311,9 @@ function showDay() {
   write.hidden = !loaded || Boolean(query) || day > today();
   dayName.textContent = query ? texts.search : say(day, { dateStyle: "full" });
   const before = query ? [] : yearsBefore(entries.values(), day);
+  const some = query ? [] : ofDay(entries.values(), day);
+  read.hidden = !some.length;
+  read.textContent = reading ? texts.writing : texts.reading;
   past.hidden = !before.length;
   pastName.textContent = texts.yearsBefore;
   pastList.replaceChildren(...before.slice(0, MOST_BEFORE).map(foundOne));
@@ -313,7 +327,6 @@ function showDay() {
     return;
   }
   further.button.hidden = true;
-  const some = ofDay(entries.values(), day);
   const none = day > today() ? texts.ahead : texts.empty;
   status.textContent = loaded && !some.length ? none : "";
   list.replaceChildren(...some.map(one));
@@ -357,6 +370,20 @@ function one(entry) {
       showCalendar();
     },
   });
+  const page = el(
+    "article",
+    {
+      className: "page",
+      ariaLabel: texts.textAt(entry.time),
+      onchange: (/** @type {Event} */ { target }) => {
+        if (!(target instanceof HTMLInputElement)) return;
+        const now = entries.get(key)?.text ?? "";
+        change(key, { text: marked(now, Number(target.dataset.index), target.checked) });
+        showCalendar(); // It may have been a new one.
+      },
+    },
+    ...(reading ? drawPage(entry.text, { heading: 3 }) : []),
+  );
   const mood = el(
     "select",
     {
@@ -376,7 +403,7 @@ function one(entry) {
       if (!time.value) return;
       const now = time.value.slice(0, 5);
       change(key, { time: now });
-      text.ariaLabel = t().textAt(now);
+      text.ariaLabel = page.ariaLabel = t().textAt(now);
       gone.ariaLabel = t().deleteAt(now);
     },
   });
@@ -401,7 +428,7 @@ function one(entry) {
       el("span", { className: "grow" }),
       gone,
     ),
-    text,
+    reading ? page : text,
   );
 }
 

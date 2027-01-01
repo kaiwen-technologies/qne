@@ -1,6 +1,5 @@
 import { expect, test } from "vitest";
-import { blocksOf, partsOf, wordsOf } from "../notes/ui/format.js";
-import { boxesIn } from "../notes/ui/store.js";
+import { blocksOf, boxesIn, marked, partsOf } from "../shared/ui/format.js";
 
 const plain = (text) => [{ kind: "plain", text }];
 
@@ -46,7 +45,9 @@ test("a box has the same place as in the whole text, whatever ends a line", () =
   expect(all.map(({ box }) => box.title)).toEqual(
     [0, 1, 3].map((index) => boxesIn(text)[index].title),
   );
-  expect(wordsOf(all[2].parts)).toBe("d e");
+  expect(marked(text, 3, false)).toBe(text.replace("[X]", "[ ]"));
+  expect(marked(text, 1, true)).toBe(text.replace("[ ] b", "[x] b"));
+  expect(marked(text, 4, true)).toBe(text);
 });
 
 test("no text disappears", () => {
