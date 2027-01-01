@@ -60,6 +60,10 @@ const pictureDays = new Map();
 /** Days whose photos were read, or could not be.
  * @type {Map<string, boolean>} */
 const pictured = new Map();
+/** What became of the photos that were chosen for an entry, by its key. It may be told only when the
+ * user comes back to its day.
+ * @type {Map<string, { busy: boolean, say: () => string }>} */
+const news = new Map();
 
 const t = () => TEXTS[language];
 /** Making one takes longer than using it.
@@ -150,7 +154,9 @@ function showState() {
   const error = typeof now === "object";
   state.textContent = error ? "" : t()[now];
   // It may be of a day that is not open.
-  const other = error && now.key?.startsWith(ENTRY) && entries.get(now.key);
+  const [kind, ...rest] = (error && now.key?.split(":")) || [];
+  const named = [ENTRY, PHOTO].includes(`${kind}:`) && ENTRY + rest.slice(0, 2).join(":");
+  const other = named && entries.get(named);
   const name = other ? `${say(other.date, { dateStyle: "long" })}, ${other.time}: ` : "";
   alert.textContent = error ? name + problem(now.error, language) : "";
   retry.hidden = !error;
@@ -165,6 +171,9 @@ function turn(by) {
 /** @param {string} date */
 function go(date) {
   following = date === today();
+  for (const [key, { busy }] of news) {
+    if (!busy && entries.get(key)?.date === day) news.delete(key); // It was seen.
+  }
   day = date;
   month = date.slice(0, 7);
   search.value = "";
@@ -237,6 +246,10 @@ function readPhotos(date) {
       good = false;
     }
     pictured.set(date, good);
+    if (good && alert.textContent === t().photosFailed) {
+      alert.textContent = "";
+      showState();
+    }
     return good;
   };
   const failed = pictured.get(date) === false;
@@ -256,10 +269,29 @@ function showPhotos(key) {
   if (entry) placeOf(key)?.replaceChildren(...(entry.photos ?? []).map(onePhoto(entry)));
 }
 
+/** Shows the photos of a day that were just read. What the user is writing beside them stays. */
+function fillPhotos() {
+  for (const entry of entries.values()) {
+    if (entry.date !== day) continue;
+    for (const photo of entry.photos ?? []) {
+      const item = placeOf(keyOf(entry))?.querySelector(`[data-photo="${CSS.escape(photo.id)}"]`);
+      item?.firstElementChild?.replaceWith(picture(entry, photo));
+    }
+  }
+}
+
 /** @param {string} key
- * @param {File[]} files
- * @param {(message: string) => void} tell */
-async function addPhotos(key, files, tell) {
+ * @param {boolean} busy
+ * @param {() => string} say */
+function tell(key, busy, say) {
+  news.set(key, { busy, say });
+  const place = list.querySelector(`[data-key="${CSS.escape(key)}"] .news`);
+  if (place) place.textContent = say();
+}
+
+/** @param {string} key
+ * @param {File[]} files */
+async function addPhotos(key, files) {
   const entry = entries.get(key);
   if (!entry || !files.length) return;
   // From now on it is wanted, also if the user goes to another day meanwhile.
@@ -267,31 +299,39 @@ async function addPhotos(key, files, tell) {
     keep(entry);
     showCalendar();
   }
-  tell(t().preparing);
+  tell(key, true, () => t().preparing);
   /** @type {string[]} */
   const wrong = [];
+  const isFull = () => (entries.get(key)?.photos?.length ?? 0) >= MOST_PHOTOS;
   let full = false;
   // One after the other, because each takes much memory.
   for (const file of files) {
-    full = (entries.get(key)?.photos?.length ?? 0) >= MOST_PHOTOS;
+    full = isFull();
     if (full) break;
-    const picture = await shrink(file);
+    const small = await shrink(file);
     const now = entries.get(key);
-    if (!now) return; // It was deleted meanwhile.
-    if (!picture) {
+    if (!now) return void news.delete(key); // It was deleted meanwhile.
+    if (!small) {
       wrong.push(file.name);
       continue;
     }
+    full = isFull(); // Others may have been added meanwhile.
+    if (full) break;
+    if (restore) {
+      // One that comes back could be one too many.
+      forget();
+      status.textContent = "";
+    }
     const id = crypto.randomUUID();
     const name = photoKey(now, id);
-    pictures.set(name, picture);
-    saver.copyFirst(key, name, picture);
+    pictures.set(name, small);
+    saver.copyFirst(key, name, small);
     const photo = { id, text: "" };
     change(key, { photos: [...(now.photos ?? []), photo] });
     // Beside the others, in which the user may be writing.
     placeOf(key)?.append(onePhoto(now)(photo, now.photos?.length ?? 0));
   }
-  tell(
+  tell(key, false, () =>
     [full && t().photosFull(MOST_PHOTOS), wrong.length && t().photoFailed(wrong.join(", "))]
       .filter(Boolean)
       .join(" "),
@@ -324,7 +364,9 @@ async function removePhoto(key, id) {
  * @param {string} key */
 async function canBringBack(key) {
   const date = entries.get(key)?.date;
+  const [before, query] = [day, search.value];
   const can = date !== undefined && (await readPhotos(date));
+  if (day !== before || search.value !== query) return false; // The user went on meanwhile.
   if (!can) alert.textContent = t().photosFailed;
   return can;
 }
@@ -471,7 +513,7 @@ function showDay() {
   status.textContent = loaded && !some.length ? none : "";
   list.replaceChildren(...some.map(one));
   if (some.some((entry) => entry.photos?.length) && !pictured.get(day)) {
-    readPhotos(day).then(() => some.forEach((entry) => void showPhotos(keyOf(entry))));
+    readPhotos(day).then(fillPhotos);
   }
 }
 
@@ -500,6 +542,19 @@ function foundOne(entry) {
   );
 }
 
+/** A photo, or why it is not there.
+ * @param {Entry} entry
+ * @param {import("./store.js").Photo} photo */
+function picture(entry, { id, text }) {
+  const texts = t();
+  const src = pictures.get(photoKey(entry, id));
+  if (src) return el("img", { src, alt: text || texts.photo });
+  const good = pictured.get(entry.date);
+  const why =
+    good === undefined ? texts.photosLoading : good ? texts.photoMissing : texts.photosFailed;
+  return el("p", { className: "muted" }, why);
+}
+
 /** @param {Entry} entry */
 const onePhoto =
   (entry) =>
@@ -508,26 +563,27 @@ const onePhoto =
   ({ id, text }, index) => {
     const texts = t();
     const key = keyOf(entry);
-    const picture = pictures.get(photoKey(entry, id));
-    const good = pictured.get(entry.date);
-    const missing =
-      good === undefined ? texts.photosLoading : good ? texts.photoMissing : texts.photosFailed;
-    const shown = picture
-      ? el("img", { src: picture, alt: text || texts.photo })
-      : el("p", { className: "muted" }, missing);
-    if (reading) return el("li", {}, shown, text ? el("p", { className: "muted" }, text) : "");
+    const shown = picture(entry, { id, text });
+    if (reading)
+      return el(
+        "li",
+        { "data-photo": id },
+        shown,
+        text ? el("p", { className: "muted" }, text) : "",
+      );
     const field = el("input", {
       type: "text",
       maxLength: 200,
       value: text,
       placeholder: texts.photoShows,
-      ariaLabel: `${texts.photoShows} (${index + 1})`,
+      ariaLabel: texts.photoShowsAt(index + 1, entry.time),
       oninput: () => {
         const photos = entries.get(key)?.photos ?? [];
         change(key, {
           photos: photos.map((one) => (one.id === id ? { id, text: field.value } : one)),
         });
-        if (shown instanceof HTMLImageElement) shown.alt = field.value || texts.photo;
+        const image = item.querySelector("img");
+        if (image) image.alt = field.value || texts.photo;
       },
     });
     const gone = el(
@@ -540,7 +596,13 @@ const onePhoto =
       },
       texts.delete,
     );
-    return el("li", {}, shown, el("div", { className: "row" }, field, gone));
+    const item = el(
+      "li",
+      { "data-photo": id },
+      shown,
+      el("div", { className: "row" }, field, gone),
+    );
+    return item;
   };
 
 /** @param {Entry} entry */
@@ -605,7 +667,7 @@ function one(entry) {
     },
     texts.delete,
   );
-  const message = el("p", { role: "status", className: "muted" });
+  const message = el("p", { role: "status", className: "muted news" }, news.get(key)?.say() ?? "");
   const files = el("input", {
     type: "file",
     accept: "image/*",
@@ -614,9 +676,7 @@ function one(entry) {
     onchange: () => {
       const chosen = [...(files.files ?? [])];
       files.value = ""; // So that the same can be chosen again.
-      addPhotos(key, chosen, (now) => {
-        message.textContent = now;
-      });
+      addPhotos(key, chosen);
     },
   });
   const more = el(

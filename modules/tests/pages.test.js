@@ -2047,7 +2047,124 @@ test("photos of the journal are read with their day, and not deleted unread", as
   qne.storage.entries = entries;
   press("Today");
   await vi.waitFor(() => expect(document.querySelector(".photos img")?.alt).toBe("Sea"));
+  expect(alert()).toBe("");
   press("Show formatted");
   expect(document.querySelector(".photos").textContent).toBe("Sea");
   expect(document.querySelector(".photos button")).toBeNull();
+});
+
+test("photos of the journal that come late disturb nothing", async () => {
+  /** What goes on with each, by its name. */
+  const ready = {};
+  vi.doMock("../shared/ui/photo.js", () => ({
+    shrink: ({ name }) => new Promise((resolve) => (ready[name] = resolve)),
+  }));
+  const day = today();
+  const entry = { id: "a", date: day, time: "09:00", mood: null, text: "Trip", created: 1 };
+  const photos = Array.from({ length: 9 }, (_, index) => ({ id: `p${index}`, text: "" }));
+  stored.set(`entry:${day}:a`, { ...entry, photos });
+  for (const { id } of photos) stored.set(`photo:${day}:a:${id}`, `data:image/webp,${id}`);
+  const { entries } = qne.storage;
+  let read;
+  qne.storage.entries = async function* (prefix) {
+    if (prefix.startsWith("photo:")) await new Promise((resolve) => (read = resolve));
+    yield* entries(prefix);
+  };
+  await import("../journal/ui/main.js");
+  const field = document.querySelector(".photos input");
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  const shown = () => document.querySelectorAll(".photos li").length;
+  // Asked for while they are read, and then the user looks for something else.
+  press("Delete the entry of 09:00");
+  type("[type=search]", "x");
+  type("[type=search]", "");
+  press("Today");
+  type("[type=search]", "x");
+  read();
+  await settle();
+  await settle();
+  expect(stored.has(`entry:${day}:a`)).toBe(true);
+  type("[type=search]", "");
+  expect(field.isConnected).toBe(false);
+  expect(document.querySelectorAll(".photos img")).toHaveLength(9);
+
+  // Two choices at once, with room for one.
+  const choose = (name) => {
+    const files = document.querySelector(".entry [type=file]");
+    Object.defineProperty(files, "files", { configurable: true, value: [{ name }] });
+    files.dispatchEvent(new Event("change"));
+  };
+  choose("one");
+  choose("two");
+  ready.one("data:image/webp,one");
+  await settle();
+  document.querySelector(".day:not([aria-pressed=true])").click();
+  ready.two("data:image/webp,two");
+  await settle();
+  press("Today");
+  expect(shown()).toBe(10);
+  // It is told when the user is back.
+  expect(document.querySelector(".news").textContent).toContain("has room for 10 photos");
+
+  press("Delete photo 1 of 09:00");
+  await vi.waitFor(() => expect(shown()).toBe(9));
+  choose("three");
+  ready.three("data:image/webp,three");
+  await settle();
+  expect(shown()).toBe(10);
+  expect(buttons().map((button) => button.textContent)).not.toContain("Undo");
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Saved"), { timeout: 5000 });
+  vi.doUnmock("../shared/ui/photo.js");
+}, 15_000);
+
+test("what is written beside a photo stays while the photo is read", async () => {
+  const day = today();
+  const entry = { id: "a", date: day, time: "09:00", mood: null, text: "Trip", created: 1 };
+  stored.set(`entry:${day}:a`, { ...entry, photos: [{ id: "p", text: "" }] });
+  stored.set(`photo:${day}:a:p`, "data:image/webp,sea");
+  const { entries } = qne.storage;
+  let read;
+  qne.storage.entries = async function* (prefix) {
+    if (prefix.startsWith("photo:")) await new Promise((resolve) => (read = resolve));
+    yield* entries(prefix);
+  };
+  await import("../journal/ui/main.js");
+  const field = document.querySelector(".photos input");
+  expect(field.ariaLabel).toBe("What photo 1 of 09:00 shows");
+  field.focus();
+  type(".photos input", "Sea");
+  read();
+  await vi.waitFor(() => expect(document.querySelector(".photos img")?.alt).toBe("Sea"));
+  expect(document.activeElement).toBe(field);
+  type(".photos input", "Sea and sky");
+  expect(document.querySelector(".photos img").alt).toBe("Sea and sky");
+  await vi.waitFor(() => expect(stored.get(`entry:${day}:a`).photos[0].text).toBe("Sea and sky"));
+});
+
+test("a photo that finds no room names its entry, and the text is kept once it is gone", async () => {
+  vi.doMock("../shared/ui/photo.js", () => ({ shrink: async () => "data:image/webp,big" }));
+  await import("../journal/ui/main.js");
+  const { write } = qne.storage;
+  qne.storage.write = async (changes) => {
+    if (Object.values(changes).includes("data:image/webp,big"))
+      throw Object.assign(new Error(), { code: "full" });
+    return write(changes);
+  };
+  press("New entry");
+  type("li textarea", "Trip");
+  const files = document.querySelector(".entry [type=file]");
+  Object.defineProperty(files, "files", { configurable: true, value: [{ name: "big" }] });
+  files.dispatchEvent(new Event("change"));
+  await vi.waitFor(() => expect(alert()).toMatch(/2\d{3}, \d\d:\d\d: There is no room/), {
+    timeout: 3000,
+  });
+  type("li textarea", "Trip home");
+  buttons()
+    .find(({ ariaLabel }) => ariaLabel?.startsWith("Delete photo 1"))
+    .click();
+  await vi.waitFor(() => expect(first("entry:")).toMatchObject({ text: "Trip home", photos: [] }), {
+    timeout: 3000,
+  });
+  await vi.waitFor(() => expect(alert()).toBe(""), { timeout: 3000 });
+  vi.doUnmock("../shared/ui/photo.js");
 });

@@ -32,6 +32,9 @@ export const TEXTS = {
     photoShows: "What the photo shows",
     /** @param {number} number
      * @param {string} time */
+    photoShowsAt: (number, time) => `What photo ${number} of ${time} shows`,
+    /** @param {number} number
+     * @param {string} time */
     deletePhoto: (number, time) => `Delete photo ${number} of ${time}`,
     photoDeleted: "The photo was deleted.",
     photoMissing: "This photo is not there.",
@@ -83,6 +86,9 @@ export const TEXTS = {
     /** @param {string} time */
     addPhotosAt: (time) => `${time} kaydına fotoğraf ekle`,
     photoShows: "Fotoğrafta ne var",
+    /** @param {number} number
+     * @param {string} time */
+    photoShowsAt: (number, time) => `${time} kaydının ${number}. fotoğrafında ne var`,
     /** @param {number} number
      * @param {string} time */
     deletePhoto: (number, time) => `${time} kaydının ${number}. fotoğrafını sil`,
