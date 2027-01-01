@@ -23,6 +23,7 @@
       "habits/ui",
       "journal/ui",
       "notes/ui",
+      "prompts/ui",
       "tasks/ui"
     ],
     "types": ["@qne/module-sdk"]
@@ -38,6 +39,7 @@
     "habits/ui",
     "journal/ui",
     "notes/ui",
+    "prompts/ui",
     "tasks/ui"
   ]
 }

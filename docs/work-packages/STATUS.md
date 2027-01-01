@@ -8,7 +8,7 @@ Last updated: 2027-01-01.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 75 | 76. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 76 | 77. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -44,7 +44,7 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 | WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette; every page has the design language of Kaiwen; the licences of others; Qne can go on without its window (ADR-0021) |
 | WP-06 | in progress | [WP-06](WP-06.md). The microphone, the preparation of the sound and one model exist, with plain pages for commands and dictation (ADR-0019, ADR-0020). The user loads the model; without it none of this can be used. Dictation knows spoken signs and the user's own words. A real microphone was never tried |
 | WP-07 | in progress | [WP-07](WP-07.md). First versions of Notes, Tasks, Habits, Journal, Focus, Goals and Vision Board work as isolated modules with test signatures. Nobody can install them before the root key exists |
-| WP-08 | in progress | [WP-08](WP-08.md). The first versions of Fitness, Finance and Calendar work as isolated modules with test signatures |
+| WP-08 | in progress | [WP-08](WP-08.md). The first versions of Fitness, Finance, Calendar and Prompt Library work as isolated modules with test signatures |
 | WP-09 | not started | |
 
 ## Gates
@@ -66,6 +66,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-08-prompt-library`, Windows 11, 2027-01-01, no CI at the time of writing: a new module, Prompt Library. The comparison of older versions and the reading of tags are now shared with Notes. The only Rust change is its name in the test that checks the modules. The 191 tests of the modules, those of `qne-module-cli` and `personal` passed; `personal` writes a prompt in the real window, fills it in, selects the text and finds the prompt after a restart. In a browser with 3,000 prompts, a key press in the search took 6 to 48 ms and choosing one 9 ms, before the last changes. The page was looked at at 320 and 1024 px. One AI review found two serious problems: new tags did not appear in the filter, and long prompts with many quotation marks or lines could not be changed, which the pages' tests hid because their storage counted less than Qne does. It counts the same now, and the reading of files in Calendar had the same mistake. These and two smaller problems were fixed with tests, and the fixes were not reviewed again
 
 `feat/wp-08-calendar`, Windows 11, 2027-01-01, no CI at the time of writing: a new module, Calendar. The code for reminders of Habits and the months of Journal are now shared with it. The only Rust change is its name in the test that checks the modules. The 185 tests of the modules, those of `qne-module-cli` and `personal` passed; `personal` adds an event and reads an ICS file in the real window, and finds both after a restart. In a browser with 5,000 events, going to another month took 23 ms, once and before the last changes. The page was looked at at 320 and 1205 px. One AI review found three serious problems: a line in a file could stop the module for a long time, a date at the end of the year 9999 could make the calendar unusable, and events that repeat at the time of another place were moved by an hour without a word. Of the last one only a warning was added; the time itself is still taken from the first day. Six medium and five small problems were found as well. All but one were fixed, most of them with a test, and the fixes were not reviewed again. The one left: an event on 29 February that repeats every year comes on the 28th in other years, also if it is read from a file
 

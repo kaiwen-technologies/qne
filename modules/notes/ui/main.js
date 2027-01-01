@@ -1,4 +1,4 @@
-import { differences } from "./differences.js";
+import { compared } from "./compared.js";
 import { boxesIn } from "./format.js";
 import { drawPage } from "./page.js";
 import { ask, askText, confirmed, el, lengthen, problem } from "./parts.js";
@@ -24,12 +24,11 @@ import {
   nextBox,
   placeOf,
   putAway,
-  readTags,
   relink,
   versionKey,
   withoutFolder,
 } from "./store.js";
-import { fold } from "./text.js";
+import { fold, readTags } from "./text.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./store.js").Note} Note */
@@ -738,7 +737,7 @@ async function compare(id, written) {
     return;
   }
   const texts = { title: sayWhen(written), cancel: t().cancel, confirm: t().bringBack };
-  const answer = confirmed(texts, compared(version, open));
+  const answer = confirmed(texts, compared(words(open), words(version), t()));
   document.querySelector("dialog :is(ins, del)")?.scrollIntoView({ block: "nearest" });
   if (!(await answer) || open?.id !== id) return;
   keepVersion(false);
@@ -748,44 +747,8 @@ async function compare(id, written) {
   focusText();
 }
 
-/** The older version, with what would go away and what would come back.
- * @param {Version} version
- * @param {Version} now */
-function compared(version, now) {
-  const texts = t();
-  const fields = (/** @type {Version} */ one) => [
-    one.title,
-    one.text,
-    one.tags.map((tag) => `#${tag}`).join(" "),
-  ];
-  const before = fields(now);
-  const after = fields(version);
-  const same = after.every((field, index) => field === before[index]);
-  /** @type {import("./differences.js").Piece[]} */
-  const pieces = [];
-  for (const [index, field] of after.entries()) {
-    const present = before[index] ?? "";
-    // Tags are only worth a line if they would change.
-    if (!(field || present) || (index === 2 && field === present)) continue;
-    if (pieces.length) pieces.push(["both", "\n\n"]);
-    pieces.push(...differences(present, field));
-  }
-  const names = /** @type {const} */ ({ both: "span", before: "del", after: "ins" });
-  const shown = el("p", {}, ...pieces.map(([side, piece]) => el(names[side], {}, piece)));
-  const marks = el("input", {
-    type: "checkbox",
-    checked: true,
-    onchange: () => shown.classList.toggle("plain", !marks.checked),
-  });
-  return el(
-    "div",
-    { className: "compared" },
-    same
-      ? el("p", { className: "muted" }, texts.noDifference)
-      : el("label", { className: "row" }, marks, texts.showDifferences),
-    shown,
-  );
-}
+/** @param {Version} one */
+const words = (one) => [one.title, one.text, one.tags.map((tag) => `#${tag}`).join(" ")];
 
 /** @param {number} at */
 const sayWhen = (at) =>

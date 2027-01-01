@@ -387,7 +387,8 @@ async function read(file) {
         remind: old?.remind ?? null,
         created: old?.created ?? Date.now(),
       };
-      size += JSON.stringify(event).length + 100;
+      // Written as a text in a text, where a new line or a quotation mark takes more room.
+      size += JSON.stringify(JSON.stringify(event)).length + 100;
       if (size > AT_ONCE && at > first) break;
       some[EVENT + event.id] = event;
     }
