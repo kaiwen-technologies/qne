@@ -8,7 +8,7 @@ Last updated: 2027-01-01.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 64 | 65. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 65 | 66. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-06-times`, Windows 11, 2027-01-01, no CI at the time of writing: the 15 tests of `qne-dictation` and Clippy for it passed. The other tests in Rust were not run here. With real speech nothing was measured. Another AI agent found that "saat on on bir gibi" and "bu saat on beş yirmi lira" became times. Now a time without an ending is written only before a sign or a few known words. That was not reviewed again.
 
 `feat/wp-07-long-lists`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 109 tests of the modules and `personal` passed; `personal` does not try long lists. Goals with 3,000 steps was measured and looked at in a browser, at 1211 px only.
 
