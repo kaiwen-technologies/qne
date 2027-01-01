@@ -24,8 +24,10 @@ export function el(tag, properties = {}, ...children) {
 /** Asks with anything in the dialog.
  * @param {{ title: string, cancel: string, confirm: string }} texts
  * @param {HTMLElement} content Described by it, if it has an id.
+ * @param {() => Promise<boolean>} [attempt] Done when the user confirms. The dialog stays open until
+ *   it succeeds.
  * @returns {Promise<boolean>} Whether the user confirmed. */
-export function confirmed({ title, cancel, confirm }, content) {
+export function confirmed({ title, cancel, confirm }, content, attempt) {
   return new Promise((resolve) => {
     /** Not left to the `close` event, which can come late.
      * @param {boolean} agreed */
@@ -33,6 +35,16 @@ export function confirmed({ title, cancel, confirm }, content) {
       resolve(agreed);
       dialog.close();
       dialog.remove();
+    };
+    let busy = false;
+    const agree = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        if (!attempt || (await attempt())) end(true);
+      } finally {
+        busy = false;
+      }
     };
     const dialog = el(
       "dialog",
@@ -43,7 +55,7 @@ export function confirmed({ title, cancel, confirm }, content) {
         "div",
         { className: "row end" },
         el("button", { type: "button", onclick: () => end(false) }, cancel),
-        el("button", { type: "button", onclick: () => end(true) }, confirm),
+        el("button", { type: "button", onclick: agree }, confirm),
       ),
     );
     dialog.addEventListener("keydown", (event) => {
@@ -51,7 +63,7 @@ export function confirmed({ title, cancel, confirm }, content) {
       if (key !== "Enter" || isComposing || repeat) return;
       if (!(target instanceof HTMLInputElement) || target.type !== "text") return;
       event.preventDefault();
-      end(true);
+      agree();
     });
     dialog.addEventListener("close", () => {
       dialog.remove();
