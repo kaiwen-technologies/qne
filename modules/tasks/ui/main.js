@@ -164,9 +164,13 @@ function finish(id) {
   return change(() => {
     const task = tasks.get(id);
     if (!task || task.done) return;
-    const { task: after, done } = complete(task);
-    const free = [...waiting(tasks, history.values())].flatMap(([one, first]) =>
-      first.id === id ? [tasks.get(one)?.title ?? ""] : [],
+    const { task: after, done } = complete(task, undefined, waits.get(id));
+    const still = waiting(
+      new Map(tasks).set(id, after),
+      done ? [...history.values(), done] : history.values(),
+    );
+    const free = [...waits].flatMap(([one, first]) =>
+      first.id === id && !still.has(one) ? [tasks.get(one)?.title ?? ""] : [],
     );
     const message =
       done && after.date ? t().next(task.title, when(after)) : t().finished(task.title);
@@ -442,11 +446,15 @@ function fields(place, task) {
   );
   minutes.value = String(task?.minutes ?? "");
   const first = el("select", { className: "first" });
-  const choices = task ? canComeBefore(tasks, task.id) : [];
+  const choices = (task ? canComeBefore(tasks, task.id) : []).sort(
+    (a, b) =>
+      a.title.localeCompare(b.title, language) || (a.date ?? "").localeCompare(b.date ?? ""),
+  );
   first.replaceChildren(
     ...["", ...choices.map(({ id }) => id)].map((value) => el("option", { value })),
   );
-  first.value = choices.some(({ id }) => id === task?.after?.task) ? (task?.after?.task ?? "") : "";
+  const chosen = choices.find(({ id }) => id === task?.after?.task)?.id ?? "";
+  first.value = chosen;
   const ok = el("button", { type: "button", className: "primary", onclick: save });
   const cancel = el("button", { type: "button", className: "quiet", onclick: close });
   const suggestion = el("button", { type: "button", hidden: true, onclick: take });
@@ -506,12 +514,16 @@ function fields(place, task) {
       time: time.value,
       repeat: /** @type {never} */ (repeat.value),
       minutes: Number(minutes.value),
-      after: first.value,
+      // One that is not among the choices now can come back with "Undo".
+      after: first.value === chosen ? undefined : first.value,
     };
     const saved = await change(() => {
       // It may be done or deleted by now.
-      if (task && !canComeBefore(tasks, task.id).some(({ id }) => id === written.after))
-        written.after = "";
+      if (
+        written.after &&
+        !canComeBefore(tasks, task?.id ?? "").some(({ id }) => id === written.after)
+      )
+        written.after = undefined;
       const made = makeTask(written, task && tasks.get(task.id));
       latest = made.id;
       return { changes: { [TASK + made.id]: made }, message: "" };
@@ -567,8 +579,14 @@ function fields(place, task) {
     for (const option of minutes.options)
       option.textContent = option.value ? long(Number(option.value)) : texts.noLength;
     first.ariaLabel = texts.first;
-    for (const [index, option] of [...first.options].entries())
-      option.textContent = index ? texts.after(choices[index - 1]?.title ?? "") : texts.noFirst;
+    for (const [index, option] of [...first.options].entries()) {
+      const one = choices[index - 1];
+      const same = [choices[index - 2], choices[index]].some(
+        (other) => other?.title === one?.title,
+      );
+      const text = one ? texts.after(one.title) : texts.noFirst;
+      option.textContent = one?.date && same ? `${text}, ${when(one)}` : text;
+    }
     ok.textContent = texts[task ? "save" : "add"];
     cancel.textContent = texts.cancel;
     suggest();

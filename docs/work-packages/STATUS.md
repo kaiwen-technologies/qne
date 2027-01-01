@@ -66,7 +66,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
-`feat/wp-07-waiting-tasks`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 119 tests of the modules and `personal` passed; `personal` does not let a task wait. It was looked at in a browser at 320 and 1211 px.
+`feat/wp-07-waiting-tasks`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 122 tests of the modules and `personal` passed; `personal` does not let a task wait. It was looked at in a browser at 320, 850 and 1211 px, before the last changes. Another AI agent found that "Undo" while a task was being edited could lose for what it waits, that a repeating task done too early did not wait the next time, and that the list to choose from had no order. These and a smaller finding are fixed, and not reviewed again.
 
 `feat/wp-07-reading-view`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 115 tests of the modules and `personal` passed; `personal` does not try the formatted view. It was looked at in a browser at 320 and 1211 px, after the last changes only at 1211. Another AI agent found that a tick could change another box after an unusual end of a line, that some lines disappeared, and that lists, focus and the size of boxes were hard for some users. These are fixed, and not reviewed again. No screen reader was tried. In a browser, 50,000 characters with 6,237 boxes took 112 ms to show and 161 ms to tick.
 

@@ -122,6 +122,19 @@ test("a task waits until the one before it is done, each time anew if both repea
   expect(waits([])).toBeUndefined();
 });
 
+test("one that was done too early still waits for the next time of the other", () => {
+  const at = (day) => new Date(`2027-01-${day}T12:00`);
+  const wash = task({ date: "2027-01-04", repeat: "weekly" });
+  const iron = makeTask({ ...task({ date: "2027-01-05", repeat: "weekly" }), after: wash.id });
+  const early = complete(iron, at("03"), wash).task;
+  const first = complete(wash, at("04"));
+  const second = complete(first.task, at("11"));
+  const waits = (now, history) =>
+    waiting(new Map([now, early].map((one) => [one.id, one])), history).get(early.id);
+  expect(waits(first.task, [first.done])).toBe(first.task);
+  expect(waits(second.task, [second.done, first.done])).toBeUndefined();
+});
+
 test("tasks cannot wait for each other in a circle", () => {
   const one = (id, after, done = null) => [
     id,
@@ -132,6 +145,10 @@ test("tasks cannot wait for each other in a circle", () => {
   expect(ids("a")).toEqual(["d"]);
   expect(ids("b")).toEqual(["a", "d"]);
   expect(ids("d")).toEqual(["a", "b", "c"]);
+  // One that is done holds nothing together.
+  tasks.set(...one("b", "a", 5));
+  expect(ids("a")).toEqual(["c", "d"]);
+  tasks.set(...one("b", "a"));
   // A circle that is there all the same does not go on for ever.
   tasks.set(...one("a", "c"));
   expect(ids("a")).toEqual(["d"]);

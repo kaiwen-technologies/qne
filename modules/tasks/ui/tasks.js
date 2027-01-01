@@ -15,8 +15,8 @@ import { count, today, uncount, weekday } from "./days.js";
  * @property {number | null} done
  * @property {Step[]} [steps] Older tasks have none.
  * @property {number | null} [minutes] How long it will take, as the user thinks.
- * @property {{ task: string, since: number } | null} [after] The task that comes first. One that
- *   repeats is never done, so it counts when it was done after `since`.
+ * @property {{ task: string, since: number, past?: string } | null} [after] The task that comes first. One that
+ *   repeats is never done, so it counts when it was done after `since`, for a day after `past`.
  */
 /**
  * One time that a repeating task was done. It stays when the task goes on.
@@ -114,16 +114,22 @@ export function makeTask({ title, date, time, repeat, minutes, after }, before) 
  * What has to be stored when a task is done. One that repeats goes on, and this time is noted.
  * @param {Task} task
  * @param {Date} [now]
+ * @param {Task} [first] The one for which it still waits.
  * @returns {{ task: Task, done?: Done }}
  */
-export function complete(task, now = new Date()) {
+export function complete(task, now = new Date(), first = undefined) {
   const date = nextDate(task, today(now));
   if (!date || !task.date) return { task: { ...task, done: now.getTime() } };
   const done = { task: task.id, title: task.title, date: task.date, done: now.getTime() };
   // The next time all of it is to be done again.
   const steps = task.steps?.map((step) => ({ ...step, done: false }));
-  // And it waits again for the other one.
-  const after = task.after && { ...task.after, since: now.getTime() };
+  // And it waits again for the other one. If that was not done yet, its next time does not count,
+  // because it belongs to this one.
+  const after = task.after && {
+    task: task.after.task,
+    since: now.getTime(),
+    ...(first?.date && { past: first.date }),
+  };
   return { task: { ...task, date, ...(steps && { steps }), ...(after && { after }) }, done };
 }
 
@@ -131,14 +137,17 @@ export function complete(task, now = new Date()) {
  * @param {Map<string, Task>} tasks
  * @param {Iterable<Done>} history */
 export function waiting(tasks, history) {
-  /** @type {Map<string, number>} */
+  /** @type {Map<string, Done>} */
   const last = new Map();
-  for (const { task, done } of history) last.set(task, Math.max(done, last.get(task) ?? 0));
+  for (const one of history)
+    if (one.done > (last.get(one.task)?.done ?? 0)) last.set(one.task, one);
   /** @type {Map<string, Task>} */
   const all = new Map();
   for (const { id, done, after } of tasks.values()) {
     const first = after && tasks.get(after.task);
-    if (done || !first || first.done || (last.get(first.id) ?? 0) > after.since) continue;
+    if (done || !first || first.done) continue;
+    const was = last.get(first.id);
+    if (was && was.done > after.since && was.date > (after.past ?? "")) continue;
     all.set(id, first);
   }
   return all;
@@ -150,8 +159,8 @@ export function waiting(tasks, history) {
 export function canComeBefore(tasks, id) {
   /** @type {Map<string, string[]>} */
   const followers = new Map();
-  for (const { id, after } of tasks.values()) {
-    if (after) followers.set(after.task, [...(followers.get(after.task) ?? []), id]);
+  for (const { id, done, after } of tasks.values()) {
+    if (after && !done) followers.set(after.task, [...(followers.get(after.task) ?? []), id]);
   }
   const not = new Set([id]);
   for (const one of not) for (const next of followers.get(one) ?? []) not.add(next);

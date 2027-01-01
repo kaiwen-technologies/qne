@@ -184,6 +184,55 @@ test("a task waits for another one until that is done, also after undo", async (
   expect(wall()).not.toContain("After");
   press("Undo");
   await vi.waitFor(() => expect(wall()).toContain("After “Buy paint”"));
+
+  // One that is gone for a moment is not forgotten by the open fields.
+  press("Delete: Buy paint");
+  await vi.waitFor(() => expect(names()).toEqual(["b"]));
+  press("Edit: Paint the wall");
+  press("Undo");
+  await vi.waitFor(() => expect(names()).toContain("a"));
+  type("li .title", "Paint");
+  press("Save");
+  await vi.waitFor(() => expect(stored.get("task:b").title).toBe("Paint"));
+  await vi.waitFor(() => expect(wall()).toContain("After “Buy paint”"));
+});
+
+test("the tasks that can come first are in order, and those of one name have their day", async () => {
+  const plain = { time: null, repeat: null, day: null, done: null, created: 1 };
+  const one = (id, title, date, after) =>
+    stored.set(`task:${id}`, { ...plain, id, title, date, ...(after && { after }) });
+  one("a", "Shop", "2099-01-05");
+  one("b", "Shop", "2099-01-02");
+  one("c", "Cook", "2099-01-03");
+  one("d", "Eat", "2099-01-04", { task: "c", since: 0 });
+  one("e", "Wash up", "2099-01-04", { task: "c", since: 0 });
+  await import("../tasks/ui/main.js");
+  press("Edit: Cook");
+  expect([...document.querySelector("li .first").options].map((o) => o.textContent)).toEqual([
+    "Waits for no other task",
+    "After “Shop”, Jan 2, 2099",
+    "After “Shop”, Jan 5, 2099",
+  ]);
+  press("Cancel");
+  document.querySelector("[data-id=c] [type=checkbox]").click();
+  const said = document.querySelector(".said [role=status]");
+  await vi.waitFor(() => expect(said.textContent).toBe("Done: Cook. 2 tasks no longer wait."));
+});
+
+test("a task that was done too early is not said to be free", async () => {
+  const weekly = { time: null, repeat: "weekly", done: null, created: 1 };
+  stored.set("task:a", { ...weekly, id: "a", title: "Wash", date: "2099-01-04", day: 4 });
+  const after = { task: "a", since: 0 };
+  stored.set("task:b", { ...weekly, id: "b", title: "Iron", date: "2099-01-05", day: 5, after });
+  await import("../tasks/ui/main.js");
+  const said = () => document.querySelector(".said [role=status]").textContent;
+  const finish = async (id, words) => {
+    document.querySelector(`[data-id=${id}] [type=checkbox]`).click();
+    await vi.waitFor(() => expect(said()).toBe(words));
+  };
+  await finish("b", "Done: Iron. The next time is Jan 12, 2099.");
+  await finish("a", "Done: Wash. The next time is Jan 11, 2099.");
+  await finish("a", "Done: Wash. The next time is Jan 18, 2099. “Iron” no longer waits.");
 });
 
 test("a change that cannot be stored is not shown as done", async () => {
