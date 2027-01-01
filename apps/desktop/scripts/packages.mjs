@@ -854,6 +854,7 @@ const scenarios = {
     const FOCUS = "official.focus";
     const GOALS = "official.goals";
     const BOARD = "official.board";
+    const FITNESS = "official.fitness";
     /** Gives a field a picture that is hard to make small, as if the user had chosen it. */
     const choosePhoto = (field, then) => `
       const canvas = Object.assign(document.createElement("canvas"), { width: 2000, height: 1500 });
@@ -895,7 +896,7 @@ const scenarios = {
 
     await run(exe, port, env, async (shell) => {
       const { has, press, act, leave } = drive(shell, port);
-      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS, GOALS, BOARD])
+      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS, GOALS, BOARD, FITNESS])
         await act(`Install ${id}`, "status", "was installed");
       await press("Notes");
       const notes = await use(port, NOTES);
@@ -998,6 +999,21 @@ const scenarios = {
       await goals.shows("0 of 12, 0%");
       await goals.run(`type(".amount", "3"); button("Add progress: Kitap oku").click();`);
       await goals.shows("3 of 12, 25%");
+      await leave();
+
+      await press("Fitness");
+      const fitness = await use(port, FITNESS);
+      await fitness.shows("You have no programs yet.");
+      await fitness.run(`button("New program").click(); type(".title", "İtiş");
+        type(".name", "Göğüs presi"); type(".weight", "42.5"); button("Save").click();`);
+      await until("the program is there", () =>
+        fitness.run(`return Boolean(button("Start: İtiş"))`),
+      );
+      await fitness.run(`button("Start: İtiş").click()`);
+      await fitness.shows("0 of 3 sets done");
+      await fitness.run(`type(".reps", "8"); document.querySelector("[type=checkbox]").click();`);
+      await fitness.shows("1 of 3 sets done");
+      await sleep(1000); // It is written at most every 0.22 seconds.
       await leave();
 
       await press("Vision Board");
@@ -1103,6 +1119,13 @@ const scenarios = {
       await leave();
       await press("Goals");
       await (await use(port + 20, GOALS)).shows("3 of 12, 25%");
+      await leave();
+      await press("Fitness");
+      const fitness = await use(port + 20, FITNESS);
+      await fitness.shows("1 of 3 sets done");
+      await fitness.run(`button("Finish workout").click();
+        document.querySelector("dialog button:last-child").click();`);
+      await fitness.shows("Best set: 8 × 42.5 kg");
       await leave();
       await press("Vision Board");
       const board = await use(port + 20, BOARD);

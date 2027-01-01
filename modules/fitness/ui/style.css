@@ -1,0 +1,140 @@
+main {
+  display: grid;
+  gap: 1rem;
+  max-width: 56rem;
+  margin-inline: auto;
+  padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem;
+}
+
+h1 {
+  outline: none;
+  font-size: clamp(1.75rem, 1.35rem + 1.7vw, 2.5rem);
+}
+
+h2 {
+  font-size: 1.375rem;
+}
+
+h3 {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+section {
+  display: grid;
+  gap: 1rem;
+  padding-block: 1.5rem;
+  border-top: 1px solid var(--border);
+}
+
+[role="alert"]:empty,
+[role="status"]:empty {
+  margin-top: -1rem;
+}
+
+label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.fields {
+  align-items: end;
+}
+
+.fields label {
+  flex: 1 1 6rem;
+}
+
+.fields label.wide {
+  flex-basis: 100%;
+}
+
+.fields input {
+  width: 100%;
+}
+
+.programs .grow {
+  flex-basis: 14rem;
+}
+
+.exercise {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.set {
+  display: grid;
+  grid-template-columns: 1.5rem 1fr 1fr 2.75rem;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 26rem;
+}
+
+.set input {
+  width: 100%;
+  min-width: 0;
+}
+
+.set label {
+  place-items: center;
+  min-height: 2.75rem;
+}
+
+.set input[type="checkbox"] {
+  width: 1.5rem;
+  min-height: 1.5rem;
+}
+
+.add {
+  flex: 1 1 12rem;
+  min-width: 0;
+  max-width: 26rem;
+}
+
+.bars li {
+  display: grid;
+  grid-template-columns: 7rem 7.5rem 1fr;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+}
+
+.bar i {
+  display: block;
+  height: 0.5rem;
+  border-radius: 1px 4px 1px 4px;
+  background: var(--foreground);
+}
+
+:is(.programs, .draft, .exercises, .history) > li + li {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+@media (width < 30rem) {
+  .bars li {
+    grid-template-columns: 1fr auto;
+    padding-block: 0.25rem;
+  }
+
+  .bar {
+    grid-column: 1 / -1;
+  }
+}
+
+summary {
+  min-height: 2.75rem;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+summary .muted {
+  display: block;
+  font-weight: 400;
+}
+
+details > ul {
+  margin-block: 0.5rem;
+}

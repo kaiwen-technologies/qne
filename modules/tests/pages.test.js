@@ -2279,3 +2279,178 @@ test("photos of a note are kept with it, found, and deleted for good with it", a
   await vi.waitFor(() => expect(stored.size).toBe(0), { timeout: 3000 });
   vi.doUnmock("../shared/ui/photo.js");
 });
+
+test("a workout follows a program, goes on after closing, and becomes progress", async () => {
+  await import("../fitness/ui/main.js");
+  press("New program");
+  press("Save");
+  expect(alert()).toBe("Give the program a name.");
+  type(".title", "Push");
+  type(".name", "Bench");
+  type(".weight", "40");
+  press("Add exercise");
+  expect(document.activeElement).toBe(document.querySelector("li:nth-child(2) .name"));
+  type("li:nth-child(2) .name", "Dips");
+  type("li:nth-child(2) .sets", "1");
+  press("Move up: Dips");
+  press("Save");
+  await vi.waitFor(() => expect(first("program:")?.exercises).toHaveLength(2));
+  expect(first("program:").exercises.map(({ name }) => name)).toEqual(["Dips", "Bench"]);
+  expect(document.activeElement.ariaLabel).toBe("Edit: Push");
+
+  press("Start: Push");
+  await vi.waitFor(() => expect(stored.get("now")?.exercises).toHaveLength(2));
+  press("Finish workout");
+  expect(alert()).toContain("Tick at least one set");
+  const reps = '[aria-label="Bench, set 1"] .reps';
+  type(reps, "x");
+  document.querySelector('[aria-label="Bench, set 1"] [type=checkbox]').click();
+  expect(alert()).toContain("whole number of repetitions");
+  expect(document.activeElement).toBe(document.querySelector(reps));
+  type(reps, "8");
+  document
+    .querySelector(reps)
+    .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(document.activeElement).toBe(document.querySelector('[aria-label="Bench, set 2"] .reps'));
+  await vi.waitFor(() =>
+    expect(stored.get("now").exercises[1].sets[0]).toEqual({ reps: "8", weight: "40", done: true }),
+  );
+
+  // Closed and opened again.
+  vi.resetModules();
+  document.body.replaceChildren();
+  await import("../fitness/ui/main.js");
+  expect(document.body.textContent).toContain("1 of 4 sets done");
+  press("Add a set: Bench");
+  expect(document.querySelectorAll("[data-set]")).toHaveLength(5);
+  press("Finish workout");
+  expect(document.querySelector("dialog").textContent).toContain("4 sets are not ticked");
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(first("workout:")).toBeDefined(), { timeout: 3000 });
+  expect(stored.has("now")).toBe(false);
+  expect(first("workout:")).toMatchObject({
+    title: "Push",
+    exercises: [{ name: "Bench", sets: [{ reps: 8, weight: 40 }] }],
+  });
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Best set: 8 × 40 kg"));
+  expect(document.body.textContent).toContain("1 workout this week");
+
+  // The next one begins where this one ended.
+  press("Start: Push");
+  await vi.waitFor(() => expect(document.querySelector(reps)?.value).toBe("8"));
+  expect(document.body.textContent).toContain("Last time: 8\u00a0×\u00a040\u00a0kg");
+  press("Discard");
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(stored.has("now")).toBe(false));
+  buttons()
+    .find((b) => b.ariaLabel?.startsWith("Delete: Push,"))
+    .click();
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(first("workout:")).toBeUndefined());
+  expect(first("program:")).toBeDefined();
+});
+
+test("a workout that cannot be stored stays on the page", async () => {
+  await import("../fitness/ui/main.js");
+  refuse = "full";
+  press("Start without a program");
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  expect(document.querySelector(".add")).toBeNull();
+  refuse = undefined;
+  press("Start without a program");
+  await vi.waitFor(() => expect(document.querySelector(".add")).not.toBeNull());
+  type(".add", "Squat");
+  press("Add exercise");
+  type(".reps", "5");
+  await vi.waitFor(() => expect(stored.get("now").exercises[0]?.sets[0].reps).toBe("5"));
+  refuse = "failed";
+  document.querySelector("[type=checkbox]").click();
+  press("Finish workout");
+  await vi.waitFor(() => expect(alert()).not.toBe(""));
+  await new Promise((done) => setTimeout(done, 500));
+  expect(document.querySelector(".reps").value).toBe("5");
+  expect(alert()).not.toBe("");
+  refuse = undefined;
+  // Another language leaves what was typed.
+  say({ language: "tr", theme: "light" });
+  expect(document.querySelector(".reps").value).toBe("5");
+  press("Antrenmanı bitir");
+  await vi.waitFor(() => expect(first("workout:")).toBeDefined(), { timeout: 3000 });
+  expect(alert()).toBe("");
+});
+
+test("a workout that had no room is stored once there is some", async () => {
+  stored.set("workout:2026-12-01:a", {
+    id: "a",
+    program: null,
+    title: "Old",
+    date: "2026-12-01",
+    begun: 1,
+    ended: 2,
+    exercises: [{ name: "Squat", sets: [{ reps: 5, weight: null }] }],
+  });
+  await import("../fitness/ui/main.js");
+  press("Start without a program");
+  await vi.waitFor(() => expect(document.querySelector(".add")).not.toBeNull());
+  type(".add", "Squat");
+  press("Add exercise");
+  await vi.waitFor(() => expect(stored.get("now").exercises).toHaveLength(1));
+  refuse = "full";
+  type(".reps", "7");
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  type(".add", "Deadli");
+  refuse = undefined;
+  press("Delete: Old, Dec 1, 2026");
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(stored.get("now").exercises[0].sets[0].reps).toBe("7"), {
+    timeout: 3000,
+  });
+  expect(alert()).toBe("");
+  // Drawing again leaves the name that is being written.
+  expect(document.querySelector(".add").value).toBe("Deadli");
+});
+
+test("a program that is written while it is stored is not doubled or lost", async () => {
+  stored.set("workout:2026-12-01:a", {
+    id: "a",
+    program: null,
+    title: "Old",
+    date: "2026-12-01",
+    begun: 1,
+    ended: 2,
+    exercises: [{ name: "Squat", sets: [{ reps: 5, weight: null }] }],
+  });
+  await import("../fitness/ui/main.js");
+  const programs = () => [...stored].filter(([key]) => key.startsWith("program:"));
+  const isOffered = () => buttons().some((b) => b.ariaLabel?.startsWith("Do it again"));
+  expect(isOffered()).toBe(true);
+  press("New program");
+  expect(isOffered()).toBe(false);
+  type(".title", "One");
+  type(".name", "Squat");
+  press("Save");
+  type(".title", "Two");
+  press("Save");
+  await vi.waitFor(() => expect(first("program:")?.name).toBe("Two"));
+  expect(programs()).toHaveLength(1);
+  await vi.waitFor(() => expect(isOffered()).toBe(true));
+
+  press("New program");
+  type(".title", "Three");
+  type(".name", "Squat");
+  const { write } = qne.storage;
+  let go;
+  qne.storage.write = (changes) =>
+    new Promise((resolve) => {
+      go = () => resolve(write(changes));
+    });
+  press("Save");
+  await vi.waitFor(() => expect(go).toBeDefined());
+  press("Cancel");
+  press("New program");
+  type(".title", "Four");
+  go();
+  await vi.waitFor(() => expect(programs()).toHaveLength(2));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(document.querySelector(".title").value).toBe("Four");
+});
