@@ -8,7 +8,7 @@ Last updated: 2027-01-01.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 68 | 69. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 69 | 70. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-search-tasks`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 126 tests of the modules and `personal` passed; `personal` does not search in Tasks. It was looked at in a browser at 320 and 560 px. There, with 500 tasks and 3,000 finished ones, a key press in the search took 4 to 32 ms, before the last changes. Another AI agent found that a task kept on the page was counted as found, that the note about the last 100 was wrong while searching, and that a task disappeared when the step that was found got another name. These and smaller findings are fixed, and not reviewed again.
 
 `feat/wp-07-reading-journal`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 124 tests of the modules and `personal` passed; `personal` does not try the formatted view. Journal and Notes, which now share it, were looked at in a browser at 320 px, Journal also at 560 and 1211 px. Another AI agent found two small things, that a tick in a new entry did not mark its day and that the name of a box differed from its words. Both are fixed, and not reviewed again.
 

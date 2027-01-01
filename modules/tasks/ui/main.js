@@ -17,7 +17,7 @@ import {
   together,
   waiting,
 } from "./tasks.js";
-import { notice } from "./text.js";
+import { finder, notice } from "./text.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./tasks.js").Step} Step */
@@ -56,6 +56,8 @@ const t = () => TEXTS[language];
 
 const heading = el("h1");
 const adding = el("div", { className: "row fields" });
+const search = el("input", { type: "search", hidden: true, oninput: searchFor });
+const found = el("p", { role: "status", className: "muted" });
 const said = el("p", { role: "status", className: "grow" });
 const undo = el("button", { type: "button", hidden: true, onclick: takeBack });
 const alert = el("p", { role: "alert" });
@@ -63,7 +65,10 @@ const list = el("div");
 const further = lengthen(list, show, "li[data-id]");
 const doneTitle = el("summary");
 const doneList = el("ul");
-const done = el("details", {}, doneTitle, doneList);
+const notAll = el("p", { className: "muted" });
+const done = el("details", {}, doneTitle, doneList, notAll);
+/** Whether it was open before the search, which opens it. */
+let wasOpen = false;
 document.body.append(
   el(
     "main",
@@ -72,6 +77,7 @@ document.body.append(
     adding,
     alert,
     el("div", { className: "row said" }, said, undo),
+    el("div", { className: "search" }, search, found),
     list,
     el("div", { className: "row" }, further.button),
     done,
@@ -193,6 +199,7 @@ function changeSteps(id, make, { message = "", undoable = false } = {}) {
     const task = tasks.get(id);
     const steps = task && make(task.steps ?? []);
     if (!steps) return;
+    latest = id; // It may no longer fit to what is searched.
     const changes = { [TASK + id]: { ...task, steps } };
     return { changes, message, undoable, tell: false };
   });
@@ -533,6 +540,14 @@ function fields(place, task) {
     if (!saved) return;
     if (task) close();
     else {
+      // Goes on with all tasks, because this one may not fit to what was searched.
+      if (searched) {
+        const made = latest;
+        search.value = "";
+        searchFor();
+        latest = made;
+        show();
+      }
       // The next one may have been begun meanwhile.
       if (title.value === written.title) {
         for (const field of [title, date, time, repeat, minutes]) field.value = "";
@@ -713,6 +728,18 @@ function sum(some) {
   return el("span", { className: "muted" }, ` ${text}`);
 }
 
+let searched = "";
+function searchFor() {
+  const query = search.value.trim();
+  if (query === searched) return;
+  if (query && !searched) wasOpen = done.open;
+  if (Boolean(query) !== Boolean(searched)) done.open = query ? true : wasOpen;
+  searched = query;
+  latest = undefined; // It is no longer shown if it does not fit.
+  further.reset();
+  show();
+}
+
 function show() {
   if (failed) return;
   const refocus = focused();
@@ -723,13 +750,20 @@ function show() {
   // What is being written stays.
   const open = editing ? list.querySelector(".fields") : null;
   waits = waiting(tasks, history.values());
-  const groups = Object.entries(group(tasks.values(), day, waits));
+  const matches = finder(searched);
+  const fits = new Set(
+    [...tasks.values()].filter((task) =>
+      matches(task, () => [task.title, ...(task.steps ?? []).map((step) => step.title)]),
+    ),
+  );
+  const kept = [editing, latest]; // Never left out.
+  const some = [...tasks.values()].filter((task) => fits.has(task) || kept.includes(task.id));
+  const groups = Object.entries(group(some, day, waits));
   let left = further.limit();
   const all = groups.reduce((sum, [, some]) => sum + some.length, 0);
   further.button.textContent = texts.more;
   further.button.hidden = all <= left;
   const shown = groups.flatMap(([name, some]) => {
-    const kept = [editing, latest]; // Never left out.
     const part = some.filter((task) => left-- > 0 || kept.includes(task.id));
     return part.length ? [/** @type {const} */ ([name, part, some])] : [];
   });
@@ -751,12 +785,18 @@ function show() {
       ),
     ),
   );
-  if (!all) list.append(el("p", { className: "muted" }, texts.empty));
+  if (!all && !searched) list.append(el("p", { className: "muted" }, texts.empty));
   refocus?.();
 
-  const finished = [...[...tasks.values()].filter((task) => task.done), ...history.values()].sort(
-    (a, b) => Number(b.done) - Number(a.done),
-  );
+  const finished = [
+    ...[...fits].filter((task) => task.done),
+    ...[...history.values()].filter((one) => matches(one, () => [one.title])),
+  ].sort((a, b) => Number(b.done) - Number(a.done));
+  search.hidden = !searched && !tasks.size && !history.size;
+  search.ariaLabel = search.placeholder = texts.search;
+  const toDo = [...fits].filter((task) => !task.done).length;
+  found.textContent = searched ? texts.found(toDo, finished.length) : "";
+  notAll.textContent = finished.length > SHOWN ? texts.notAll(SHOWN, Boolean(searched)) : "";
   done.hidden = !finished.length;
   doneTitle.textContent = `${texts.done} (${finished.length})`;
   const date = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
