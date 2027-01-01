@@ -919,6 +919,12 @@ const scenarios = {
         /- \[x\] Yumurta$/,
       );
       await notes.shows("Saved");
+      await notes.run(choosePhoto(".editor [type=file]", ""));
+      await until("the photo is there", () =>
+        notes.run(`return document.querySelector(".photos img")?.naturalWidth >= 320`),
+      );
+      await notes.run(`type(".photos input", "Fiş")`);
+      await notes.shows("Saved");
       await leave();
 
       await press("Habits");
@@ -1052,6 +1058,10 @@ const scenarios = {
       );
       const text = () => notes.run(`return document.querySelector("#text").value`);
       assert.equal(await text(), "Süt ve ekmek\n- [x] Yumurta");
+      await until("the photo of the note is read again", () =>
+        notes.run(`const photo = document.querySelector(".photos img");
+          return photo?.naturalWidth >= 320 && photo.alt === "Fiş";`),
+      );
       // What was there before a big change can be brought back.
       const long = "Süt ve ekmek. ".repeat(30);
       await notes.run(`type("#text", ${JSON.stringify(long)}); type("#text", "Hiç");`);

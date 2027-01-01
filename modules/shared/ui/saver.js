@@ -19,6 +19,9 @@ export class Saver {
   /** What is deleted in the same write as a copy, by the key of the copy.
    * @type {Map<string, string[]>} */
   #replaced = new Map();
+  /** Copies that are given up if there is no room, so that what needs them can be stored.
+   * @type {Set<string>} */
+  #spare = new Set();
   #running = false;
   #hurry = () => {};
   /** Until everything is written. */
@@ -30,7 +33,8 @@ export class Saver {
   /**
    * @param {typeof qne.storage} storage
    * @param {(state: "saving" | "saved" | { error: unknown, key?: string }) => void} onState
-   * @param {(copy: string) => void} [onDropped] Told of a copy that is too long to be stored.
+   * @param {(copy: string) => void} [onDropped] Told of a copy that was given up: it is too long, or
+   *   spare and without room.
    */
   constructor(storage, onState, onDropped = () => {}) {
     this.#storage = storage;
@@ -49,8 +53,10 @@ export class Saver {
    * @param {string} key
    * @param {string} copy
    * @param {{}} value Of the copy.
-   * @param {string[]} [replaced] Deleted in the same write as the copy, which may need the room. */
-  copyFirst(key, copy, value, replaced = []) {
+   * @param {string[]} [replaced] Deleted in the same write as the copy, which may need the room.
+   * @param {boolean} [spare] Whether the copy is given up if there is no room. */
+  copyFirst(key, copy, value, replaced = [], spare = false) {
+    if (spare) this.#spare.add(copy);
     this.#needs.set(key, [...(this.#needs.get(key) ?? []), copy]);
     this.#replaced.set(copy, replaced);
     return this.save(copy, value);
@@ -116,6 +122,7 @@ export class Saver {
         );
         for (const [key] of some) {
           this.#replaced.delete(key);
+          this.#spare.delete(key);
           if (!this.#needs.get(key)?.some((copy) => this.#waiting.has(copy)))
             this.#needs.delete(key);
         }
@@ -128,9 +135,11 @@ export class Saver {
         for (const [key, value] of some) {
           // A copy that can never be stored must not hold up its value for ever.
           const isCopy = [...this.#needs.values()].some((copies) => copies.includes(key));
-          if (isCopy && /** @type {{ code?: string }} */ (error)?.code === "too-long") {
+          const { code } = /** @type {{ code?: string }} */ (error ?? {});
+          if (isCopy && (code === "too-long" || (code === "full" && this.#spare.has(key)))) {
             this.#waiting.delete(key);
             this.#replaced.delete(key);
+            this.#spare.delete(key);
             this.#onDropped(key);
             continue;
           }

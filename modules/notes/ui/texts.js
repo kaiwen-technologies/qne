@@ -75,6 +75,9 @@ export const TEXTS = {
     restored: "The note is back.",
     deleted: "Deleted for good.",
     cancel: "Cancel",
+    askPhoto: "Delete this photo?",
+    photoMeaning: "The photo is deleted for good. This cannot be undone.",
+    removePhoto: "Delete",
     askTitle: "Delete for good?",
     askOne: "This note cannot be brought back.",
     /** @param {number} count */
@@ -161,6 +164,9 @@ export const TEXTS = {
     restored: "Not geri geldi.",
     deleted: "Kalıcı olarak silindi.",
     cancel: "Vazgeç",
+    askPhoto: "Bu fotoğraf silinsin mi?",
+    photoMeaning: "Fotoğraf kalıcı olarak silinir. Bu işlem geri alınamaz.",
+    removePhoto: "Sil",
     askTitle: "Kalıcı olarak silinsin mi?",
     askOne: "Bu not geri getirilemez.",
     /** @param {number} count */
