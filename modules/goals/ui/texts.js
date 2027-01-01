@@ -50,6 +50,7 @@ export const TEXTS = {
     /** @param {number} number */
     steps: (number) => `What was added (${number})`,
     takeBack: "Remove",
+    more: "Show more",
     /** @param {string} title */
     reached: (title) => `Reached: ${title}`,
     /** @param {string} title */
@@ -113,6 +114,7 @@ export const TEXTS = {
     /** @param {number} number */
     steps: (number) => `Eklenenler (${number})`,
     takeBack: "Çıkar",
+    more: "Daha fazla göster",
     /** @param {string} title */
     reached: (title) => `Hedefe ulaşıldı: ${title}`,
     /** @param {string} title */

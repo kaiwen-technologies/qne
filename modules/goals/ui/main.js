@@ -10,7 +10,7 @@ import {
   percent,
   STEP,
 } from "./goals.js";
-import { ask, el, problem, turns } from "./parts.js";
+import { ask, el, PART, problem, turns } from "./parts.js";
 import { readNumber } from "./text.js";
 import { TEXTS } from "./texts.js";
 
@@ -24,8 +24,10 @@ const stored = new Map();
 /** What is written beside a goal and not added yet, by its id.
  * @type {Map<string, string>} */
 const amounts = new Map();
-/** @type {Set<string>} The goals of which the steps are shown. */
-const unfolded = new Set();
+/** @type {Map<string, number>} The goals of which the steps are shown, and how many of them. */
+const unfolded = new Map();
+/** @type {Map<string, [string, Step][]>} The steps of each goal, until something changes. */
+const sorted = new Map();
 /** @type {string | undefined} The goal that is being edited. */
 let editing;
 let day = today();
@@ -55,11 +57,16 @@ const goal = (id) => /** @type {Goal | undefined} */ (stored.get(GOAL + id));
 /** The last one first.
  * @param {string} id
  * @returns {[string, Step][]} */
-const steps = (id) =>
-  [...stored]
-    .filter(([key]) => key.startsWith(`${STEP}${id}:`))
-    .map(([key, value]) => /** @type {[string, Step]} */ ([key, value]))
-    .sort(([, a], [, b]) => b.at - a.at);
+function steps(id) {
+  const all =
+    sorted.get(id) ??
+    [...stored]
+      .filter(([key]) => key.startsWith(`${STEP}${id}:`))
+      .map(([key, value]) => /** @type {[string, Step]} */ ([key, value]))
+      .sort(([, a], [, b]) => b.at - a.at);
+  sorted.set(id, all);
+  return all;
+}
 /** How far a goal is now.
  * @param {string} id */
 const reached = (id) =>
@@ -97,6 +104,7 @@ function change(make, message = () => "") {
       if (value === undefined) stored.delete(key);
       else stored.set(key, value);
     }
+    sorted.clear();
     said.textContent = message();
     show();
     return true;
@@ -329,6 +337,31 @@ function row(one) {
   const all = steps(one.id);
   const bar = el("i");
   bar.style.width = `${one.target === null ? 0 : percent(reached(one.id), one.target)}%`;
+  const taken = el("ul");
+  // Drawing all of them, also those that nobody looks at, makes every click slow.
+  const draw = () => {
+    const shown = unfolded.get(one.id) ?? 0;
+    taken.replaceChildren(
+      ...all.slice(0, shown).map(([key, step]) => {
+        const what = `${written(step.amount)}, ${dated(step.date)}`;
+        return el(
+          "li",
+          { className: "row" },
+          el("span", { className: "grow" }, what),
+          button(texts.takeBack, `${one.title}, ${what}`, () =>
+            change(() => ({ [key]: undefined })),
+          ),
+        );
+      }),
+    );
+    if (all.length <= shown) return;
+    const more = button(texts.more, one.title, () => {
+      unfolded.set(one.id, shown + PART);
+      show(); // The focus goes to the first new one, which is where the button was.
+    });
+    taken.append(el("li", {}, more));
+  };
+  if (unfolded.has(one.id)) draw();
   const amount = el("input", {
     type: "text",
     inputMode: "decimal",
@@ -355,25 +388,16 @@ function row(one) {
         "details",
         {
           open: unfolded.has(one.id),
-          ontoggle: (/** @type {{ currentTarget: HTMLDetailsElement }} */ { currentTarget }) =>
-            currentTarget.open ? unfolded.add(one.id) : unfolded.delete(one.id),
+          ontoggle: (/** @type {{ currentTarget: HTMLDetailsElement }} */ { currentTarget }) => {
+            if (!currentTarget.open) unfolded.delete(one.id);
+            else if (!unfolded.has(one.id)) {
+              unfolded.set(one.id, PART);
+              draw();
+            }
+          },
         },
         el("summary", {}, texts.steps(all.length)),
-        el(
-          "ul",
-          {},
-          ...all.map(([key, step]) => {
-            const what = `${written(step.amount)}, ${dated(step.date)}`;
-            return el(
-              "li",
-              { className: "row" },
-              el("span", { className: "grow" }, what),
-              button(texts.takeBack, `${one.title}, ${what}`, () =>
-                change(() => ({ [key]: undefined })),
-              ),
-            );
-          }),
-        ),
+        taken,
       ),
   ];
   return el(
