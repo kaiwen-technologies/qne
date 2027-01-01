@@ -49,8 +49,12 @@ export const TEXTS = {
     /** @param {number} open
      * @param {number} done */
     found: (open, done) => (open || done ? `Found: ${open} to do, ${done} done` : "Nothing found."),
-    /** @param {number} count */
-    notAll: (count) => `These are the last ${count}. The search finds all of them.`,
+    /** @param {number} count
+     * @param {boolean} searched */
+    notAll: (count, searched) =>
+      searched
+        ? `Only the last ${count} of them are shown.`
+        : `These are the last ${count}. The search looks at all of them.`,
     done: "Done",
     empty: "Nothing to do.",
     /** @param {string} title */
@@ -118,8 +122,12 @@ export const TEXTS = {
      * @param {number} done */
     found: (open, done) =>
       open || done ? `Bulunan: ${open} yapılacak, ${done} tamamlanan` : "Sonuç yok.",
-    /** @param {number} count */
-    notAll: (count) => `Bunlar son ${count} görev. Arama hepsinin içinde bulur.`,
+    /** @param {number} count
+     * @param {boolean} searched */
+    notAll: (count, searched) =>
+      searched
+        ? `Bulunanların yalnızca son ${count} tanesi gösteriliyor.`
+        : `Bunlar son ${count} kayıt. Arama hepsine bakar.`,
     done: "Tamamlanan",
     empty: "Yapılacak bir şey yok.",
     /** @param {string} title */

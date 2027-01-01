@@ -199,6 +199,7 @@ function changeSteps(id, make, { message = "", undoable = false } = {}) {
     const task = tasks.get(id);
     const steps = task && make(task.steps ?? []);
     if (!steps) return;
+    latest = id; // It may no longer fit to what is searched.
     const changes = { [TASK + id]: { ...task, steps } };
     return { changes, message, undoable, tell: false };
   });
@@ -539,7 +540,7 @@ function fields(place, task) {
     if (!saved) return;
     if (task) close();
     else {
-      // It would not be seen if it does not fit to what is searched.
+      // Goes on with all tasks, because this one may not fit to what was searched.
       if (searched) {
         const made = latest;
         search.value = "";
@@ -730,6 +731,7 @@ function sum(some) {
 let searched = "";
 function searchFor() {
   const query = search.value.trim();
+  if (query === searched) return;
   if (query && !searched) wasOpen = done.open;
   if (Boolean(query) !== Boolean(searched)) done.open = query ? true : wasOpen;
   searched = query;
@@ -749,12 +751,13 @@ function show() {
   const open = editing ? list.querySelector(".fields") : null;
   waits = waiting(tasks, history.values());
   const matches = finder(searched);
-  const kept = [editing, latest]; // Never left out.
-  const some = [...tasks.values()].filter(
-    (task) =>
-      kept.includes(task.id) ||
+  const fits = new Set(
+    [...tasks.values()].filter((task) =>
       matches(task, () => [task.title, ...(task.steps ?? []).map((step) => step.title)]),
+    ),
   );
+  const kept = [editing, latest]; // Never left out.
+  const some = [...tasks.values()].filter((task) => fits.has(task) || kept.includes(task.id));
   const groups = Object.entries(group(some, day, waits));
   let left = further.limit();
   const all = groups.reduce((sum, [, some]) => sum + some.length, 0);
@@ -786,13 +789,14 @@ function show() {
   refocus?.();
 
   const finished = [
-    ...some.filter((task) => task.done),
+    ...[...fits].filter((task) => task.done),
     ...[...history.values()].filter((one) => matches(one, () => [one.title])),
   ].sort((a, b) => Number(b.done) - Number(a.done));
   search.hidden = !searched && !tasks.size && !history.size;
   search.ariaLabel = search.placeholder = texts.search;
-  found.textContent = searched ? texts.found(all, finished.length) : "";
-  notAll.textContent = finished.length > SHOWN ? texts.notAll(SHOWN) : "";
+  const toDo = [...fits].filter((task) => !task.done).length;
+  found.textContent = searched ? texts.found(toDo, finished.length) : "";
+  notAll.textContent = finished.length > SHOWN ? texts.notAll(SHOWN, Boolean(searched)) : "";
   done.hidden = !finished.length;
   doneTitle.textContent = `${texts.done} (${finished.length})`;
   const date = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });

@@ -1716,6 +1716,8 @@ test("tasks are found by their titles and steps, also those that are done", asyn
   type("[type=search]", "cay");
   expect(names()).toEqual(["a"]);
   expect(found()).toBe("Found: 1 to do, 0 done");
+  type("[type=search]", "run");
+  expect(found()).toBe("Found: 0 to do, 100 done");
   type("[type=search]", "tea");
   expect(names()).toEqual([]);
   expect(details.open).toBe(true);
@@ -1729,6 +1731,7 @@ test("tasks are found by their titles and steps, also those that are done", asyn
   type("li .title", "Write");
   type("[type=search]", "shop");
   expect(names().toSorted()).toEqual(["a", "b"]);
+  expect(found()).toBe("Found: 1 to do, 0 done");
   expect(document.querySelector("li .title").value).toBe("Write");
   press("Save");
   await vi.waitFor(() => expect(stored.get("task:b").title).toBe("Write"));
@@ -1740,4 +1743,39 @@ test("tasks are found by their titles and steps, also those that are done", asyn
   expect(document.querySelector("[type=search]").value).toBe("");
   expect(found()).toBe("");
   expect(details.open).toBe(false);
+});
+
+test("what was found can be done, brought back and changed", async () => {
+  const plain = { date: null, time: null, repeat: null, day: null, done: null, created: 1 };
+  stored.set("task:a", {
+    ...plain,
+    id: "a",
+    title: "Shop",
+    steps: [{ title: "Milk", done: false }],
+  });
+  stored.set("task:b", { ...plain, id: "b", title: "Call" });
+  for (let n = 0; n < 120; n++) {
+    stored.set(`done:x:${n}`, { task: "x", title: "Run", date: "2027-01-01", done: n + 1 });
+  }
+  await import("../tasks/ui/main.js");
+  const names = () => [...document.querySelectorAll("li[data-id]")].map((one) => one.dataset.id);
+  const found = () => document.querySelector(".search [role=status]").textContent;
+  type("[type=search]", "run");
+  expect(document.querySelector("main > details").textContent).toContain("Only the last 100");
+  type("[type=search]", "milk");
+  document.querySelector("[data-id=a] label input").click();
+  await vi.waitFor(() => expect(found()).toBe("Found: 0 to do, 1 done"));
+  press("Undo");
+  await vi.waitFor(() => expect(found()).toBe("Found: 1 to do, 0 done"));
+  // It stays although it no longer fits, until something else is searched.
+  document.querySelector("[data-id=a] summary").click();
+  press("Edit: Milk");
+  type("dialog input", "Bread");
+  press("Save");
+  await vi.waitFor(() => expect(found()).toBe("Nothing found."));
+  expect(names()).toEqual(["a"]);
+  type("[type=search]", "milk ");
+  expect(names()).toEqual(["a"]);
+  type("[type=search]", "call");
+  expect(names()).toEqual(["b"]);
 });
