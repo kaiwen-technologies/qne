@@ -62,23 +62,25 @@ page.append(columns);
 document.body.append(page);
 
 /** Stores first, and shows it afterwards: what is on the page is what is kept.
- * @param {() => Record<string, unknown>} make Looks at the state when it is its turn.
+ * @param {() => Record<string, unknown>[]} make Looks at the state when it is its turn. One call
+ *   after the other.
  * @param {HTMLElement} [place] Where a problem is shown. */
 function change(make, place = alert) {
   return inTurn(async () => {
     alert.textContent = place.textContent = "";
-    const changes = make();
-    try {
-      if (Object.keys(changes).length) await qne.storage.write(changes);
-    } catch (error) {
-      place.textContent = problem(error, language);
-      return false;
-    }
-    for (const [key, value] of Object.entries(changes)) {
-      if (!key.startsWith(PROMPT)) continue;
-      const id = key.slice(PROMPT.length);
-      if (value) prompts.set(id, /** @type {Prompt} */ (value));
-      else prompts.delete(id);
+    for (const changes of make()) {
+      try {
+        await qne.storage.write(changes);
+      } catch (error) {
+        place.textContent = problem(error, language);
+        return false;
+      }
+      for (const [key, value] of Object.entries(changes)) {
+        if (!key.startsWith(PROMPT)) continue;
+        const id = key.slice(PROMPT.length);
+        if (value) prompts.set(id, /** @type {Prompt} */ (value));
+        else prompts.delete(id);
+      }
     }
     return true;
   });
@@ -97,8 +99,16 @@ const button = (text, of, act) =>
 /** @param {string | undefined} id */
 function choose(id) {
   open = id;
+  showTags();
   showList();
   showDetail();
+}
+
+/** Shows a prompt and begins there. The button that was pressed is drawn again and gone.
+ * @param {string} id */
+function begin(id) {
+  choose(id);
+  detail.querySelector("h2")?.focus();
 }
 
 /** Writes a new prompt, which can begin as a copy, or changes one.
@@ -148,7 +158,7 @@ async function edit(one, from = one) {
   for (;;) {
     const answer = confirmed({ title: one ? editTitle : add, cancel, confirm }, content, attempt);
     title.focus();
-    if (await answer) return choose(id);
+    if (await answer) return begin(id);
     if (all() === before) break;
     // A long text should not be gone with one key.
     const { throwTitle, throwMeaning, keepWriting, throwAway } = t();
@@ -164,10 +174,10 @@ async function remove({ id, title }) {
   const texts = { title: removeTitle, meaning: removeMeaning(title), cancel, confirm };
   if (!(await ask(texts))) return;
   const done = await change(() => {
-    const versions = prompts.get(id)?.versions ?? [];
-    return Object.fromEntries(
-      [PROMPT + id, ...versions.map((at) => versionKey(id, at))].map((key) => [key, undefined]),
-    );
+    const { versions = [], changed = 0 } = prompts.get(id) ?? {};
+    // The last one is there if a change could be stored only in part.
+    const old = [...versions, changed].map((at) => versionKey(id, at));
+    return [Object.fromEntries([PROMPT + id, ...old].map((key) => [key, undefined]))];
   });
   if (!done) return;
   filled.delete(id);
@@ -197,7 +207,7 @@ async function lookAt(id, at) {
     const answer = confirmed({ title: sayWhen(at), cancel, confirm }, content);
     content.querySelector("ins, del")?.scrollIntoView({ block: "nearest" });
     if (!(await answer)) return;
-    if (await change(() => written(prompts.get(id), version, id))) choose(id);
+    if (await change(() => written(prompts.get(id), version, id))) begin(id);
   } finally {
     looking = false;
   }
@@ -249,10 +259,7 @@ function showList() {
           {
             type: "button",
             "aria-current": id === open ? "true" : undefined,
-            onclick: () => {
-              choose(id);
-              detail.querySelector("h2")?.focus();
-            },
+            onclick: () => begin(id),
           },
           el("span", {}, title),
           tags.length > 0 && el("span", { className: "tags" }, tags.join(", ")),

@@ -40,8 +40,10 @@ beforeEach(() => {
       remove: async (key) => change(key, undefined),
       write: async (changes) => {
         await undefined;
-        const { length } = JSON.stringify(Object.entries(changes));
-        if (length > 60_000) throw Object.assign(new Error(), { code: "too-long" });
+        // As `module_host.js` has it: each value is a text, and all of them are in another one.
+        const all = Object.entries(changes).map(([key, value]) => [key, JSON.stringify(value)]);
+        if (JSON.stringify(all).length > 65_000)
+          throw Object.assign(new Error(), { code: "too-long" });
         for (const [key, value] of Object.entries(changes)) change(key, value);
       },
       async *entries(prefix = "") {
@@ -2649,6 +2651,9 @@ test("a file of another calendar is read after a question, and again without dou
   const lines = ["BEGIN:VCALENDAR"];
   for (let n = 0; n < 300; n++)
     lines.push("BEGIN:VEVENT", `UID:${n} ğ`, "DTSTART:20300101T100000", `SUMMARY:E${n}`);
+  // Many new lines in each text take more room than they seem to.
+  for (let at = lines.length - 1; at > 0; at -= 4)
+    lines.splice(at, 0, `DESCRIPTION:a${"\\n".repeat(1500)}b`);
   const text = lines.flatMap((l) => (l.startsWith("SUMMARY") ? [l, "END:VEVENT"] : [l])).join("\n");
   const choose = (content, size = 1) => {
     const files = document.querySelector("[type=file]");
@@ -2741,6 +2746,9 @@ test("a prompt is written, filled in, changed, brought back and deleted", async 
   type(".detail .fields textarea", "Ada");
   expect(ready()).toBe("Write to Ada about {{topic}}.");
   expect(document.querySelector(".detail [role=status]").textContent).toContain("1 field is");
+  const options = () => [...document.querySelectorAll(".by-tag option")].map((o) => o.textContent);
+  expect(options()).toEqual(["All tags", "Şirket", "work"]);
+  expect(document.activeElement.textContent).toBe("Mail");
   press("Select all");
   const area = document.querySelector(".ready textarea");
   expect([area.selectionStart, area.selectionEnd]).toEqual([0, area.value.length]);
@@ -2756,6 +2764,7 @@ test("a prompt is written, filled in, changed, brought back and deleted", async 
   await vi.waitFor(() => expect(document.querySelector("dialog ins")).not.toBeNull());
   agree();
   await vi.waitFor(() => expect(ready()).toBe("Write to Ada about {{topic}}."));
+  expect(document.activeElement.textContent).toBe("Mail");
   expect(stored.size).toBe(3);
 
   // A copy is a prompt of its own.
@@ -2792,4 +2801,19 @@ test("a prompt that could not be stored stays in the dialog", async () => {
   await new Promise((done) => setTimeout(done));
   agree();
   await vi.waitFor(() => expect(first("prompt:")).toMatchObject({ title: "A", text: "B" }));
+});
+
+test("the longest prompt can be changed, whatever is in it", async () => {
+  const text = '"'.repeat(15_000);
+  const one = { id: "a", title: "A", text, tags: [], created: 1, changed: 1, versions: [] };
+  stored.set("prompt:a", one);
+  await import("../prompts/ui/main.js");
+  document.querySelector(".prompts button").click();
+  press("Edit: A");
+  const field = document.querySelector("dialog textarea");
+  expect(field.maxLength).toBe(text.length);
+  field.value = `x${text.slice(1)}`;
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(stored.get("prompt:a").text[0]).toBe("x"));
+  expect(stored.get("old:a:1").text).toBe(text);
 });
