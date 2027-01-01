@@ -1,10 +1,10 @@
 import { differences } from "./differences.js";
-import { blocksOf, wordsOf } from "./format.js";
+import { boxesIn } from "./format.js";
+import { drawPage } from "./page.js";
 import { ask, askText, confirmed, el, lengthen, problem } from "./parts.js";
 import { Saver } from "./saver.js";
 import {
   addBox,
-  boxesIn,
   canBeLinked,
   FOLDER,
   find,
@@ -532,84 +532,18 @@ function showPage() {
   drawnNote = open?.id;
   const active = page.contains(document.activeElement) ? document.activeElement : null;
   const index = active?.getAttribute("data-index");
-  page.replaceChildren(...(reading ? drawAll(blocksOf(text.value)) : []));
+  page.replaceChildren(...(reading ? drawPage(text.value, { locked: trash, link: drawLink }) : []));
   page.scrollTop = top;
   /** @type {HTMLElement | null | undefined} */
   const again = index ? page.querySelector(`[data-index="${index}"]`) : undefined;
   again?.focus({ preventScroll: true });
 }
 
-/** @typedef {import("./format.js").Block} Block */
-
-/** @param {Block[]} blocks */
-function drawAll(blocks) {
-  /** @type {HTMLElement[]} */
-  const all = [];
-  /** @type {{ depth: number, list: HTMLElement }[]} The lists that are open, the innermost last. */
-  let lists = [];
-  for (const block of blocks) {
-    if (block.kind !== "item") {
-      lists = [];
-      all.push(drawBlock(block));
-      continue;
-    }
-    while (lists.length > 1 && block.depth < (lists.at(-1)?.depth ?? 0)) lists.pop();
-    let last = lists.at(-1);
-    if (!last || block.depth > last.depth) {
-      const list = el("ul");
-      if (last) last.list.lastElementChild?.append(list);
-      else all.push(list);
-      last = { depth: block.depth, list };
-      lists.push(last);
-    }
-    last.list.append(el("li", {}, drawItem(block)));
-  }
-  return all;
-}
-
-/** @param {Extract<Block, { kind: "item" }>} item */
-function drawItem({ box, number, parts }) {
-  const words = el("div", {}, ...parts.map(drawPart));
-  if (!box) {
-    const mark =
-      number === undefined
-        ? el("span", { className: "mark", "aria-hidden": "true" }, "•")
-        : el("span", { className: "mark" }, `${number}.`);
-    return el("div", { className: "item" }, mark, words);
-  }
-  const field = el("input", {
-    type: "checkbox",
-    "data-index": box.index,
-    checked: box.done,
-    disabled: trash,
-    ariaLabel: wordsOf(parts),
-  });
-  // A click on a link in it is no click on the box.
-  return words.querySelector("button")
-    ? el("div", { className: "item box" }, el("label", {}, field), words)
-    : el("label", { className: "item box" }, field, words);
-}
-
-/** @param {Exclude<Block, { kind: "item" }>} block */
-function drawBlock(block) {
-  if (block.kind === "line") return el("hr");
-  if (block.kind === "code") return el("pre", { tabIndex: 0 }, block.text);
-  const parts = block.parts.map(drawPart);
-  if (block.kind === "heading") {
-    return el(/** @type {const} */ (["h2", "h3", "h4"])[block.level - 1] ?? "h4", {}, ...parts);
-  }
-  return el(block.kind === "quote" ? "blockquote" : "p", {}, ...parts);
-}
-
-/** @param {import("./format.js").Part} part
- * @returns {Node} */
-function drawPart(part) {
-  if (part.kind === "plain") return document.createTextNode(part.text);
-  if (part.kind === "code") return el("code", {}, part.text);
-  if ("parts" in part) return el(part.kind, {}, ...part.parts.map(drawPart));
-  if (trash) return document.createTextNode(part.text);
-  const onclick = () => follow(part.text.trim());
-  return el("button", { type: "button", className: "inline", onclick }, part.text.trim());
+/** @param {string} name */
+function drawLink(name) {
+  const words = name.trim();
+  if (trash) return words;
+  return el("button", { type: "button", className: "inline", onclick: () => follow(words) }, words);
 }
 
 /** Opens the note of that name, or begins it.

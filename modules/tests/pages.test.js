@@ -945,7 +945,7 @@ test("a note is shown as its signs mean it, and can be ticked and followed there
   press("Show formatted");
   const page = document.querySelector(".page");
   expect(document.querySelector("#text").hidden).toBe(true);
-  expect(page.querySelector("h2").textContent).toBe("Plan");
+  expect(page.querySelector("h2.title1").textContent).toBe("Plan");
   expect(page.querySelector("strong").textContent).toBe("Milk");
   expect(page.querySelector("b")).toBeNull();
   expect(page.querySelector("ul ul").textContent).toBe("Bread");
@@ -1648,4 +1648,26 @@ test("links are not moved to another note, and what does not fit is said", async
     expect(stored.get(`note:n${i}`).text).toMatch(/^\[\[A much longer title\]\] x/);
   expect(stored.get("note:long").text).toBe(many);
   expect(offered().textContent).toContain("1 note links");
+});
+
+test("the entries of a day are shown as their signs mean them, and can be ticked there", async () => {
+  const text = "# Trip\n- [ ] Pack [[bag]]\n- [ ] Lock";
+  const entry = { id: "a", date: today(), time: "09:00", text, mood: null, created: 1, changed: 1 };
+  stored.set(`entry:${today()}:a`, entry);
+  await import("../journal/ui/main.js");
+  press("Show formatted");
+  expect(document.querySelector(".entry textarea")).toBeNull();
+  expect(document.querySelector(".entry h3").textContent).toBe("Trip");
+  expect(document.querySelector(".page").textContent).toContain("Pack [[bag]]");
+  for (const box of document.querySelectorAll(".page input")) box.click();
+  await vi.waitFor(() => expect(first("entry:").text).toBe(text.replaceAll("[ ]", "[x]")));
+  press("Edit the text");
+  expect(document.querySelector(".entry textarea").value).toBe(text.replaceAll("[ ]", "[x]"));
+  press("Show formatted");
+  // A new one is written first.
+  press("New entry");
+  expect(document.activeElement.tagName).toBe("TEXTAREA");
+  document.activeElement.value = "x";
+  document.activeElement.dispatchEvent(new Event("input", { bubbles: true }));
+  await vi.waitFor(() => expect(stored.size).toBe(2));
 });

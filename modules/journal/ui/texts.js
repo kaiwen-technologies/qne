@@ -5,6 +5,8 @@ export const TEXTS = {
     earlier: "Month before",
     later: "Month after",
     write: "New entry",
+    reading: "Show formatted",
+    writing: "Edit the text",
     search: "Search the journal",
     /** @param {number} count */
     found: (count) => (count === 1 ? "1 entry" : `${count} entries`),
@@ -38,6 +40,8 @@ export const TEXTS = {
     earlier: "Önceki ay",
     later: "Sonraki ay",
     write: "Yeni kayıt",
+    reading: "Biçimli göster",
+    writing: "Metni düzenle",
     search: "Günlükte ara",
     /** @param {number} count */
     found: (count) => `${count} kayıt`,

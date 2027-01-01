@@ -1,7 +1,5 @@
 // What the signs in a text mean: `# Title`, `- item`, `**important**` and so on.
 
-import { boxesIn } from "./store.js";
-
 /** @typedef {{ kind: "plain" | "code" | "link", text: string }
  *   | { kind: "strong" | "em" | "s", parts: Part[] }} Part
  * @typedef {{ kind: "heading", level: 1 | 2 | 3, parts: Part[] }
@@ -10,6 +8,27 @@ import { boxesIn } from "./store.js";
  *   | { kind: "text" | "quote", parts: Part[] }
  *   | { kind: "code", text: string }
  *   | { kind: "line" }} Block `index` is the place among all boxes of the text. */
+
+/** The lines of a list to tick, `- [ ] Milk` or `- [x] Milk`. `at` is where the mark is.
+ * @param {string} text
+ * @returns {{ at: number, done: boolean, title: string }[]} */
+export function boxesIn(text) {
+  const lines = text.matchAll(/^([ \t]*[-*] \[)([ xX])\][ \t]+(\S.*)$/gm);
+  return [...lines].map(({ index, 1: before = "", 2: mark, 3: title = "" }) => ({
+    at: index + before.length,
+    done: mark !== " ",
+    title: title.trim(),
+  }));
+}
+
+/** The text after a box was ticked or not.
+ * @param {string} text
+ * @param {number} index
+ * @param {boolean} done */
+export function marked(text, index, done) {
+  const box = boxesIn(text)[index];
+  return box ? text.slice(0, box.at) + (done ? "x" : " ") + text.slice(box.at + 1) : text;
+}
 
 /** @param {string} text
  * @returns {Block[]} */

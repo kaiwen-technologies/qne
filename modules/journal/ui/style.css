@@ -78,6 +78,7 @@ td {
 
 .content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   align-content: start;
 }
@@ -87,8 +88,14 @@ section h3 {
   font-size: 1.125rem;
 }
 
+/* The buttons go below it before it gets narrow. */
+.row > .name {
+  flex-basis: 16rem;
+}
+
 .entry {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
   padding-block: 1.25rem;
   border-top: 1px solid var(--border);

@@ -172,18 +172,6 @@ export function find(notes, { query = "", trash = false, folder = "", folders } 
   return found.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.changed - a.changed);
 }
 
-/** The lines of a list to tick, `- [ ] Milk` or `- [x] Milk`. `at` is where the mark is.
- * @param {string} text
- * @returns {{ at: number, done: boolean, title: string }[]} */
-export function boxesIn(text) {
-  const lines = text.matchAll(/^([ \t]*[-*] \[)([ xX])\][ \t]+(\S.*)$/gm);
-  return [...lines].map(({ index, 1: before = "", 2: mark, 3: title = "" }) => ({
-    at: index + before.length,
-    done: mark !== " ",
-    title: title.trim(),
-  }));
-}
-
 const BOX = "- [ ] ";
 
 /** Where the line of the cursor begins.

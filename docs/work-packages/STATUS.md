@@ -8,7 +8,7 @@ Last updated: 2027-01-01.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 67 | 68. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 68 | 69. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-reading-journal`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 123 tests of the modules and `personal` passed; `personal` does not try the formatted view. Journal and Notes, which now share it, were looked at in a browser at 320 px, Journal also at 1211 px.
 
 `feat/wp-07-waiting-tasks`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 122 tests of the modules and `personal` passed; `personal` does not let a task wait. It was looked at in a browser at 320, 850 and 1211 px, before the last changes. Another AI agent found that "Undo" while a task was being edited could lose for what it waits, that a repeating task done too early did not wait the next time, and that the list to choose from had no order. These and a smaller finding are fixed, and not reviewed again.
 

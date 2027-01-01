@@ -1,7 +1,6 @@
 import { expect, test, vi } from "vitest";
 import {
   addBox,
-  boxesIn,
   canBeLinked,
   find,
   inOrder,
@@ -20,6 +19,7 @@ import {
   VERSIONS,
   withoutFolder,
 } from "../notes/ui/store.js";
+import { boxesIn } from "../shared/ui/format.js";
 import { Saver } from "../shared/ui/saver.js";
 
 const note = (fields) => ({ ...newNote(), ...fields });
