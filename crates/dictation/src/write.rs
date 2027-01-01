@@ -43,6 +43,17 @@ pub fn write_down(heard: &str, words: &Words, style: Style) -> String {
     // Up to here numbers stay words.
     let mut worded = 0;
     while next < said.len() {
+        if let Some((length, time)) = (style.punctuation && next >= worded)
+            .then(|| numbers::time(&plain[..next], &plain[next..]))
+            .flatten()
+            && !(next..next + length).any(|at| begins_own(&plain[at..], words))
+        {
+            text.push(' ');
+            text.push_str(&time);
+            next += length;
+            begins = false;
+            continue;
+        }
         if let Some(run) = (style.punctuation && next >= worded)
             .then(|| numbers::run(&plain[next..]))
             .flatten()
@@ -163,6 +174,25 @@ mod tests {
         punctuation: true,
         begins: true,
     };
+
+    #[test]
+    fn times_are_written_as_people_write_them() {
+        let write = |text| write_down(text, &Words::default(), ALL);
+        assert_eq!(
+            write("toplantı saat on dört otuzda başlıyor nokta"),
+            "Toplantı saat 14:30'da başlıyor."
+        );
+        assert_eq!(
+            write("saat dokuz on beş virgül geç kaldık"),
+            "Saat 9:15, geç kaldık"
+        );
+        assert_eq!(write("iki saat on beş dakika"), "İki saat 15 dakika");
+        let words = own(&[("otuz", "Otuz")]);
+        assert_eq!(
+            write_down("saat on dört otuz", &words, ALL),
+            "Saat on dört Otuz"
+        );
+    }
 
     #[test]
     fn decimals_are_digits_where_nothing_else_is_meant() {

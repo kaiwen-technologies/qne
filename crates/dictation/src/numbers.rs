@@ -74,7 +74,66 @@ pub fn run(said: &[String]) -> Option<Run> {
         .find_map(|language| language.run(said))
 }
 
+/// The time of day at the start of `said`, as in "saat on dört otuzda", and how many words it has.
+/// Only Turkish, and only after "saat", because "at two thirty people came" is no time.
+pub fn time(before: &[String], said: &[String]) -> Option<(usize, String)> {
+    let (last, earlier) = before.split_last()?;
+    // "İki saat on beş yirmi dakika" is how long something takes.
+    const SOME: [&str; 5] = ["buçuk", "yarım", "kaç", "birkaç", "çeyrek"];
+    let counted = earlier.last().is_some_and(|word| {
+        TURKISH.names(Some(word))
+            || SOME.contains(&word.as_str())
+            || word.contains(|letter: char| letter.is_ascii_digit())
+    });
+    if last != "saat" || counted {
+        return None;
+    }
+    let (hours, hour) = TURKISH.below_hundred(said)?;
+    let rest = &said[hours..];
+    // With an ending, the last word is not the name of a number.
+    let (minutes, minute, ending) = (1..=2.min(rest.len())).rev().find_map(|length| {
+        let (name, ending) = TURKISH.without_ending(&rest[length - 1])?;
+        let mut words = rest[..length].to_vec();
+        words[length - 1] = name.to_owned();
+        let (all, minute) = TURKISH.below_hundred(&words)?;
+        (all == length).then_some((length, minute, ending))
+    })?;
+    // "Saat üç beş" may be about three to five hours.
+    if hour > 23 || !(10..60).contains(&minute) {
+        return None;
+    }
+    let length = hours + minutes;
+    let next = said.get(length).map_or("", String::as_str);
+    let goes_on = ending.is_empty() && TURKISH.goes_on(said, length);
+    let colon = is(said, length, "nokta") && is(said, length + 1, "üst");
+    if goes_on
+        || colon
+        || TURKISH.names(said.get(length))
+        || ["buçuk", "dakika", "saniye", "kişi"]
+            .iter()
+            .any(|word| next.starts_with(word))
+    {
+        return None;
+    }
+    let mark = if ending.is_empty() { "" } else { "'" };
+    Some((length, format!("{hour}:{minute}{mark}{ending}")))
+}
+
 impl Language {
+    /// The name of a number, and what a time can have after it: "otuzda", "kırk beşten".
+    fn without_ending<'a>(&self, word: &'a str) -> Option<(&'static str, &'a str)> {
+        const ENDINGS: &[&str] = &[
+            "", "da", "de", "ta", "te", "dan", "den", "tan", "ten", "a", "e", "ya", "ye",
+        ];
+        let plain = word.replacen("dörd", "dört", 1);
+        let mut names = self.ones.iter().chain(self.tens);
+        let name = names.find(|name| {
+            (plain.strip_prefix(**name)).is_some_and(|ending| ENDINGS.contains(&ending))
+        })?;
+        // Both spellings of "dört" have the same length.
+        Some((name, word.get(name.len()..)?))
+    }
+
     fn run(&self, said: &[String]) -> Option<Run> {
         let mut length = 0;
         let mut written = Some(Vec::new());
@@ -380,6 +439,47 @@ mod tests {
             let expected = (said == "one hundred and").then(|| "100".to_owned());
             assert_eq!(written(said), expected, "{said}");
         }
+    }
+
+    #[test]
+    fn times_are_written_after_their_word() {
+        let split = |text: &str| -> Vec<String> { text.split(' ').map(Into::into).collect() };
+        let at = |before, said| time(&split(before), &split(said)).map(|(_, written)| written);
+        for (said, written) in [
+            ("on dört otuz", "14:30"),
+            ("dokuz on beş", "9:15"),
+            ("on otuz beş", "10:35"),
+            ("yirmi üç elli dokuz bitti", "23:59"),
+            ("on dört otuzda", "14:30'da"),
+            ("on kırk beşte", "10:45'te"),
+            ("sekiz kırk dörde kadar", "8:44'e"),
+            ("yedi yirmiden sonra", "7:20'den"),
+            ("sekiz onda", "8:10'da"),
+            ("on dört otuz iki nokta", "14:32"),
+        ] {
+            assert_eq!(at("saat", said).as_deref(), Some(written), "{said}");
+        }
+        for said in [
+            "on dört",
+            "on dörtte",
+            "üç beş",
+            "yirmi beş otuz",
+            "on dört altmış",
+            "on dört otuzuncu",
+            "on beş yirmi dakika",
+            "iki yirmi kişi",
+            "iki yirmi bin",
+            "iki yirmi binlerce",
+            "on on iki nokta üst üste",
+            "geldi",
+            "",
+        ] {
+            assert_eq!(at("saat", said), None, "{said}");
+        }
+        assert_eq!(at("iki saat", "on beş yirmi"), None);
+        assert_eq!(at("25 saat", "on beş yirmi"), None);
+        assert_eq!(at("saatte", "on beş yirmi"), None);
+        assert_eq!(time(&[], &split("on beş yirmi")), None);
     }
 
     /// Every number up to 3000, and every seventh up to a million.
