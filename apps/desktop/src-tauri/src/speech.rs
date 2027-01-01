@@ -625,9 +625,11 @@ mod tests {
         let listening = fixture.start(SHOWN);
         fixture.say();
         fixture.speech.stop();
-        wait("it closes", || !fixture.open.load(Relaxed));
-        let stage = fixture.speech.progress().unwrap().stage;
-        assert_eq!(stage, Stage::Finishing);
+        wait("it finishes", || {
+            fixture.speech.progress().unwrap().stage == Stage::Finishing
+        });
+        // Nobody is told so before it is true.
+        assert!(!fixture.open.load(Relaxed), "the microphone is closed");
         fixture.speech.cancel();
         assert_eq!(listening.join().unwrap(), Err(Error::Cancelled));
         // A second model next to it would only make things worse.
