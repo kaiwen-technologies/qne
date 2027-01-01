@@ -1,5 +1,6 @@
 main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   max-width: 56rem;
   margin-inline: auto;
@@ -22,6 +23,11 @@ section {
 
 .fields .title {
   flex-basis: 16rem;
+}
+
+.fields .first {
+  width: 24rem;
+  max-width: 100%;
 }
 
 .said {
