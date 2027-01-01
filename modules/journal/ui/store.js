@@ -1,5 +1,5 @@
 // What was written on a day, and how it is kept. Nothing here knows about the page.
-import { count, two, uncount, weekday } from "./days.js";
+import { two } from "./days.js";
 import { finder } from "./text.js";
 
 /**
@@ -76,26 +76,6 @@ export function find(entries, query) {
     )
     .sort(inOrder)
     .reverse();
-}
-
-/** Whole weeks from Monday, with every day of the month.
- * @param {string} month `2027-01` */
-export function weeksOf(month) {
-  const first = count(`${month}-01`);
-  const start = first - weekday(first);
-  const weeks = [];
-  for (let day = start; day === start || uncount(day).startsWith(month); day += 7) {
-    weeks.push(Array.from({ length: 7 }, (_, n) => uncount(day + n)));
-  }
-  return weeks;
-}
-
-/** @param {string} month
- * @param {number} by */
-export function moveMonth(month, by) {
-  const [year = 0, number = 0] = month.split("-").map(Number);
-  const months = year * 12 + number - 1 + by;
-  return `${String(Math.floor(months / 12)).padStart(4, "0")}-${two((months % 12) + 1)}`;
 }
 
 /** @param {typeof qne.storage} storage */

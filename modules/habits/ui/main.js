@@ -10,17 +10,16 @@ import {
   muchKey,
   needed,
   plan,
-  REMIND,
   recentWeeks,
   sofar,
   streak,
 } from "./habits.js";
 import { ask, askText, el, problem, turns } from "./parts.js";
-import { forField, MOST, notice, readNumber } from "./text.js";
+import { Reminders } from "./reminders.js";
+import { forField, MOST, readNumber } from "./text.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./habits.js").Habit} Habit */
-/** @typedef {import("./habits.js").Reminder} Reminder */
 
 const WEEKS = 26;
 /** On how many days of a week. For a month or a year the number is written. */
@@ -111,79 +110,18 @@ function change(make, message = "") {
     }
     said.textContent = typeof message === "string" ? message : message();
     show();
-    remind();
+    reminders.plan();
     return true;
   });
 }
 
-/** Stores what is known of the reminders, in parts that fit into one call.
- * @param {[string, Reminder | false | undefined][]} all */
-async function keep(all) {
-  for (let from = 0; from < all.length; from += 100) {
-    const some = all.slice(from, from + 100);
-    await qne.storage.write(/** @type {Record<string, any>} */ (Object.fromEntries(some)));
-    for (const [key, value] of some) {
-      if (value === undefined) stored.delete(key);
-      else stored.set(key, value);
-    }
-  }
-}
-
-let reminding = false;
-let remindAgain = false;
-
-/** So many calls at once, and after them one each time: what the user does goes before. */
-const AT_ONCE = 5;
-const PAUSE = 400;
-
-/** Tells Qne what changed in the reminders of the next days. */
-async function remind() {
-  remindAgain = true;
-  if (reminding || !loaded) return;
-  reminding = true;
-  let calls = 0;
-  while (remindAgain) {
-    remindAgain = false;
-    /** @type {[string, Reminder | undefined][]} */
-    const finished = [];
-    try {
-      const wanted = plan(habits(), doneDays);
-      const known = [...stored].filter(([key]) => key.startsWith(REMIND));
-      // Those of earlier days are only forgotten: the user may not have seen them yet.
-      const [old, present] = [known, known].map((all, index) =>
-        all.filter(([key]) => key.slice(-10) < today() === (index === 0)),
-      );
-      /** @type {[string, Reminder | undefined][]} The next ones first. */
-      const work = [];
-      for (const [key, value] of present ?? []) {
-        const { at = Number.POSITIVE_INFINITY } = /** @type {Partial<Reminder>} */ (value || {});
-        if (!wanted.has(key) && at > Date.now()) work.push([key, undefined]);
-      }
-      for (const [key, one] of [...wanted].sort(([, a], [, b]) => a.at - b.at)) {
-        const has = /** @type {Reminder | false | undefined} */ (stored.get(key));
-        if (!has || has.at !== one.at || has.title !== one.title) work.push([key, one]);
-      }
-      // If the module is closed in between, all of these are asked for again.
-      await keep([
-        ...(old ?? []).map(([key]) => /** @type {[string, undefined]} */ ([key, undefined])),
-        ...work.map(([key]) => /** @type {[string, false]} */ ([key, false])),
-      ]);
-      for (const [key, one] of work) {
-        if (++calls > AT_ONCE) await new Promise((done) => setTimeout(done, PAUSE));
-        // The user did something meanwhile. It is planned again.
-        if (remindAgain) break;
-        if (one) await qne.notifications.show({ ...notice(one.title), at: one.at, key });
-        else await qne.notifications.cancel(key);
-        finished.push([key, one]);
-      }
-      await keep(finished);
-    } catch {
-      // It is tried again with the next change and at the next start.
-      alert.textContent = t().reminderFailed;
-    }
-  }
-  reminding = false;
-}
+const reminders = new Reminders(
+  stored,
+  () => plan(habits(), doneDays),
+  () => {
+    alert.textContent = t().reminderFailed;
+  },
+);
 
 /** What to store if `date` is done or not.
  * @param {string} id
@@ -674,7 +612,7 @@ setInterval(() => {
   back.clear();
   said.textContent = "";
   show();
-  remind();
+  if (loaded) reminders.plan();
 }, 30_000);
 
 show();
@@ -683,7 +621,7 @@ try {
   loaded = true;
   translate = fields(adding);
   show();
-  remind();
+  if (loaded) reminders.plan();
 } catch {
   // Writing now could hide what is there.
   alert.textContent = t().loadFailed;

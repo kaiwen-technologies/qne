@@ -2566,3 +2566,151 @@ test("an entry that cannot be stored stays in the fields, and the table can be c
   expect(area.selectionEnd).toBe(area.value.length);
   expect(document.querySelectorAll("dialog button")).toHaveLength(1);
 });
+
+test("an event is made, repeated, left out once and deleted", async () => {
+  await import("../calendar/ui/main.js");
+  const agree = () => [...document.querySelectorAll("dialog button")].at(-1).click();
+  const field = (name) =>
+    [...document.querySelectorAll("dialog label")]
+      .find((label) => label.textContent.startsWith(name))
+      .querySelector("input, select, textarea");
+  const text = () => document.querySelector(".list").textContent;
+  press("New event");
+  agree();
+  expect(document.querySelector("dialog [role=alert]").textContent).toBe("Write what it is.");
+  await new Promise((done) => setTimeout(done));
+  field("What").value = "Standup";
+  field("First day").value = "2030-01-31";
+  field("First day").dispatchEvent(new Event("change"));
+  expect(field("Last day").value).toBe("2030-01-31");
+  field("From").value = "09:30";
+  field("Repeats").value = "monthly";
+  field("Reminder").value = "60";
+  agree();
+  await vi.waitFor(() => expect(first("event:")).toMatchObject({ title: "Standup", remind: 60 }));
+  // It goes to the day of the event.
+  await vi.waitFor(() => expect(text()).toContain("Standup"));
+  expect(document.querySelector("h2").textContent).toBe("January 2030");
+  await vi.waitFor(() => expect(document.activeElement.ariaLabel).toContain("Standup"));
+
+  press("Later month");
+  const cell = (date) => document.querySelector(`[data-date="${date}"]`);
+  expect(cell("2030-02-28").getAttribute("aria-label")).toContain("1 event");
+  cell("2030-02-28").click();
+  expect(text()).toContain("Standup");
+  press("Leave out this day: Standup, Feb 28, 2030");
+  agree();
+  await vi.waitFor(() => expect(first("event:").skip).toEqual(["2030-02-28"]));
+  expect(text()).toBe("Nothing is planned.");
+  cell("2030-02-01").click();
+  press("Today");
+  expect(document.querySelector("h2").textContent).not.toBe("February 2030");
+
+  // Another title leaves the days that were left out, another day does not.
+  for (let n = 0; n < 60 && !cell("2030-01-31"); n++) press("Later month");
+  cell("2030-01-31").click();
+  press("Edit every time: Standup, Jan 31, 2030");
+  field("What").value = "Meeting";
+  agree();
+  await vi.waitFor(() => expect(first("event:").title).toBe("Meeting"));
+  expect(first("event:").skip).toHaveLength(1);
+  await vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
+  press("Delete: Meeting, Jan 31, 2030");
+  agree();
+  await vi.waitFor(() => expect(first("event:")).toBeUndefined());
+});
+
+test("Qne reminds of an event also if the calendar is not opened again", async () => {
+  stored.set("event:a", {
+    id: "a",
+    title: "Dentist",
+    date: "2040-05-05",
+    end: "2040-05-05",
+    time: "14:00",
+    until: null,
+    place: "",
+    text: "",
+    repeat: null,
+    last: null,
+    skip: [],
+    remind: 1440,
+    created: 1,
+  });
+  await import("../calendar/ui/main.js");
+  await vi.waitFor(() => expect(reminders.size).toBe(1));
+  expect(reminders.get("remind:a:2040-05-05")).toEqual({
+    at: new Date("2040-05-04T14:00").getTime(),
+    title: expect.stringMatching(/^Dentist, May 5, 2040, 2:00\sPM$/),
+  });
+});
+
+test("a file of another calendar is read after a question, and again without doubles", async () => {
+  await import("../calendar/ui/main.js");
+  const lines = ["BEGIN:VCALENDAR"];
+  for (let n = 0; n < 300; n++)
+    lines.push("BEGIN:VEVENT", `UID:${n} ğ`, "DTSTART:20300101T100000", `SUMMARY:E${n}`);
+  const text = lines.flatMap((l) => (l.startsWith("SUMMARY") ? [l, "END:VEVENT"] : [l])).join("\n");
+  const choose = (content, size = 1) => {
+    const files = document.querySelector("[type=file]");
+    Object.defineProperty(files, "files", {
+      configurable: true,
+      value: [{ size, text: async () => content }],
+    });
+    Object.defineProperty(files, "value", { configurable: true, value: "", writable: true });
+    files.dispatchEvent(new Event("change"));
+  };
+  const count = () => [...stored.keys()].filter((key) => key.startsWith("event:")).length;
+  const agree = () => [...document.querySelectorAll("dialog button")].at(-1).click();
+  choose("nothing");
+  await vi.waitFor(() => expect(alert()).toContain("no events"));
+  choose(text, 6 * 1024 * 1024);
+  expect(alert()).toContain("5 MB");
+  choose(text);
+  await vi.waitFor(() =>
+    expect(document.querySelector("dialog").textContent).toContain("300 events will be added."),
+  );
+  expect(count()).toBe(0);
+  agree();
+  await vi.waitFor(() => expect(count()).toBe(300));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("300 events were stored."));
+  choose(text.replaceAll("SUMMARY:E", "SUMMARY:F"));
+  await vi.waitFor(() =>
+    expect(document.querySelector("dialog").textContent).toContain("300 events will replace"),
+  );
+  agree();
+  await vi.waitFor(() => expect(first("event:").title).toMatch(/^F/));
+  expect(count()).toBe(300);
+});
+
+test("the last day that is left goes only after the question about deleting", async () => {
+  const base = { time: null, until: null, place: "", text: "", remind: null, created: 1 };
+  const series = { repeat: "daily", last: "2030-01-02", skip: ["2030-01-01"], uid: "s" };
+  const [date, end] = ["2030-01-01", "2030-01-01"];
+  stored.set("event:a", { ...base, ...series, id: "a", title: "Course", date, end });
+  const moved = { repeat: null, last: null, skip: [], uid: "s/2030-01-01", date, end };
+  stored.set("event:b", { ...base, ...moved, id: "b", title: "Course" });
+  await import("../calendar/ui/main.js");
+  const now = new Date();
+  const months = (2030 - now.getFullYear()) * 12 - now.getMonth();
+  for (let n = 0; n < months; n++) press("Later month");
+  document.querySelector('[data-date="2030-01-02"]').click();
+  press("Leave out this day: Course, Jan 2, 2030");
+  expect(document.querySelector("dialog").textContent).toContain("Delete for good?");
+  press("Cancel");
+  await vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
+  expect(stored.size).toBe(2);
+
+  // In a new version of the file, the day that was moved is as all others again.
+  const files = document.querySelector("[type=file]");
+  const lines = ["BEGIN:VEVENT", "UID:s", "DTSTART;VALUE=DATE:20300101", "RRULE:FREQ=DAILY"];
+  const text = [...lines, "END:VEVENT"].join("\n");
+  Object.defineProperty(files, "files", { value: [{ size: 1, text: async () => text }] });
+  Object.defineProperty(files, "value", { value: "", writable: true });
+  files.dispatchEvent(new Event("change"));
+  await vi.waitFor(() =>
+    expect(document.querySelector("dialog")?.textContent).toContain("1 changed day from before is"),
+  );
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(stored.has("event:b")).toBe(false));
+  expect(stored.get("event:a")).toMatchObject({ skip: [], last: null });
+});
