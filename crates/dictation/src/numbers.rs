@@ -78,11 +78,19 @@ pub fn run(said: &[String]) -> Option<Run> {
 /// Only Turkish, and only after "saat", because "at two thirty people came" is no time.
 pub fn time(before: &[String], said: &[String]) -> Option<(usize, String)> {
     let (last, earlier) = before.split_last()?;
-    // "İki saat on beş yirmi dakika" is how long something takes.
-    const SOME: [&str; 5] = ["buçuk", "yarım", "kaç", "birkaç", "çeyrek"];
+    // "İki saat on beş yirmi dakika" is how long something takes, and "bu saat" may be a watch.
+    const OTHER: &[&str] = &[
+        "buçuk", "yarım", "kaç", "birkaç", "çeyrek", "her", "bu", "şu", "o",
+    ];
     let counted = earlier.last().is_some_and(|word| {
         TURKISH.names(Some(word))
-            || SOME.contains(&word.as_str())
+            || OTHER.contains(&word.as_str())
+            || ["ar", "er", "şar", "şer"].iter().any(|each| {
+                // "İkişer saat", "dörder saat".
+                let word = word.replacen("dörd", "dört", 1);
+                word.strip_suffix(each)
+                    .is_some_and(|name| TURKISH.ones.contains(&name))
+            })
             || word.contains(|letter: char| letter.is_ascii_digit())
     });
     if last != "saat" || counted {
@@ -98,25 +106,34 @@ pub fn time(before: &[String], said: &[String]) -> Option<(usize, String)> {
         let (all, minute) = TURKISH.below_hundred(&words)?;
         (all == length).then_some((length, minute, ending))
     })?;
-    // "Saat üç beş" may be about three to five hours.
-    if hour > 23 || !(10..60).contains(&minute) {
+    // "Saat üç beş" may be about three to five hours, and "saat on on bir gibi" about ten or eleven.
+    if hour > 23 || !(10..60).contains(&minute) || minute == hour + 1 {
         return None;
     }
     let length = hours + minutes;
-    let next = said.get(length).map_or("", String::as_str);
-    let goes_on = ending.is_empty() && TURKISH.goes_on(said, length);
-    let colon = is(said, length, "nokta") && is(said, length + 1, "üst");
-    if goes_on
-        || colon
-        || TURKISH.names(said.get(length))
-        || ["buçuk", "dakika", "saniye", "kişi"]
-            .iter()
-            .any(|word| next.starts_with(word))
-    {
+    // Without an ending it may count what follows: "saat on beş yirmi lira eder".
+    if ending.is_empty() && !ends_a_time(&said[length..]) {
         return None;
     }
     let mark = if ending.is_empty() { "" } else { "'" };
     Some((length, format!("{hour}:{minute}{mark}{ending}")))
+}
+
+/// Whether a time can end before these words.
+fn ends_a_time(next: &[String]) -> bool {
+    const WORDS: &[&str] = &["virgül", "noktalı", "gibi", "için", "diye"];
+    // "Civarında", "sularında", "olmadan", "itibarıyla".
+    const STEMS: &[&str] = &["civar", "sular", "olm", "olun", "oldu", "itibar"];
+    let Some(first) = next.first() else {
+        return true;
+    };
+    match first.as_str() {
+        // "Soru çözdük", "yeni araç", "iki nokta üst üste" are something else.
+        "nokta" => !is(next, 1, "üst"),
+        "soru" | "ünlem" => is(next, 1, "işareti"),
+        "yeni" => is(next, 1, "satır") || is(next, 1, "paragraf"),
+        word => WORDS.contains(&word) || STEMS.iter().any(|stem| word.starts_with(stem)),
+    }
 }
 
 impl Language {
@@ -449,7 +466,10 @@ mod tests {
             ("on dört otuz", "14:30"),
             ("dokuz on beş", "9:15"),
             ("on otuz beş", "10:35"),
-            ("yirmi üç elli dokuz bitti", "23:59"),
+            ("yirmi üç elli dokuz olmadan", "23:59"),
+            ("dokuz kırk soru işareti", "9:40"),
+            ("dokuz kırk gibi", "9:40"),
+            ("on dört otuzda iki toplantı var", "14:30'da"),
             ("on dört otuzda", "14:30'da"),
             ("on kırk beşte", "10:45'te"),
             ("sekiz kırk dörde kadar", "8:44'e"),
@@ -472,13 +492,27 @@ mod tests {
             "iki yirmi binlerce",
             "on on iki nokta üst üste",
             "geldi",
+            "on on bir gibi gelirim",
+            "on bir on iki gibi",
+            "dokuz on arası",
+            "dokuz ona kadar",
+            "on beş yirmi lira eder",
+            "on beş yirmi soru çözdük",
             "",
         ] {
             assert_eq!(at("saat", said), None, "{said}");
         }
-        assert_eq!(at("iki saat", "on beş yirmi"), None);
-        assert_eq!(at("25 saat", "on beş yirmi"), None);
-        assert_eq!(at("saatte", "on beş yirmi"), None);
+        for before in [
+            "iki saat",
+            "25 saat",
+            "her saat",
+            "bu saat",
+            "ikişer saat",
+            "dörder saat",
+            "saatte",
+        ] {
+            assert_eq!(at(before, "on beş yirmi"), None, "{before}");
+        }
         assert_eq!(time(&[], &split("on beş yirmi")), None);
     }
 

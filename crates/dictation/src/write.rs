@@ -187,6 +187,10 @@ mod tests {
             "Saat 9:15, geç kaldık"
         );
         assert_eq!(write("iki saat on beş dakika"), "İki saat 15 dakika");
+        assert_eq!(
+            write("her saat on on beş araç geçiyor"),
+            "Her saat on on beş araç geçiyor"
+        );
         let words = own(&[("otuz", "Otuz")]);
         assert_eq!(
             write_down("saat on dört otuz", &words, ALL),
