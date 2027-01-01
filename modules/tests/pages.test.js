@@ -738,6 +738,38 @@ test("progress brings a goal to its end", async () => {
   await vi.waitFor(() => expect(stored.size).toBe(0));
 });
 
+test("what was added to a goal is drawn when it is looked at, and in parts", async () => {
+  stored.set("goal:g", {
+    id: "g",
+    title: "Read",
+    target: 500,
+    unit: "",
+    until: null,
+    created: 1,
+    done: null,
+  });
+  for (let at = 1; at <= 250; at += 1)
+    stored.set(`step:g:${at}`, { amount: at, date: "2026-01-01", at });
+  await import("../goals/ui/main.js");
+  const drawn = () => document.querySelectorAll(".goal details .grow").length;
+  expect(document.querySelector("summary").textContent).toBe("What was added (250)");
+  expect(drawn()).toBe(0);
+  document.querySelector("summary").click();
+  await vi.waitFor(() => expect(drawn()).toBe(100));
+  const more = buttons().find((one) => one.ariaLabel === "Show more: Read");
+  more.focus();
+  more.click();
+  expect(drawn()).toBe(200);
+  // On the first of the new ones: the last added comes first.
+  expect(document.activeElement.ariaLabel).toMatch(/^Remove: Read, 150, /);
+  press("Show more: Read");
+  expect(drawn()).toBe(250);
+  document.activeElement.click();
+  await vi.waitFor(() => expect(stored.size).toBe(250));
+  await vi.waitFor(() => expect(drawn()).toBe(249));
+  expect(buttons().some((one) => one.ariaLabel?.startsWith("Show more"))).toBe(false);
+});
+
 test("a goal for each week counts only what was added in this one", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval"], now: new Date(2027, 0, 5, 10, 0) }); // A Tuesday.
   try {

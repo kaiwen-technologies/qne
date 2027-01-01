@@ -8,7 +8,7 @@ Last updated: 2027-01-01.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 63 | 64. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 64 | 65. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-long-lists`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 109 tests of the modules and `personal` passed; `personal` does not try long lists. Goals with 3,000 steps was measured and looked at in a browser, at 1211 px only.
 
 `feat/wp-07-compare-versions`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 108 tests of the modules and `personal` passed; `personal` does not try the comparison. It was looked at in a browser at 320 and 1211 px. Another AI agent found that unchanged words were marked, that a title moved into the text was called "the same", and that a screen reader would be given both texts mixed as the description of the dialog. These are fixed, and not reviewed again or looked at in a browser. `personal` had failed twice under load: before a page is drawn, `innerText` also has what is hidden, so the check went on before the diary had loaded. It waits for the page now, and passed six times in a row under the same load.
 
