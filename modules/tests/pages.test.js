@@ -14,6 +14,8 @@ beforeEach(() => {
   refuse = undefined;
   const change = (key, value) => {
     if (refuse) throw Object.assign(new Error(), { code: refuse });
+    // As `module-data` has it.
+    if (!/^[A-Za-z0-9._:/-]{1,200}$/.test(key)) throw new Error(`not a key: ${key}`);
     if (value === undefined) stored.delete(key);
     else stored.set(key, structuredClone(value));
   };
@@ -2463,26 +2465,26 @@ test("expenses are added, changed, budgeted and deleted", async () => {
   expect(document.querySelector(".fields [role=alert]").textContent).toContain("above zero");
   const [, category] = document.querySelectorAll(".fields input");
   type(".fields .amount", "1,200.50");
-  category.value = "Home";
+  category.value = "Ev & bahçe";
   press("Add");
   await vi.waitFor(() => expect(first("entry:")).toMatchObject({ cents: 120050, out: true }));
   expect(stored.get("currency")).toBe("USD");
   // The category stays for the next one, the amount does not.
   await vi.waitFor(() => expect(document.querySelector(".amount").value).toBe(""));
-  expect(category.value).toBe("Home");
+  expect(category.value).toBe("Ev & bahçe");
   const text = () => document.querySelector("main").textContent;
   expect(text()).toContain("$1,200.50");
 
-  press("Budget: Home");
+  press("Budget: Ev & bahçe");
   type("dialog input", "1000");
   agree();
-  await vi.waitFor(() => expect(stored.get("budget:home")?.cents).toBe(100000));
+  await vi.waitFor(() => expect(first("budget:")?.cents).toBe(100000));
   expect(text()).toContain("$1,200.50 of $1,000.00, 120%");
   expect(text()).toContain("$200.50 over the budget");
-  expect(document.activeElement.ariaLabel).toBe("Budget: Home");
+  expect(document.activeElement.ariaLabel).toBe("Budget: Ev & bahçe");
 
   // With another month it is no longer shown in this one.
-  const edit = () => buttons().find((b) => b.ariaLabel?.startsWith("Edit: Home"));
+  const edit = () => buttons().find((b) => b.ariaLabel?.startsWith("Edit: Ev & bahçe"));
   edit().click();
   type("dialog .amount", "");
   agree();
@@ -2495,14 +2497,22 @@ test("expenses are added, changed, budgeted and deleted", async () => {
   const keys = [...stored.keys()].filter((key) => key.startsWith("entry:"));
   expect(keys).toEqual([expect.stringMatching(/^entry:2020-02-29:/)]);
   // A budget that is emptied goes away.
-  press("Budget: Home");
+  press("Budget: Ev & bahçe");
   type("dialog input", "");
   agree();
-  await vi.waitFor(() => expect(stored.has("budget:home")).toBe(false));
+  await vi.waitFor(() => expect(first("budget:")).toBeUndefined());
 
   // The sign stays with the amounts if the language changes.
+  category.value = "";
+  type(".fields .amount", "1,500");
   say({ language: "tr", theme: "light" });
   expect(text()).toContain("$0,00");
+  // What was typed means the same in another language.
+  expect(document.querySelector(".amount").value).toBe("1500");
+  press("Ekle");
+  await vi.waitFor(() => expect(text()).toContain("$1.500,00"));
+  press("Bütçe: Kategorisiz");
+  expect(document.querySelector("dialog h2").textContent).toContain("Kategorisiz");
 });
 
 test("what is regular is offered on its day, and added once", async () => {
@@ -2528,6 +2538,15 @@ test("what is regular is offered on its day, and added once", async () => {
   // The 31st comes back after the short month.
   await vi.waitFor(() => expect(first("regular:").date).toBe("2020-03-31"));
   expect(entries()).toHaveLength(1);
+  offered("Skip").click();
+  await vi.waitFor(() => expect(first("regular:").date).toBe("2020-04-30"));
+  expect(document.activeElement.ariaLabel).toContain("Skip: Rent");
+  // Once a year from now on, and then on this day.
+  offered("Edit").click();
+  const often = document.querySelector("dialog label:last-of-type select");
+  often.value = "year";
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(first("regular:")).toMatchObject({ per: "year", day: 30 }));
 });
 
 test("an entry that cannot be stored stays in the fields, and the table can be copied", async () => {

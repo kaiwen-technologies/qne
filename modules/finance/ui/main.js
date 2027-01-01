@@ -1,13 +1,13 @@
 import { today } from "./days.js";
 import {
   BUDGET,
-  budgetKey,
   CURRENCIES,
   CURRENCY,
   ENTRY,
   entryKey,
   following,
   inOrder,
+  percent,
   REGULAR,
   readMoney,
   report,
@@ -45,6 +45,9 @@ const adding = fields();
 const addButton = el("button", { type: "button", className: "primary", onclick: once(add) });
 const due = el("section");
 const time = el("section");
+const timeTitle = el("h2", { className: "grow" });
+/** Says which time is shown, when the user goes to another one. */
+const timeSaid = el("p", { role: "status", className: "label" });
 const entriesTitle = el("h2");
 const list = el("ul", { className: "entries" });
 const more = lengthen(list, showEntries);
@@ -59,7 +62,13 @@ const entriesPlace = el(
 const regular = el("section");
 const currency = el(
   "select",
-  { onchange: () => change(() => ({ [CURRENCY]: currency.value })) },
+  {
+    onchange: () => {
+      // Drawing again puts the old one back until this one is stored.
+      const { value } = currency;
+      change(() => ({ [CURRENCY]: value }));
+    },
+  },
   ...CURRENCIES.map((value) => el("option", { value }, value)),
 );
 const currencyName = el("span");
@@ -70,6 +79,7 @@ const page = el(
   { hidden: true },
   el("div", { className: "adding" }, adding.node, addButton),
   due,
+  timeSaid,
   time,
   entriesPlace,
   regular,
@@ -158,6 +168,8 @@ const withCurrency = (entries) =>
  * @param {Written} [one]
  * @param {Per} [per] */
 function fields(one, per) {
+  /** The language in which the amount is written: `1.500` is not the same in both. */
+  let spoken = language;
   const kind = el("select", {}, el("option", { value: "out" }), el("option", { value: "in" }));
   kind.value = one?.out === false ? "in" : "out";
   const amount = el("input", {
@@ -188,6 +200,9 @@ function fields(one, per) {
   ]).map(([name, field]) => ({ name, field, label: el("span") }));
   const translate = () => {
     const texts = t();
+    const cents = spoken !== language && readMoney(amount.value, spoken);
+    if (cents) amount.value = forField(cents / 100, language);
+    spoken = language;
     for (const { name, label } of names) label.textContent = texts[name];
     for (const option of kind.options)
       option.textContent = texts[/** @type {"in"} */ (option.value)];
@@ -212,7 +227,7 @@ function fields(one, per) {
     /** What was written. Nothing if something is wrong, which is said.
      * @returns {Written | undefined} */
     read: () => {
-      const cents = readMoney(amount.value, language);
+      const cents = readMoney(amount.value, spoken);
       const wrong = !cents ? amount : !date.value ? date : undefined;
       problem.textContent = !cents ? t().needsAmount : wrong ? t().needsDate : "";
       wrong?.focus();
@@ -292,7 +307,10 @@ async function editRegular(one) {
       created: one?.created ?? Date.now(),
       per: form.per(),
       // The 31st stays, also if the next time is the 28th.
-      day: one && one.date === made.date ? one.day : Number(made.date.slice(8)),
+      day:
+        one && one.date === made.date && one.per === form.per()
+          ? one.day
+          : Number(made.date.slice(8)),
     };
     return change(() => withCurrency({ [REGULAR + id]: next }), { place: form.problem });
   });
@@ -336,14 +354,27 @@ async function settle(one, isPaid) {
         : undefined,
     { message: () => (isPaid ? addedText(entry) : "") },
   );
-  if (done) /** @type {HTMLElement} */ (due.querySelector("button") ?? heading).focus();
+  const next = due.querySelector(isPaid ? ".add" : ".skip");
+  if (done) /** @type {HTMLElement} */ (next ?? heading).focus();
 }
+// Enter that is held would go on with the next one and the next.
+due.addEventListener("keydown", (event) => {
+  if (event.repeat) event.preventDefault();
+});
+
+/** @param {string} category */
+const budgetOf = (category) =>
+  /** @type {Budget[]} */ (all(BUDGET)).find((one) => same(one.category) === same(category));
+/** Names the row of a category.
+ * @param {string} category */
+const rowOf = (category) => `category:${same(category)}`;
 
 /** @param {string} category */
 async function editBudget(category) {
   const { budgetTitle, budgetMeaning, needsAmount, cancel, save: confirm } = t();
-  const key = budgetKey(category);
-  const before = /** @type {Budget | undefined} */ (stored.get(key));
+  const before = budgetOf(category);
+  const id = before?.id ?? crypto.randomUUID();
+  const spoken = language;
   const field = el("input", {
     type: "text",
     inputMode: "decimal",
@@ -354,19 +385,25 @@ async function editBudget(category) {
   });
   const wrong = el("p", { role: "alert" });
   const content = el("div", {}, el("p", { id: "budget-meaning" }, budgetMeaning), field, wrong);
-  const answer = confirmed({ title: budgetTitle(category), cancel, confirm }, content, async () => {
-    const cents = readMoney(field.value, language);
-    if (field.value.trim() && !cents) {
-      wrong.textContent = needsAmount;
-      field.focus();
-      return false;
-    }
-    return change(() => withCurrency({ [key]: cents && { category, cents } }), { place: wrong });
-  });
+  const answer = confirmed(
+    { title: budgetTitle(category || t().without), cancel, confirm },
+    content,
+    async () => {
+      const cents = readMoney(field.value, spoken);
+      if (field.value.trim() && !cents) {
+        wrong.textContent = needsAmount;
+        field.focus();
+        return false;
+      }
+      return change(() => withCurrency({ [BUDGET + id]: cents && { id, category, cents } }), {
+        place: wrong,
+      });
+    },
+  );
   field.focus();
   field.select();
   await answer;
-  refind(key, ".budget");
+  refind(rowOf(category), ".budget");
 }
 
 async function exportAll() {
@@ -395,6 +432,7 @@ function go(next) {
   period = next;
   more.reset();
   show();
+  timeSaid.textContent = timeTitle.textContent;
 }
 
 function showTime() {
@@ -402,7 +440,7 @@ function showTime() {
   const isMonth = period.length > 4;
   const budgets = /** @type {Budget[]} */ (isMonth ? all(BUDGET) : []);
   const { income, expenses, left, earned, spent } = report(shown(), budgets);
-  const title = new Intl.DateTimeFormat(language, {
+  timeTitle.textContent = new Intl.DateTimeFormat(language, {
     year: "numeric",
     month: isMonth ? "long" : undefined,
     timeZone: "UTC",
@@ -425,7 +463,7 @@ function showTime() {
     bar.style.width = `${Math.min(100, (cents / (budget ?? most)) * 100)}%`;
     return el(
       "li",
-      { "data-id": isSpent ? budgetKey(category) : undefined },
+      { "data-id": isSpent ? rowOf(category) : undefined },
       el(
         "div",
         { className: "row" },
@@ -434,7 +472,7 @@ function showTime() {
           "span",
           { className: "money" },
           budget
-            ? texts.of(written(cents), written(budget), Math.floor((cents / budget) * 100))
+            ? texts.of(written(cents), written(budget), percent(cents, budget))
             : written(cents),
         ),
         isSpent &&
@@ -449,7 +487,7 @@ function showTime() {
     el(
       "div",
       { className: "row" },
-      el("h2", { className: "grow", "aria-live": "polite" }, title),
+      timeTitle,
       button(texts.before, () => go(shift(period, -1))),
       button(texts.present, () => go(day.slice(0, period.length))),
       button(texts.after, () => go(shift(period, 1))),
@@ -554,8 +592,8 @@ function showRegular() {
             el("span", { className: "muted" }, dated(one.date)),
           ),
           el("span", { className: "money" }, signed(one)),
-          button(texts.add, () => settle(one, true), { className: "", of: about }),
-          button(texts.skip, () => settle(one, false), { of: about }),
+          button(texts.add, () => settle(one, true), { className: "add", of: about }),
+          button(texts.skip, () => settle(one, false), { className: "quiet skip", of: about }),
         );
       }),
     ),

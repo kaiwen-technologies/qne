@@ -1022,6 +1022,14 @@ const scenarios = {
       await finance.shows("Nothing was written for this time.");
       await finance.run(`type(".amount", "1250.5"); button("Add").click();`);
       await finance.shows("$1,250.50");
+      await finance.run(`document.querySelectorAll(".fields input")[1].value = "Dışarıda yemek";
+        type(".amount", "57"); button("Add").click();`);
+      await until("the category is there", () =>
+        finance.run(`return Boolean(button("Budget: Dışarıda yemek"))`),
+      );
+      await finance.run(`button("Budget: Dışarıda yemek").click(); type("dialog input", "100");
+        document.querySelector("dialog button:last-child").click();`);
+      await finance.shows("$57.00 of $100.00, 57%");
       await leave();
 
       await press("Vision Board");

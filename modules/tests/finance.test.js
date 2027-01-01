@@ -1,5 +1,13 @@
 import { expect, test } from "vitest";
-import { following, inOrder, readMoney, report, shift, table } from "../finance/ui/finance.js";
+import {
+  following,
+  inOrder,
+  percent,
+  readMoney,
+  report,
+  shift,
+  table,
+} from "../finance/ui/finance.js";
 
 const entry = (date, cents, category = "", more = {}) => ({
   id: `${date}${cents}`,
@@ -41,6 +49,12 @@ test("what is regular comes again on its day, or on the last one of the month", 
   ]);
   expect(dates("year", "2027-12-31", 1)).toEqual(["2028-12-31"]);
   expect(dates("week", "2027-12-29", 1)).toEqual(["2028-01-05"]);
+});
+
+test("how much of a budget is spent", () => {
+  for (const cents of [29, 57, 58, 99]) expect(percent(cents * 100, 10000)).toBe(cents);
+  expect(percent(9999, 10000)).toBe(99);
+  expect(percent(12000, 10000)).toBe(120);
 });
 
 test("another month or year", () => {

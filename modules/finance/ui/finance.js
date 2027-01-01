@@ -17,7 +17,7 @@ import { readNumber, same } from "./text.js";
  * @typedef {Entry & { per: Per, day: number }} Regular `day` is that of the month on which it began,
  *   because not every month has it.
  *
- * @typedef {{ category: string, cents: number }} Budget For each month.
+ * @typedef {{ id: string, category: string, cents: number }} Budget For each month.
  */
 
 export const ENTRY = "entry:";
@@ -28,8 +28,10 @@ export const CURRENCIES = ["TRY", "EUR", "USD", "GBP"];
 
 /** @param {Pick<Entry, "date" | "id">} entry */
 export const entryKey = ({ date, id }) => `${ENTRY}${date}:${id}`;
-/** @param {string} category */
-export const budgetKey = (category) => BUDGET + same(category);
+/** What is spent of a budget, in whole percent. 100 only when nothing is left.
+ * @param {number} cents
+ * @param {number} budget */
+export const percent = (cents, budget) => Math.floor((cents * 100) / budget);
 
 /** An amount as people write it, in hundredths.
  * @param {string} text
@@ -69,7 +71,7 @@ const sum = (some) => some.reduce((all, { cents }) => all + cents, 0);
 
 /** What entries add up to. The largest category comes first.
  * @param {Entry[]} entries In order, so that a category is named as it was the last time.
- * @param {Budget[]} [budgets] Also of categories without an entry. */
+ * @param {Pick<Budget, "category" | "cents">[]} [budgets] Also of categories without an entry. */
 export function report(entries, budgets = []) {
   const income = entries.filter(({ out }) => !out);
   const expenses = entries.filter(({ out }) => out);
