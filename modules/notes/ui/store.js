@@ -14,6 +14,7 @@ import { finder, fold } from "./text.js";
  * @property {boolean} [template] Other notes begin as copies of it.
  * @property {number[]} [versions] When its older versions were written, the oldest first.
  * @property {string} [folder] The id of its folder. One that is gone counts as none.
+ * @property {import("./photos.js").Photo[]} [photos] In their order. Older versions have none.
  * @property {number} [kept] When the last of them was put away.
  *
  * @typedef {Pick<Note, "title" | "text" | "tags">} Version
@@ -167,7 +168,12 @@ export function find(notes, { query = "", trash = false, folder = "", folders } 
     (note) =>
       Boolean(note.deleted) === trash &&
       isThere(note.folder) &&
-      matches(note, () => [note.title, note.text, ...note.tags.map((tag) => `#${tag}`)]),
+      matches(note, () => [
+        note.title,
+        note.text,
+        ...note.tags.map((tag) => `#${tag}`),
+        ...(note.photos ?? []).map(({ text }) => text),
+      ]),
   );
   return found.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.changed - a.changed);
 }

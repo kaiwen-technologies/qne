@@ -2,7 +2,6 @@
 import { count, two, uncount, weekday } from "./days.js";
 import { finder } from "./text.js";
 
-/** @typedef {{ id: string, text: string }} Photo With what it shows, if the user said it. */
 /**
  * @typedef {object} Entry
  * @property {string} id
@@ -10,26 +9,17 @@ import { finder } from "./text.js";
  * @property {string} time `09:05`, where the user was.
  * @property {string} text
  * @property {number | null} mood 1 is bad and 5 is great. Nobody has to say.
- * @property {Photo[]} [photos] In their order. The pictures themselves lie beside it.
+ * @property {import("./photos.js").Photo[]} [photos] In their order. The pictures themselves lie beside it.
  * @property {number} created Milliseconds since 1970.
  * @property {number} changed
  */
 
 export const ENTRY = "entry:";
-/** They are only read for the day that is open. */
-export const PHOTO = "photo:";
-/** Of one entry. */
-export const MOST_PHOTOS = 10;
 /** What new entries begin with. */
 export const TEMPLATE = "template";
 
 /** @param {Entry} entry */
 export const keyOf = ({ date, id }) => `${ENTRY}${date}:${id}`;
-
-/** Where a photo of an entry is kept.
- * @param {Entry} entry
- * @param {string} photo */
-export const photoKey = ({ date, id }, photo) => `${PHOTO}${date}:${id}:${photo}`;
 
 /** What stands for an entry where there is little room.
  * @param {Entry} entry */

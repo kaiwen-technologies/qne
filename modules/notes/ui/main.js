@@ -2,6 +2,7 @@ import { differences } from "./differences.js";
 import { boxesIn } from "./format.js";
 import { drawPage } from "./page.js";
 import { ask, askText, confirmed, el, lengthen, problem } from "./parts.js";
+import { PHOTO, Photos, photoKey } from "./photos.js";
 import { Saver } from "./saver.js";
 import {
   addBox,
@@ -104,6 +105,9 @@ const boxesList = el("ul", { onchange: tick });
 const boxes = el("div", { className: "boxes" }, boxesTitle, boxesList);
 const box = el("button", { type: "button", className: "quiet", onclick: putBox });
 const linked = el("div", { className: "linked" });
+const attached = el("div", { className: "attached" });
+/** The button that adds photos. */
+const attach = el("span");
 const pin = el("button", { type: "button", className: "quiet", onclick: togglePin });
 const template = el("button", { type: "button", className: "quiet", onclick: toggleTemplate });
 const copy = el("button", { type: "button", onclick: () => write(open) });
@@ -122,11 +126,12 @@ const editor = el(
   text,
   page,
   boxes,
+  attached,
   linked,
   tagsLabel,
   tags,
   placeRow,
-  el("div", { className: "row" }, copy, read, box, pin, template, older, remove, forever),
+  el("div", { className: "row" }, copy, read, box, attach, pin, template, older, remove, forever),
   versions,
 );
 document.body.append(
@@ -171,6 +176,59 @@ const saver = new Saver(
   dropped,
 );
 
+/** The note that is stored under a key, also a new one that is not kept yet.
+ * @param {string} key */
+const noteAt = (key) => (open && key === NOTE + open.id ? open : notes.get(key.slice(NOTE.length)));
+
+const photos = new Photos({
+  saver,
+  within: attached,
+  language: () => language,
+  isLocked: () => trash || reading,
+  get: (key) => {
+    const note = noteAt(key);
+    return note && (note.photos ?? []);
+  },
+  set: (key, photos) => {
+    const note = noteAt(key);
+    if (!note) return;
+    const changed = { ...note, photos, changed: Date.now() };
+    if (open?.id === note.id) open = changed;
+    keep(changed);
+  },
+  remove: async (key, id) => {
+    const texts = t();
+    const agreed = await ask({
+      title: texts.askPhoto,
+      meaning: texts.photoMeaning,
+      cancel: texts.cancel,
+      confirm: texts.removePhoto,
+    });
+    if (!agreed || !photos.take(key, id)) return;
+    attach.querySelector("button")?.focus();
+  },
+  // From now on the note is wanted, also if the user goes to another one meanwhile.
+  onChosen: (key) => {
+    const note = noteAt(key);
+    if (note && !notes.has(note.id)) keep(note);
+  },
+});
+
+/** What is shown of the photos now, so that they are not drawn again while somebody writes. */
+let shownPhotos = "";
+
+function showPhotos() {
+  const now = JSON.stringify([open?.id, trash, reading, language]);
+  if (now === shownPhotos) return;
+  shownPhotos = now;
+  attached.replaceChildren();
+  attach.replaceChildren();
+  if (!open) return;
+  const { list, news, files, button } = photos.view(NOTE + open.id);
+  attached.append(list, news);
+  if (!trash && !reading) attach.append(button, files);
+}
+
 /** @param {boolean} toTrash */
 function go(toTrash) {
   trash = toTrash;
@@ -182,7 +240,10 @@ function go(toTrash) {
 
 /** @param {Note | undefined} note */
 function show(note) {
-  if (note?.id !== open?.id) nameBefore = note ? nameOf(note) : "";
+  if (note?.id !== open?.id) {
+    nameBefore = note ? nameOf(note) : "";
+    if (open) photos.seen(NOTE + open.id);
+  }
   open = note;
   versions.hidden = true;
   title.value = note?.title ?? "";
@@ -744,13 +805,15 @@ function dropped(copy) {
   update();
 }
 
-/** Deletes versions that no note names, because the module was closed at that moment.
+/** Deletes versions and photos that no note names, because the module was closed at that moment.
  * @param {Note[]} gone */
 async function sweep(gone) {
   try {
     for (const { id } of gone) {
       const left = [];
-      for await (const [key] of qne.storage.entries(versionKey(id, 0).slice(0, -1))) left.push(key);
+      for (const prefix of [versionKey(id, 0).slice(0, -1), `${PHOTO}${id}:`]) {
+        for await (const [key] of qne.storage.entries(prefix)) left.push(key);
+      }
       if (left.length) await saver.remove(left);
     }
   } catch {
@@ -761,9 +824,10 @@ async function sweep(gone) {
 /** @param {Note[]} gone */
 function discard(gone) {
   for (const { id } of gone) notes.delete(id);
-  // The versions first: without its note nobody could find one that is left.
+  // The note last: without it nobody could find what is left.
   saver.remove([
     ...gone.flatMap(({ id, versions = [] }) => versions.map((at) => versionKey(id, at))),
+    ...gone.flatMap(({ id, photos = [] }) => photos.map((one) => photoKey(NOTE + id, one.id))),
     ...gone.map(({ id }) => NOTE + id),
   ]);
   sweep(gone);
@@ -903,6 +967,7 @@ function update() {
   showFolders();
   showBoxes();
   showPage();
+  showPhotos();
   showLinks();
   showList();
 }

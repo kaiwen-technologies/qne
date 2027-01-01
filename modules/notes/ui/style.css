@@ -1,6 +1,7 @@
 main {
   display: grid;
   grid-template-columns: minmax(15rem, 22rem) 1fr;
+  grid-template-rows: minmax(0, 1fr);
   height: 100vh;
 }
 
@@ -59,6 +60,7 @@ main {
   flex-direction: column;
   gap: 0.75rem;
   min-width: 0;
+  min-height: 0;
   padding: 1.5rem 2rem 1rem;
 }
 
@@ -68,6 +70,15 @@ main {
   flex-direction: column;
   gap: 0.5rem;
   min-height: 0;
+  /* With room for the ring of what has the focus. */
+  margin: -0.25rem;
+  padding: 0.25rem;
+  overflow: auto;
+}
+
+/* Only the text gives way, and not without limit: then all of it scrolls. */
+.editor > * {
+  flex: none;
 }
 
 #title,
@@ -84,13 +95,14 @@ main {
 }
 
 #text {
-  flex: 1;
+  flex: 1 0 0;
+  min-height: 12rem;
   resize: none;
 }
 
-.page {
-  flex: 1;
-  min-height: 0;
+.editor > .page {
+  flex: 1 0 0;
+  min-height: 12rem;
   overflow: auto;
   padding: 0.5rem;
 }
@@ -109,6 +121,16 @@ main {
 
 .boxes span {
   overflow-wrap: anywhere;
+}
+
+.attached {
+  max-height: 32vh;
+  overflow: auto;
+}
+
+/* Nothing of it is there without photos. */
+.attached .news:empty {
+  display: none;
 }
 
 .linked {
@@ -154,6 +176,7 @@ main {
 @media (width < 44rem) {
   main {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
     height: auto;
   }
 
@@ -168,7 +191,11 @@ main {
   }
 
   #text,
-  .page {
+  .editor > .page {
     min-height: 50vh;
+  }
+
+  .attached {
+    max-height: none;
   }
 }

@@ -2016,7 +2016,7 @@ test("photos of the journal are kept beside their entry and come back with it", 
 
   choose(...Array.from({ length: 9 }, (_, index) => `p${index}`));
   await vi.waitFor(() => expect(shown()).toHaveLength(10));
-  await vi.waitFor(() => expect(document.body.textContent).toContain("has room for 10 photos"));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("room for 10 photos"));
   await vi.waitFor(() => expect(photos()).toHaveLength(10), { timeout: 5000 });
   await saved();
   vi.doUnmock("../shared/ui/photo.js");
@@ -2104,7 +2104,7 @@ test("photos of the journal that come late disturb nothing", async () => {
   press("Today");
   expect(shown()).toBe(10);
   // It is told when the user is back.
-  expect(document.querySelector(".news").textContent).toContain("has room for 10 photos");
+  expect(document.querySelector(".news").textContent).toContain("room for 10 photos");
 
   press("Delete photo 1 of 09:00");
   await vi.waitFor(() => expect(shown()).toBe(9));
@@ -2166,5 +2166,69 @@ test("a photo that finds no room names its entry, and the text is kept once it i
     timeout: 3000,
   });
   await vi.waitFor(() => expect(alert()).toBe(""), { timeout: 3000 });
+  vi.doUnmock("../shared/ui/photo.js");
+});
+
+test("photos of a note are kept with it, found, and deleted for good with it", async () => {
+  vi.doMock("../shared/ui/photo.js", () => ({
+    shrink: async ({ name }) => (name === "bad" ? undefined : `data:image/webp,${name}`),
+  }));
+  const photos = () => [...stored.keys()].filter((key) => key.startsWith("photo:"));
+  await import("../notes/ui/main.js");
+  press("New note");
+  const choose = (...names) => {
+    const files = document.querySelector(".editor [type=file]");
+    Object.defineProperty(files, "files", {
+      configurable: true,
+      value: names.map((name) => ({ name })),
+    });
+    files.dispatchEvent(new Event("change"));
+  };
+  // A new note is kept with its first photo, also without words.
+  choose("sea", "bad", "sky");
+  await vi.waitFor(() => expect(document.querySelectorAll(".photos img")).toHaveLength(2));
+  await vi.waitFor(() => expect(document.querySelector(".news").textContent).toContain("bad"));
+  await vi.waitFor(() => expect(first("note:")?.photos).toHaveLength(2), { timeout: 3000 });
+  expect(photos()).toHaveLength(2);
+
+  const field = document.querySelector(".photos input");
+  field.focus();
+  type(".photos input", "Harbour");
+  type("#text", "Trip");
+  expect(document.activeElement).toBe(field); // Nothing was drawn again.
+  expect(field.isConnected).toBe(true);
+  await vi.waitFor(
+    () =>
+      expect(first("note:")).toMatchObject({
+        text: "Trip",
+        photos: [{ text: "Harbour" }, { text: "" }],
+      }),
+    { timeout: 3000 },
+  );
+  type("[type=search]", "harbour");
+  expect(document.querySelectorAll(".note")).toHaveLength(1);
+  type("[type=search]", "");
+
+  press("Delete photo 2");
+  expect(document.querySelector("dialog").textContent).toContain("for good");
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(photos()).toHaveLength(1));
+  await vi.waitFor(() => expect(first("note:").photos).toHaveLength(1));
+
+  press("Show formatted");
+  expect(document.querySelector(".photos").textContent).toBe("Harbour");
+  expect(buttons().map((button) => button.textContent)).not.toContain("Add photos");
+  press("Edit the text");
+
+  press("Move to trash");
+  press("Trash");
+  document.querySelector(".note").click();
+  expect(document.querySelector(".photos button, .photos input")).toBeNull();
+  expect(document.querySelector(".photos img").alt).toBe("Harbour");
+  // One that no note names, because the module was closed at a bad moment.
+  stored.set(`photo:${first("note:").id}:left`, "x");
+  press("Delete for good");
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(stored.size).toBe(0), { timeout: 3000 });
   vi.doUnmock("../shared/ui/photo.js");
 });
