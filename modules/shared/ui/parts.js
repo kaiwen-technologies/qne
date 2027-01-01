@@ -117,7 +117,7 @@ export function lengthen(list, draw, items = ":scope > *") {
       shown += PART;
       draw();
       /** @type {HTMLElement | null | undefined} */ (
-        list.querySelectorAll(items)[first]?.querySelector("button")
+        list.querySelectorAll(items)[first]?.querySelector("button, summary")
       )?.focus();
     },
   });

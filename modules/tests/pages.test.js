@@ -2378,3 +2378,79 @@ test("a workout that cannot be stored stays on the page", async () => {
   await vi.waitFor(() => expect(first("workout:")).toBeDefined(), { timeout: 3000 });
   expect(alert()).toBe("");
 });
+
+test("a workout that had no room is stored once there is some", async () => {
+  stored.set("workout:2026-12-01:a", {
+    id: "a",
+    program: null,
+    title: "Old",
+    date: "2026-12-01",
+    begun: 1,
+    ended: 2,
+    exercises: [{ name: "Squat", sets: [{ reps: 5, weight: null }] }],
+  });
+  await import("../fitness/ui/main.js");
+  press("Start without a program");
+  await vi.waitFor(() => expect(document.querySelector(".add")).not.toBeNull());
+  type(".add", "Squat");
+  press("Add exercise");
+  await vi.waitFor(() => expect(stored.get("now").exercises).toHaveLength(1));
+  refuse = "full";
+  type(".reps", "7");
+  await vi.waitFor(() => expect(alert()).toContain("no room"));
+  type(".add", "Deadli");
+  refuse = undefined;
+  press("Delete: Old, Dec 1, 2026");
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(stored.get("now").exercises[0].sets[0].reps).toBe("7"), {
+    timeout: 3000,
+  });
+  expect(alert()).toBe("");
+  // Drawing again leaves the name that is being written.
+  expect(document.querySelector(".add").value).toBe("Deadli");
+});
+
+test("a program that is written while it is stored is not doubled or lost", async () => {
+  stored.set("workout:2026-12-01:a", {
+    id: "a",
+    program: null,
+    title: "Old",
+    date: "2026-12-01",
+    begun: 1,
+    ended: 2,
+    exercises: [{ name: "Squat", sets: [{ reps: 5, weight: null }] }],
+  });
+  await import("../fitness/ui/main.js");
+  const programs = () => [...stored].filter(([key]) => key.startsWith("program:"));
+  const isOffered = () => buttons().some((b) => b.ariaLabel?.startsWith("Do it again"));
+  expect(isOffered()).toBe(true);
+  press("New program");
+  expect(isOffered()).toBe(false);
+  type(".title", "One");
+  type(".name", "Squat");
+  press("Save");
+  type(".title", "Two");
+  press("Save");
+  await vi.waitFor(() => expect(first("program:")?.name).toBe("Two"));
+  expect(programs()).toHaveLength(1);
+  await vi.waitFor(() => expect(isOffered()).toBe(true));
+
+  press("New program");
+  type(".title", "Three");
+  type(".name", "Squat");
+  const { write } = qne.storage;
+  let go;
+  qne.storage.write = (changes) =>
+    new Promise((resolve) => {
+      go = () => resolve(write(changes));
+    });
+  press("Save");
+  await vi.waitFor(() => expect(go).toBeDefined());
+  press("Cancel");
+  press("New program");
+  type(".title", "Four");
+  go();
+  await vi.waitFor(() => expect(programs()).toHaveLength(2));
+  await new Promise((done) => setTimeout(done, 20));
+  expect(document.querySelector(".title").value).toBe("Four");
+});

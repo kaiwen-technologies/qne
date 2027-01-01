@@ -77,7 +77,29 @@ test("a program begins with the numbers of the last time, unless it was changed 
   const other = workout("2027-01-06", { Bench: [set(5, 100)] });
   expect(sets([other, late, early])).toEqual([["8x42,5", "7x42,5", "7x42,5"], ["5x"]]);
   expect(sets([other, early])).toEqual([["10x40", "10x40", "10x40"], ["5x"]]);
+  // One that was left out the last time begins as the time before.
+  const dips = workout("2027-01-04", { Dips: [set(12)] }, mine);
+  expect(sets([late, dips])[1]).toEqual(["12x"]);
   expect(lastTime([other, late], "bench")).toEqual([set(5, 100)]);
+});
+
+test("an exercise that is in a program twice begins at its own place", () => {
+  const exercises = [
+    { name: "Bench", sets: 1, reps: 10, weight: 20 },
+    { name: "Bench", sets: 2, reps: 5, weight: 80 },
+  ];
+  const program = { id: "p", name: "", exercises, created: 0, changed: 0 };
+  const last = workout("2027-01-05", {}, { program: "p" });
+  last.exercises = [
+    { name: "Bench", sets: [set(10, 25)] },
+    { name: "Bench", sets: [set(5, 85)] },
+  ];
+  const sets = (workouts) =>
+    follow(program, workouts, "en").exercises.map((one) => one.sets.map(({ weight }) => weight));
+  expect(sets([last])).toEqual([["25"], ["85", "85"]]);
+  // Which of the two was left out is not known.
+  last.exercises.shift();
+  expect(sets([last])).toEqual([["20"], ["80", "80"]]);
 });
 
 test("only the sets that are ticked are kept", () => {

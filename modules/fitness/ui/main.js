@@ -47,7 +47,8 @@ const programs = new Map();
 let workouts = [];
 /** @type {Now | undefined} */
 let now;
-/** @type {{ of?: Program, draft: Draft } | undefined} The program that is being written. */
+/** @typedef {{ id: string, of?: Program, draft: Draft }} Editing */
+/** @type {Editing | undefined} The program that is being written. */
 let editing;
 /** The exercise of which the progress is shown, as `same` gives it. */
 let chosen = "";
@@ -143,9 +144,13 @@ const change = (make, then) =>
     }
     then();
     show();
+    // What could not be stored before may have room now.
+    if (failed && now) keep();
     return true;
   });
 
+/** The name of an exercise that is being added. */
+let adding = "";
 let queued = false;
 /** Whether the alert is about what is being typed. */
 let failed = false;
@@ -236,12 +241,13 @@ function drawProgram(program) {
 
 /** @param {Program} [of] */
 function edit(of) {
-  editing = { of, draft: makeDraft(of, language) };
+  editing = { id: of?.id ?? crypto.randomUUID(), of, draft: makeDraft(of, language) };
   alert.textContent = said.textContent = "";
+  showHistory();
   draw(".title");
 }
 
-/** @param {{ of?: Program, draft: Draft }} what
+/** @param {Editing} what
  * @returns {Node[]} */
 function drawDraft({ of, draft }) {
   const texts = t();
@@ -249,7 +255,7 @@ function drawDraft({ of, draft }) {
   const title = el("input", {
     type: "text",
     className: "title",
-    maxLength: 100,
+    maxLength: 80,
     value: draft.name,
     oninput: () => {
       draft.name = title.value;
@@ -266,7 +272,7 @@ function drawDraft({ of, draft }) {
       const input = el("input", {
         type: "text",
         className: what,
-        maxLength: what === "name" ? 100 : 7,
+        maxLength: what === "name" ? 80 : 7,
         value: one[what],
         oninput: () => {
           one[what] = input.value;
@@ -329,7 +335,10 @@ function drawDraft({ of, draft }) {
 async function save() {
   const what = editing;
   if (!what) return;
-  const made = makeProgram(what.draft, language, what.of);
+  const made = makeProgram(what.draft, language, {
+    id: what.id,
+    created: what.of?.created ?? Date.now(),
+  });
   if ("wrong" in made) {
     const { wrong, at } = made;
     return refuse(wrong, wrong === "title" ? ".title" : `li:nth-child(${at + 1}) .${wrong}`);
@@ -340,6 +349,7 @@ async function save() {
     () => (editing === what ? { [PROGRAM + program.id]: program } : undefined),
     () => {
       programs.set(PROGRAM + program.id, program);
+      if (editing !== what) return;
       // What was typed meanwhile is not in it.
       if (JSON.stringify(what.draft) === before) leave(program.id);
       else what.of = program;
@@ -351,6 +361,7 @@ async function save() {
 function leave(id = editing?.of?.id) {
   editing = undefined;
   alert.textContent = "";
+  showHistory();
   draw(id ? `[data-id="${CSS.escape(id)}"] .edit` : ".new");
 }
 
@@ -382,6 +393,7 @@ async function begin(make) {
     },
     () => {
       now = made;
+      adding = "";
       said.textContent = "";
     },
   );
@@ -403,7 +415,11 @@ function drawNow(workout) {
   const name = el("input", {
     type: "text",
     className: "add",
-    maxLength: 100,
+    value: adding,
+    oninput: () => {
+      adding = name.value;
+    },
+    maxLength: 80,
     "aria-label": texts.exercise,
     onkeydown: (/** @type {KeyboardEvent} */ event) => {
       if (event.key === "Enter" && !event.isComposing) add();
@@ -420,6 +436,7 @@ function drawNow(workout) {
     alert.textContent = "";
     const [last] = lastTime(workouts, name.value);
     const set = last ? typedSet(last, language) : { reps: "", weight: "" };
+    adding = "";
     exercises.push({ name: name.value.trim(), sets: [{ ...set, done: false }] });
     keep();
     draw(".exercise:last-child .reps");

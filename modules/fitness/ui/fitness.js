@@ -92,7 +92,7 @@ export const emptyExercise = () => ({ name: "", sets: "3", reps: "10", weight: "
 /** The program that was written, or what is wrong: a field, and of which exercise.
  * @param {Draft} draft
  * @param {"en" | "tr"} language
- * @param {Program} [before]
+ * @param {{ id: string, created: number }} [before]
  * @returns {{ program: Program } | { wrong: "title" | "name" | "sets" | "reps" | "weight", at: number }} */
 export function makeProgram(draft, language, before) {
   const name = draft.name.trim();
@@ -154,18 +154,30 @@ const begun = ({ id, title }, exercises, language) => ({
   })),
 });
 
-/** A workout with a program. It begins with the numbers of the last time, unless the program was
- * changed since.
+/** A workout with a program. Each exercise begins with the numbers of the last time that it was done
+ * in this program, unless the program was changed since.
  * @param {Program} program
  * @param {Workout[]} workouts In order.
  * @param {"en" | "tr"} language */
 export function follow(program, workouts, language) {
-  const before = workouts.find((one) => one.program === program.id && one.begun > program.changed);
-  const exercises = program.exercises.map(({ name, sets, reps, weight }) => {
-    const last = before ? lastTime([before], name) : [];
+  const before = workouts.filter(
+    (one) => one.program === program.id && one.begun > program.changed,
+  );
+  const exercises = program.exercises.map(({ name, sets, reps, weight }, place) => {
+    /** @param {{ name: string }} one */
+    const isSame = (one) => same(one.name) === same(name);
+    // One that is there twice, such as to warm up, is found again by its place among them.
+    const all = program.exercises.filter(isSame).length;
+    const at = program.exercises.slice(0, place).filter(isSame).length;
+    const last = before
+      .map((workout) => workout.exercises.filter(isSame))
+      .find((found) => found.length === all)?.[at]?.sets;
     return {
       name,
-      sets: Array.from({ length: sets }, (_, at) => last[at] ?? last.at(-1) ?? { reps, weight }),
+      sets: Array.from(
+        { length: sets },
+        (_, set) => last?.[set] ?? last?.at(-1) ?? { reps, weight },
+      ),
     };
   });
   return begun({ id: program.id, title: program.name }, exercises, language);

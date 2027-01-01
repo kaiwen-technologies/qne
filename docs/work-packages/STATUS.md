@@ -67,7 +67,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
-`feat/wp-08-fitness`, Windows 11, 2027-01-01, no CI at the time of writing: a new module, Fitness. The only Rust change is its name in the test that checks the modules. @@RESULT
+`feat/wp-08-fitness`, Windows 11, 2027-01-01, no CI at the time of writing: a new module, Fitness. The only Rust change is its name in the test that checks the modules. The 159 tests of the modules, those of `qne-module-cli` and `personal` passed; `personal` leaves a workout in the real window in the middle, starts Qne again and finishes it. In a browser with 1,500 workouts, typing, adding a set, choosing an exercise and showing 100 more took 1 to 43 ms, once each. The page was looked at at 320 and 1205 px. One AI review found four medium and three small problems. All were fixed, six of them with a test, and the fixes were not reviewed again
 
 `feat/wp-07-note-photos`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The photo code of Journal is now shared with Notes. The 147 tests of the modules and `personal` passed; `personal` adds a photo to a note in the real window and finds it with its words after a restart. Notes was looked at in a browser at 320 and 1024 px. One AI review found one medium and four small problems. All were fixed, and the fixes were not reviewed again; the one about links that are renewed while a photo is added has no test
 
