@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { find, moveMonth, newEntry, ofDay, weeksOf, yearsBefore } from "../journal/ui/store.js";
+import { find, newEntry, ofDay, yearsBefore } from "../journal/ui/store.js";
+import { moveMonth, weeksOf } from "../shared/ui/days.js";
 
 test("an entry belongs to the chosen day, with the time of now", () => {
   const entry = newEntry("2026-12-30", "a", new Date(2026, 11, 31, 9, 5));

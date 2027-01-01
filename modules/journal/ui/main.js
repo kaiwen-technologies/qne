@@ -1,22 +1,10 @@
-import { today } from "./days.js";
+import { moveMonth, today, weeksOf } from "./days.js";
 import { marked } from "./format.js";
 import { drawPage } from "./page.js";
 import { el, lengthen, problem } from "./parts.js";
 import { PHOTO, Photos, photoKey } from "./photos.js";
 import { Saver } from "./saver.js";
-import {
-  ENTRY,
-  find,
-  gist,
-  keyOf,
-  load,
-  moveMonth,
-  newEntry,
-  ofDay,
-  TEMPLATE,
-  weeksOf,
-  yearsBefore,
-} from "./store.js";
+import { ENTRY, find, gist, keyOf, load, newEntry, ofDay, TEMPLATE, yearsBefore } from "./store.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./store.js").Entry} Entry */

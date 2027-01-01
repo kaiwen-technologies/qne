@@ -1,5 +1,6 @@
 // What a habit is, and how it goes. Nothing here knows about the page.
 import { around, count, monday, today, uncount } from "./days.js";
+import { REMIND } from "./reminders.js";
 
 /**
  * @typedef {object} Habit
@@ -15,7 +16,7 @@ import { around, count, monday, today, uncount } from "./days.js";
  *
  * @typedef {import("./days.js").Per} Per
  * @typedef {Pick<Habit, "goal" | "per">} Goal
- * @typedef {{ at: number, title: string }} Reminder
+ * @typedef {import("./reminders.js").Reminder} Reminder
  */
 
 export const HABIT = "habit:";
@@ -25,9 +26,6 @@ export const DAYS = "days:";
  * amount of its time is in `DAYS` as well, so another amount later changes no day before. */
 export const MUCH = "much:";
 
-/** What Qne was asked to show: `remind:<habit>:<date>`, a `Reminder`, or `false` while it is not
- * known whether Qne has it. */
-export const REMIND = "remind:";
 /** Qne shows a notification once, so the next days are planned whenever the module is open. */
 export const AHEAD = 7;
 

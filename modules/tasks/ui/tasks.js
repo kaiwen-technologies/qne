@@ -1,5 +1,5 @@
 // What a task is, when it is due, and what is written down. Nothing here knows about the page.
-import { count, today, uncount, weekday } from "./days.js";
+import { count, inMonth, today, uncount, weekday } from "./days.js";
 
 /** @typedef {"daily" | "weekdays" | "weekly" | "monthly" | "yearly"} Repeat */
 /** @typedef {{ title: string, done: boolean }} Step */
@@ -35,18 +35,6 @@ export const TASK = "task:";
 export const DONE = "done:";
 /** Kept with a change until Qne has been told of it. The module can be closed in between. */
 export const TELL = "tell:";
-
-/** `day` in the month that is `months` after that of `date`, or its last day.
- * @param {string} date
- * @param {number} months
- * @param {number} day */
-function inMonth(date, months, day) {
-  const [year = 0, month = 1] = date.split("-").map(Number);
-  const last = new Date(Date.UTC(year, month + months, 0)).getUTCDate();
-  return new Date(Date.UTC(year, month - 1 + months, Math.min(day, last)))
-    .toISOString()
-    .slice(0, 10);
-}
 
 /** The first date after both the task's own and `after`. Days that were missed are left out.
  * @param {Task} task
