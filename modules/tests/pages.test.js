@@ -18,6 +18,7 @@ beforeEach(() => {
     else stored.set(key, structuredClone(value));
   };
   vi.stubGlobal("CSS", { escape: String });
+  Element.prototype.scrollIntoView = () => {}; // jsdom has no layout.
   HTMLDialogElement.prototype.showModal ??= function () {
     this.open = true;
   };
@@ -798,7 +799,18 @@ test("a note can go back to an older version, and takes its versions with it", a
   press("Older versions (1)");
   document.querySelector(".versions button").click();
   await vi.waitFor(() => expect(document.querySelector("dialog")).not.toBeNull());
-  expect(document.querySelector("dialog p").textContent).toBe("Plan\n\na <b>long</b> text");
+  const shown = [...document.querySelectorAll("dialog p *")];
+  expect(shown.map(({ tagName, textContent }) => [tagName, textContent])).toEqual([
+    ["SPAN", "Plan"],
+    ["SPAN", "\n\n"],
+    ["DEL", "oops"],
+    ["INS", "a <b>long</b> text"],
+  ]);
+  // Only a key press on a button decides here.
+  const marks = document.querySelector("dialog input");
+  marks.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  marks.click();
+  expect(document.querySelector("dialog .plain")).not.toBeNull();
   press("Go back to this");
   await vi.waitFor(() => expect(stored.get("note:a").text).toBe("a <b>long</b> text"));
   expect(document.querySelector("#text").value).toBe("a <b>long</b> text");
@@ -811,6 +823,31 @@ test("a note can go back to an older version, and takes its versions with it", a
   press("Empty the trash");
   document.querySelector("dialog button:last-child").click();
   await vi.waitFor(() => expect(stored.size).toBe(0));
+});
+
+test("an older version says what would change in the title and the tags as well", async () => {
+  const now = { ...old, id: "a", title: "Plan", text: "buy milk", tags: ["home"] };
+  stored.set("note:a", { ...now, versions: [1, 2, 3] });
+  stored.set("old:a:1", { title: "", text: "Plan\n\nbuy milk", tags: ["home"] });
+  stored.set("old:a:2", { title: "Plan", text: "buy milk", tags: ["work"] });
+  stored.set("old:a:3", { title: "Plan", text: "buy milk", tags: ["home"] });
+  await import("../notes/ui/main.js");
+  document.querySelector(".note").click();
+  press("Older versions (3)");
+  const read = async (index) => {
+    document.querySelectorAll(".versions button")[index].click();
+    await vi.waitFor(() => expect(document.querySelector("dialog")).not.toBeNull());
+    const said = document.querySelector("dialog .compared").textContent;
+    const marks = [...document.querySelectorAll("dialog :is(ins, del)")];
+    press("Cancel");
+    await vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
+    return [said.includes("the same as now"), marks.map((one) => one.tagName + one.textContent)];
+  };
+  const all = [await read(0), await read(1), await read(2)];
+  expect(all).toContainEqual([true, []]);
+  expect(all).toContainEqual([false, ["DEL#home", "INS#work"]]);
+  // The same words, but not in the same fields.
+  expect(all).toContainEqual([false, ["DELPlan", "INSPlan\n\n"]]);
 });
 
 test("a text is not replaced before its older version is stored", async () => {

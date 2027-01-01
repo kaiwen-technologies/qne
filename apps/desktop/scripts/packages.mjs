@@ -868,7 +868,9 @@ const scenarios = {
           ${body} })()`);
       const shows = (text) =>
         until(`${id} shows ${text}`, () =>
-          run(`return document.body?.innerText.includes(${JSON.stringify(text)})`),
+          // Before the page is drawn, `innerText` has what is hidden as well.
+          run(`return document.body?.checkVisibility() &&
+            document.body.innerText.includes(${JSON.stringify(text)})`),
         );
       return { run, shows };
     };
