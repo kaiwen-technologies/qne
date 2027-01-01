@@ -15,6 +15,8 @@ const TRIES = /** @type {const} */ ([
 ]);
 /** A larger file would take too much memory. */
 const LARGEST_FILE = 30 * 1024 * 1024;
+/** Four bytes each, however small the file is. */
+const MOST_PIXELS = 100_000_000;
 
 /** The sides of a picture that is not larger than `longest`.
  * @param {{ width: number, height: number }} picture
@@ -27,24 +29,42 @@ export function fitted({ width, height }, longest) {
   };
 }
 
-/** The photo as an address with all of it inside, or nothing if it cannot be read.
+/** Reads the file, but does not unpack the picture: its sides are known before.
+ * @param {File} file
+ * @returns {Promise<HTMLImageElement>} */
+const opened = (file) =>
+  new Promise((resolve, reject) => {
+    const picture = new Image();
+    picture.onload = () => resolve(picture);
+    picture.onerror = reject;
+    const reader = new FileReader();
+    reader.onload = () => {
+      picture.src = String(reader.result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+
+/** The photo as an address with all of it inside, or nothing if it cannot be used.
  * @param {File} file
  * @returns {Promise<string | undefined>} */
 export async function shrink(file) {
   if (file.size > LARGEST_FILE) return;
-  let picture;
   try {
-    picture = await createImageBitmap(file);
-    const canvas = document.createElement("canvas");
+    const picture = await opened(file);
+    const { naturalWidth: width, naturalHeight: height } = picture;
+    if (!width || !height || width * height > MOST_PIXELS) return;
+    /** @type {HTMLImageElement | HTMLCanvasElement} */
+    let from = picture;
     for (const [longest, quality] of TRIES) {
-      Object.assign(canvas, fitted(picture, longest));
-      canvas.getContext("2d")?.drawImage(picture, 0, 0, canvas.width, canvas.height);
+      const canvas = document.createElement("canvas");
+      Object.assign(canvas, fitted({ width, height }, longest));
+      canvas.getContext("2d")?.drawImage(from, 0, 0, canvas.width, canvas.height);
       const address = canvas.toDataURL("image/webp", quality);
       if (address.startsWith("data:image/webp") && address.length <= LARGEST_PHOTO) return address;
+      from = canvas; // The large one is unpacked only once.
     }
   } catch {
     // It is no picture, or a broken one.
-  } finally {
-    picture?.close();
   }
 }

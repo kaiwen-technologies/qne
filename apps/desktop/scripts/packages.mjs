@@ -998,7 +998,7 @@ const scenarios = {
           resolve();
         }));`);
       await board.shows("Deniz");
-      await board.run(`button("Move forward: Deniz").click();`);
+      await board.run(`button("Move earlier: Deniz").click();`);
       await board.shows("Now at place 1 of 2.");
       await leave();
 

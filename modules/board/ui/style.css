@@ -86,6 +86,10 @@ select {
   color: #1e1803;
 }
 
+.card:not(.tone-plain) :focus-visible {
+  outline-color: currentColor;
+}
+
 .words {
   white-space: pre-wrap;
 }
@@ -164,6 +168,10 @@ blockquote {
 .controls button[aria-disabled="true"] {
   cursor: default;
   opacity: 0.4;
+}
+
+.controls button:focus-visible {
+  opacity: 1;
 }
 
 .card:has(.controls) {

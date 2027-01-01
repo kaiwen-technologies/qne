@@ -1830,8 +1830,8 @@ test("cards are moved, deleted and brought back with their photo", async () => {
   expect(document.querySelector(".photo img").alt).toBe("Photo without a description");
 
   press("Edit the board");
-  press("Move forward: One");
-  press("Move back: One");
+  press("Move earlier: One");
+  press("Move later: One");
   await vi.waitFor(() => expect(onBoard()).toEqual(["b", "a", "c"]));
   expect(document.querySelector(".row [role=status]").textContent).toBe("Now at place 2 of 3.");
 
@@ -1851,9 +1851,11 @@ test("the mouse drags a card to the place of another", async () => {
   await import("../board/ui/main.js");
   press("Edit the board");
   const card = (id) => document.querySelector(`.card[data-id=${id}]`);
-  const drag = (type, x, pointerType = "mouse") => {
-    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 0 });
-    card("a").dispatchEvent(Object.assign(event, { pointerType, pointerId: 1 }));
+  const drag = (type, x, pointerType = "mouse", buttons = 1) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 0, buttons });
+    // A quick mouse has left the card before it moves.
+    const on = type === "pointerdown" ? card("a") : card("b");
+    on.dispatchEvent(Object.assign(event, { pointerType, pointerId: 1 }));
   };
   card("a").setPointerCapture = () => {};
   document.elementsFromPoint = () => [card("a"), card("c")];
@@ -1865,6 +1867,11 @@ test("the mouse drags a card to the place of another", async () => {
   expect(card("a").className).not.toContain("held");
   drag("pointermove", 50);
   expect(card("c").className).toContain("over");
+  // Released where the page could not see it.
+  drag("pointermove", 60, "mouse", 0);
+  expect(card("a").className).not.toContain("held");
+  drag("pointerdown", 0);
+  drag("pointermove", 50);
   drag("pointerup", 50);
   await vi.waitFor(() => expect(onBoard()).toEqual(["b", "c", "a"]));
 });
@@ -1897,4 +1904,65 @@ test("boards that cannot be read are not written over", async () => {
   await import("../board/ui/main.js");
   expect(alert()).toContain("could not be read");
   expect(buttons()).toEqual([]);
+});
+
+test("a photo is waited for in the dialog, and only the last chosen file counts", async () => {
+  /** What answers for each file, by its name. */
+  const ready = {};
+  vi.doMock("../board/ui/photo.js", () => ({
+    shrink: ({ name }) => new Promise((resolve) => (ready[name] = resolve)),
+  }));
+  stored.set("board:x", { id: "x", name: "2027", created: 1, cards: ["a"] });
+  ofBoard("a", "photo", "Sea");
+  stored.set("photo:a", "old");
+  await import("../board/ui/main.js");
+  const choose = (name) => {
+    const field = document.querySelector("dialog [type=file]");
+    Object.defineProperty(field, "files", { configurable: true, value: [{ name }] });
+    field.dispatchEvent(new Event("change"));
+  };
+  const wrong = () => document.querySelector("dialog [role=alert]").textContent;
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+  press("Edit the board");
+  press("Edit: Sea");
+  choose("slow");
+  choose("good");
+  ready.good("new");
+  await settle();
+  ready.slow(undefined);
+  await settle();
+  expect(wrong()).toBe("");
+
+  choose("broken");
+  press("Save");
+  press("Save");
+  expect(document.querySelector("dialog [role=status]").textContent).toBe("Preparing the photo…");
+  ready.broken(undefined);
+  await settle();
+  expect(wrong()).toContain("cannot be used");
+  expect(stored.get("photo:a")).toBe("old");
+  // It was said, so now the good one before is kept.
+  press("Save");
+  await vi.waitFor(() => expect(stored.get("photo:a")).toBe("new"));
+  await vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
+
+  press("Edit: Sea");
+  choose("late");
+  press("Save");
+  press("Cancel");
+  ready.late("unwanted");
+  await settle();
+  expect(stored.get("photo:a")).toBe("new");
+  vi.doUnmock("../board/ui/photo.js");
+});
+
+test("a full board takes no more cards", async () => {
+  const ids = Array.from({ length: 200 }, (_, index) => `c${index}`);
+  stored.set("board:x", { id: "x", name: "2027", created: 1, cards: ids });
+  for (const id of ids) ofBoard(id, "text", id);
+  await import("../board/ui/main.js");
+  press("Edit the board");
+  press("Text");
+  expect(alert()).toContain("no room for more cards");
+  expect(document.querySelector("dialog")).toBeNull();
 });

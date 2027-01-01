@@ -36,6 +36,7 @@ const photos = new Map();
 let open;
 let arranging = false;
 let loaded = false;
+let failed = false;
 /** What brings back the card that was deleted last.
  * @type {Record<string, unknown> | undefined} */
 let before;
@@ -110,9 +111,9 @@ const inTurn = turns();
  * @returns {Promise<boolean>} */
 function change(make, message = "") {
   return inTurn(async () => {
+    alert.textContent = "";
     const changes = make();
     if (!changes) return false;
-    alert.textContent = "";
     try {
       await qne.storage.write(/** @type {Record<string, never>} */ (changes));
     } catch (error) {
@@ -222,6 +223,7 @@ async function askCard(card, title, keep) {
   const size = select(SIZES, texts.sizes, card.size);
   const tone = select(TONES, texts.tones, card.tone);
   const wrong = el("p", { role: "alert" });
+  const waiting = el("p", { role: "status" });
   const preview = el("img", { alt: "", className: "preview", hidden: true });
   const meaning = el("p", { className: "muted", id: "photo-meaning" }, texts.photoMeaning);
   /** @param {string | undefined} address */
@@ -240,14 +242,16 @@ async function askCard(card, title, keep) {
       const [chosen] = file.files ?? [];
       if (!chosen) return;
       const last = photo;
-      const mine = shrink(chosen).then(async (address) => {
-        broken = !address;
-        wrong.textContent = broken ? texts.photoFailed : "";
-        return address ?? (await last);
-      });
+      wrong.textContent = "";
+      const made = shrink(chosen);
+      // Without a new one, the one before stays.
+      const mine = made.then((address) => address ?? last);
       photo = mine;
-      const address = await mine;
-      if (photo === mine) look(address);
+      const good = await made;
+      if (photo !== mine) return; // Another file was chosen meanwhile.
+      broken = !good;
+      if (broken) wrong.textContent = texts.photoFailed;
+      look(await mine);
     },
   });
   const content = el(
@@ -260,24 +264,24 @@ async function askCard(card, title, keep) {
     kind === "quote" && labelled(texts.by, by),
     labelled(texts.size, size),
     kind !== "photo" && labelled(texts.tone, tone),
+    waiting,
     wrong,
   );
-  // What is missing or could not be stored is asked again, and nothing has to be written twice.
-  for (let first = true; ; first = false) {
-    const answer = confirmed({ title, cancel: texts.cancel, confirm: texts.save }, content);
-    if (first) (kind === "photo" ? file : text).focus();
-    if (!(await answer)) return false;
-    const address = await photo;
-    if (broken) {
-      broken = false; // Said once. Then the one before stays.
-      continue;
+  const attempt = async () => {
+    broken = false;
+    waiting.textContent = kind === "photo" ? texts.preparing : "";
+    let address;
+    for (let seen; seen !== photo; ) {
+      seen = photo;
+      address = await seen;
     }
+    await undefined; // So that a file that cannot be used was noticed.
+    waiting.textContent = "";
+    if (broken || !content.isConnected) return false;
     const missing =
       kind === "photo" ? !address && texts.needsPhoto : !text.value.trim() && texts.needsText;
-    if (missing) {
-      wrong.textContent = missing;
-      continue;
-    }
+    wrong.textContent = missing || "";
+    if (missing) return false;
     const written = {
       ...card,
       text: text.value.trim(),
@@ -287,8 +291,11 @@ async function askCard(card, title, keep) {
     };
     if (await keep(written, kind === "photo" ? address : undefined)) return true;
     wrong.textContent = alert.textContent;
-    if (!wrong.textContent) return false; // There is nothing to change any more.
-  }
+    return !wrong.textContent; // There is nothing to change any more.
+  };
+  const answer = confirmed({ title, cancel: texts.cancel, confirm: texts.save }, content, attempt);
+  (kind === "photo" ? file : text).focus();
+  return answer;
 }
 
 /** @param {Kind} kind */
@@ -419,25 +426,28 @@ function draggable(item, id) {
   let held;
   /** @type {Element | undefined} */
   let over;
-  const end = () => {
+  // On the page, because a quick mouse has left the card before the first of them.
+  const events = { pointermove: follow, pointerup: drop, pointercancel: end };
+  const names = /** @type {(keyof typeof events)[]} */ (Object.keys(events));
+  function end() {
+    for (const name of names) document.removeEventListener(name, events[name]);
     over?.classList.remove("over");
     item.classList.remove("held");
     item.style.transform = "";
     held = over = undefined;
-  };
-  item.addEventListener("pointerdown", (event) => {
-    const { target, button, pointerType, clientX: x, clientY: y } = event;
-    if (button || pointerType === "touch" || !(target instanceof Element)) return;
-    if (target.closest("button, input, label")) return;
-    held = { x, y, begun: false };
-    item.setPointerCapture(event.pointerId);
-  });
-  item.addEventListener("pointermove", ({ clientX, clientY }) => {
+  }
+  /** @param {PointerEvent} event */
+  function follow({ clientX, clientY, buttons, pointerId }) {
     if (!held) return;
+    if (!(buttons & 1)) return end(); // Released where the page could not see it.
     const [x, y] = [clientX - held.x, clientY - held.y];
-    if (!held.begun && Math.hypot(x, y) < BEGIN) return;
-    held.begun = true;
-    item.classList.add("held");
+    if (!held.begun) {
+      if (Math.hypot(x, y) < BEGIN) return;
+      held.begun = true;
+      // Not before, or a click would no longer reach the box of a goal.
+      item.setPointerCapture(pointerId);
+      item.classList.add("held");
+    }
     item.style.transform = `translate(${x}px, ${y}px)`;
     over?.classList.remove("over");
     over =
@@ -446,13 +456,20 @@ function draggable(item, id) {
         .map((one) => one.closest(".card"))
         .find((one) => one && one !== item && list.contains(one)) ?? undefined;
     over?.classList.add("over");
-  });
-  item.addEventListener("pointerup", () => {
+  }
+  function drop() {
     const other = held?.begun ? over?.getAttribute("data-id") : undefined;
     end();
     if (other) move(id, (ids) => ids.indexOf(other));
+  }
+  item.addEventListener("pointerdown", (event) => {
+    const { target, button, pointerType, clientX: x, clientY: y } = event;
+    if (button || pointerType === "touch" || !(target instanceof Element)) return;
+    if (target.closest("button, input")) return;
+    held = { x, y, begun: false };
+    for (const name of names) document.addEventListener(name, events[name]);
   });
-  item.addEventListener("pointercancel", end);
+  item.addEventListener("lostpointercapture", end);
 }
 
 /** @param {Card} card
@@ -561,8 +578,8 @@ function show() {
   hint.textContent = texts.drag;
   hint.hidden = some.length < 2;
   tools.hidden = !loaded || (Boolean(board) && !arranging);
-  nothing.textContent = board ? texts.noCards : texts.empty;
-  nothing.hidden = !loaded || some.length > 0;
+  nothing.textContent = loaded ? (board ? texts.noCards : texts.empty) : texts.loading;
+  nothing.hidden = failed || some.length > 0;
 
   const active = document.activeElement;
   const [id, control] = [
@@ -590,6 +607,7 @@ try {
   loaded = true;
 } catch {
   // Writing now could hide what is there.
+  failed = true;
   alert.textContent = t().loadFailed;
 }
 show();

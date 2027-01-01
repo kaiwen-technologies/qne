@@ -32,22 +32,34 @@ test("a photo keeps its shape and is never made larger", () => {
   expect(fitted({ width: 9000, height: 1 }, 320)).toEqual({ width: 320, height: 1 });
 });
 
-test("the first copy of a photo that fits is taken, and what is no picture is refused", async () => {
-  const close = vi.fn();
-  vi.stubGlobal("createImageBitmap", async ({ name }) => {
-    if (name !== "a.png") throw new Error("broken");
-    return { width: 2000, height: 1000, close };
-  });
+test("the first copy of a photo that fits is taken, and what cannot be used is refused", async () => {
+  let sides = [2000, 1000];
+  vi.stubGlobal(
+    "Image",
+    class {
+      set src(address) {
+        [this.naturalWidth, this.naturalHeight] = sides;
+        // "broken" in base64
+        queueMicrotask(address.endsWith("YnJva2Vu") ? this.onerror : this.onload);
+      }
+    },
+  );
   const { prototype } = HTMLCanvasElement;
-  vi.spyOn(prototype, "getContext").mockReturnValue({ drawImage() {} });
+  const drawImage = vi.fn();
+  vi.spyOn(prototype, "getContext").mockReturnValue({ drawImage });
   vi.spyOn(prototype, "toDataURL").mockImplementation(function () {
     return "data:image/webp;base64,".padEnd(this.width > 800 ? LARGEST_PHOTO + 1 : this.width, "A");
   });
   expect(await shrink(new File(["x"], "a.png"))).toHaveLength(800);
-  expect(close).toHaveBeenCalledOnce();
-  expect(await shrink(new File(["x"], "b.txt"))).toBeUndefined();
-  expect(await shrink({ size: 31 * 1024 * 1024, name: "a.png" })).toBeUndefined();
+  expect(await shrink(new File(["broken"], "b.txt"))).toBeUndefined();
+  expect(await shrink({ size: 31 * 1024 * 1024 })).toBeUndefined();
+  // A small file can hold a picture that fills the memory. It is not drawn at all.
+  drawImage.mockClear();
+  sides = [17_000, 17_000];
+  expect(await shrink(new File(["x"], "a.png"))).toBeUndefined();
+  expect(drawImage).not.toHaveBeenCalled();
   // Never one that could not be stored.
+  sides = [2000, 1000];
   prototype.toDataURL.mockReturnValue("data:image/webp;".padEnd(LARGEST_PHOTO + 1));
   expect(await shrink(new File(["x"], "a.png"))).toBeUndefined();
 });
