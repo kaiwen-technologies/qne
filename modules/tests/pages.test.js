@@ -1694,3 +1694,50 @@ test("a new entry that only got a tick is kept, marks its day and comes back aft
   type("[type=search]", "Water");
   expect(buttons().map((button) => button.textContent)).not.toContain("Edit the text");
 });
+
+test("tasks are found by their titles and steps, also those that are done", async () => {
+  const plain = { date: null, time: null, repeat: null, day: null, done: null, created: 1 };
+  const steps = [{ title: "Çay", done: false }];
+  stored.set("task:a", { ...plain, id: "a", title: "Shop", steps });
+  stored.set("task:b", { ...plain, id: "b", title: "Call" });
+  stored.set("task:c", { ...plain, id: "c", title: "Tea cups", done: 5 });
+  for (let n = 0; n < 101; n++) {
+    const done = { task: "x", title: n ? "Run" : "Drink tea", date: "2027-01-01", done: n };
+    stored.set(`done:x:${n}`, done);
+  }
+  await import("../tasks/ui/main.js");
+  const names = () => [...document.querySelectorAll("li[data-id]")].map((one) => one.dataset.id);
+  const details = [...document.querySelectorAll("main > details")][0];
+  const done = () => [...details.querySelectorAll("li")].map((one) => one.firstChild.textContent);
+  const found = () => document.querySelector(".search [role=status]").textContent;
+  expect(done()).not.toContain("Drink tea");
+  expect(details.textContent).toContain("These are the last 100.");
+
+  type("[type=search]", "cay");
+  expect(names()).toEqual(["a"]);
+  expect(found()).toBe("Found: 1 to do, 0 done");
+  type("[type=search]", "tea");
+  expect(names()).toEqual([]);
+  expect(details.open).toBe(true);
+  expect(done()).toEqual(["Tea cups", "Drink tea"]);
+  type("[type=search]", "nowhere");
+  expect(found()).toBe("Nothing found.");
+
+  // One that is being changed stays, also when it no longer fits.
+  type("[type=search]", "call");
+  press("Edit: Call");
+  type("li .title", "Write");
+  type("[type=search]", "shop");
+  expect(names().toSorted()).toEqual(["a", "b"]);
+  expect(document.querySelector("li .title").value).toBe("Write");
+  press("Save");
+  await vi.waitFor(() => expect(stored.get("task:b").title).toBe("Write"));
+  await vi.waitFor(() => expect(document.activeElement.closest("li")?.dataset.id).toBe("b"));
+  // A new one is seen, whatever was searched.
+  type("input.title", "Sleep");
+  press("Add");
+  await vi.waitFor(() => expect(names()).toHaveLength(3));
+  expect(document.querySelector("[type=search]").value).toBe("");
+  expect(found()).toBe("");
+  expect(details.open).toBe(false);
+});

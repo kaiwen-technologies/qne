@@ -45,6 +45,12 @@ export const TEXTS = {
     up: "Move up",
     groups: { overdue: "Overdue", today: "Today", later: "Later", someday: "Without a date" },
     more: "Show more",
+    search: "Search the tasks",
+    /** @param {number} open
+     * @param {number} done */
+    found: (open, done) => (open || done ? `Found: ${open} to do, ${done} done` : "Nothing found."),
+    /** @param {number} count */
+    notAll: (count) => `These are the last ${count}. The search finds all of them.`,
     done: "Done",
     empty: "Nothing to do.",
     /** @param {string} title */
@@ -107,6 +113,13 @@ export const TEXTS = {
     up: "Yukarı taşı",
     groups: { overdue: "Gecikmiş", today: "Bugün", later: "Daha sonra", someday: "Tarihsiz" },
     more: "Daha fazla göster",
+    search: "Görevlerde ara",
+    /** @param {number} open
+     * @param {number} done */
+    found: (open, done) =>
+      open || done ? `Bulunan: ${open} yapılacak, ${done} tamamlanan` : "Sonuç yok.",
+    /** @param {number} count */
+    notAll: (count) => `Bunlar son ${count} görev. Arama hepsinin içinde bulur.`,
     done: "Tamamlanan",
     empty: "Yapılacak bir şey yok.",
     /** @param {string} title */
