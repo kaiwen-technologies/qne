@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { blocksOf, partsOf } from "../notes/ui/format.js";
+import { blocksOf, partsOf, wordsOf } from "../notes/ui/format.js";
+import { boxesIn } from "../notes/ui/store.js";
 
 const plain = (text) => [{ kind: "plain", text }];
 
@@ -36,6 +37,24 @@ test("the lines of a text become what their signs mean", () => {
     { kind: "code", text: "open" },
   ]);
   expect(blocksOf("")).toEqual([]);
+});
+
+test("a box has the same place as in the whole text, whatever ends a line", () => {
+  const text = "- [ ] a\u2028- [ ] b\n```\n- [x] c\n```\n\t* [X] **d** [[e]]";
+  const all = blocksOf(text).flatMap((block) => (block.kind === "item" ? [block] : []));
+  expect(all.map(({ box }) => box.index)).toEqual([0, 1, 3]);
+  expect(all.map(({ box }) => box.title)).toEqual(
+    [0, 1, 3].map((index) => boxesIn(text)[index].title),
+  );
+  expect(wordsOf(all[2].parts)).toBe("d e");
+});
+
+test("no text disappears", () => {
+  expect(blocksOf("```ls -la``` lists files")).toEqual([
+    { kind: "text", parts: [{ kind: "code", text: "ls -la" }, ...plain(" lists files")] },
+  ]);
+  expect(blocksOf("```\na\n``` b\n```")).toEqual([{ kind: "code", text: "a\n``` b" }]);
+  expect(partsOf("[[   ]]")).toEqual(plain("[[   ]]"));
 });
 
 test("signs in a line are read only where they are meant", () => {

@@ -66,7 +66,7 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 
 ## Combined check
 
-`feat/wp-07-reading-view`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 113 tests of the modules and `personal` passed; `personal` does not try the formatted view. It was looked at in a browser at 320 and 1211 px.
+`feat/wp-07-reading-view`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. The 115 tests of the modules and `personal` passed; `personal` does not try the formatted view. It was looked at in a browser at 320 and 1211 px, after the last changes only at 1211. Another AI agent found that a tick could change another box after an unusual end of a line, that some lines disappeared, and that lists, focus and the size of boxes were hard for some users. These are fixed, and not reviewed again. No screen reader was tried. In a browser, 50,000 characters with 6,237 boxes took 112 ms to show and 161 ms to tick.
 
 `feat/wp-06-times`, Windows 11, 2027-01-01, no CI at the time of writing: the 15 tests of `qne-dictation` and Clippy for it passed. The other tests in Rust were not run here. With real speech nothing was measured. Another AI agent found that "saat on on bir gibi" and "bu saat on beş yirmi lira" became times. Now a time without an ending is written only before a sign or a few known words. That was not reviewed again.
 

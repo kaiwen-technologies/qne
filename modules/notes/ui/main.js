@@ -1,5 +1,5 @@
 import { differences } from "./differences.js";
-import { blocksOf } from "./format.js";
+import { blocksOf, wordsOf } from "./format.js";
 import { ask, askText, confirmed, el, lengthen, problem } from "./parts.js";
 import { Saver } from "./saver.js";
 import {
@@ -457,7 +457,7 @@ async function renew() {
   }
   renewing = false;
   update();
-  if (open?.id === id) text.focus();
+  if (open?.id === id) focusText();
 }
 
 /** The notes to which the open one links, and those that link to it. */
@@ -477,7 +477,7 @@ function showLinks() {
   /** @param {Note} note */
   const goTo = (note) => () => {
     show(notes.get(note.id));
-    (reading ? page : text).focus();
+    focusText();
   };
   const button = (/** @type {string} */ name, /** @type {() => void} */ onclick) =>
     el("button", { type: "button", className: "quiet link", onclick }, name);
@@ -514,24 +514,83 @@ function toggleReading() {
   update();
 }
 
+const focusText = () => (reading ? page : text).focus();
+
 /** What the page shows now, so that it is not drawn again for nothing. */
 let drawn = "";
+/** @type {string | undefined} */
+let drawnNote;
 
 function showPage() {
   page.hidden = !reading;
   text.hidden = reading;
   page.ariaLabel = t().text;
-  const now = JSON.stringify([reading && open?.id, trash, text.value]);
+  const now = JSON.stringify([reading, trash, open?.id, reading && text.value]);
   if (now === drawn) return;
   drawn = now;
+  const top = drawnNote === open?.id ? page.scrollTop : 0;
+  drawnNote = open?.id;
   const active = page.contains(document.activeElement) ? document.activeElement : null;
   const index = active?.getAttribute("data-index");
-  page.replaceChildren(...(reading ? blocksOf(text.value).map(drawBlock) : []));
-  if (index)
-    /** @type {HTMLElement | null} */ (page.querySelector(`[data-index="${index}"]`))?.focus();
+  page.replaceChildren(...(reading ? drawAll(blocksOf(text.value)) : []));
+  page.scrollTop = top;
+  /** @type {HTMLElement | null | undefined} */
+  const again = index ? page.querySelector(`[data-index="${index}"]`) : undefined;
+  again?.focus({ preventScroll: true });
 }
 
-/** @param {import("./format.js").Block} block */
+/** @typedef {import("./format.js").Block} Block */
+
+/** @param {Block[]} blocks */
+function drawAll(blocks) {
+  /** @type {HTMLElement[]} */
+  const all = [];
+  /** @type {{ depth: number, list: HTMLElement }[]} The lists that are open, the innermost last. */
+  let lists = [];
+  for (const block of blocks) {
+    if (block.kind !== "item") {
+      lists = [];
+      all.push(drawBlock(block));
+      continue;
+    }
+    while (lists.length > 1 && block.depth < (lists.at(-1)?.depth ?? 0)) lists.pop();
+    let last = lists.at(-1);
+    if (!last || block.depth > last.depth) {
+      const list = el("ul");
+      if (last) last.list.lastElementChild?.append(list);
+      else all.push(list);
+      last = { depth: block.depth, list };
+      lists.push(last);
+    }
+    last.list.append(el("li", {}, drawItem(block)));
+  }
+  return all;
+}
+
+/** @param {Extract<Block, { kind: "item" }>} item */
+function drawItem({ box, number, parts }) {
+  const words = el("div", {}, ...parts.map(drawPart));
+  if (!box) {
+    const mark =
+      number === undefined
+        ? el("span", { className: "mark", "aria-hidden": "true" }, "•")
+        : el("span", { className: "mark" }, `${number}.`);
+    return el("div", { className: "item" }, mark, words);
+  }
+  const field = el("input", {
+    type: "checkbox",
+    "data-index": box.index,
+    checked: box.done,
+    disabled: trash,
+    ariaLabel: wordsOf(parts),
+  });
+  // A click on a link in it is no click on the box.
+  return words.querySelector("button")
+    ? el("div", { className: "item box" }, el("label", {}, field), words)
+    : el("label", { className: "item box" }, field, words);
+}
+
+/** @param {Exclude<Block, { kind: "item" }>} block */
 function drawBlock(block) {
   if (block.kind === "line") return el("hr");
   if (block.kind === "code") return el("pre", { tabIndex: 0 }, block.text);
@@ -539,20 +598,7 @@ function drawBlock(block) {
   if (block.kind === "heading") {
     return el(/** @type {const} */ (["h2", "h3", "h4"])[block.level - 1] ?? "h4", {}, ...parts);
   }
-  if (block.kind !== "item") return el(block.kind === "quote" ? "blockquote" : "p", {}, ...parts);
-  const { box, number } = block;
-  const mark = box
-    ? el("input", {
-        type: "checkbox",
-        "data-index": box.index,
-        checked: box.done,
-        disabled: trash,
-        ariaLabel: box.title,
-      })
-    : el("span", { className: "mark" }, number === undefined ? "•" : `${number}.`);
-  const row = el("div", { className: "item" }, mark, el("div", {}, ...parts));
-  row.style.marginInlineStart = `${block.depth * 1.5}rem`;
-  return row;
+  return el(block.kind === "quote" ? "blockquote" : "p", {}, ...parts);
 }
 
 /** @param {import("./format.js").Part} part
@@ -688,7 +734,7 @@ async function compare(id, written) {
   open = { ...open, ...version, changed: Date.now() };
   keep(open);
   show(open);
-  (reading ? page : text).focus();
+  focusText();
 }
 
 /** The older version, with what would go away and what would come back.
@@ -841,7 +887,8 @@ function showList() {
             "aria-current": note.id === open?.id ? "true" : undefined,
             onclick: () => {
               show(note);
-              (trash ? title : text).focus();
+              if (trash) title.focus();
+              else focusText();
             },
           },
           el("span", { className: "name" }, nameOf(note) || texts.untitled),
@@ -889,7 +936,7 @@ function update() {
   pin.hidden = trash;
   box.textContent = texts.box;
   box.hidden = trash || reading;
-  read.textContent = reading ? texts.writing : texts.reading;
+  read.textContent = reading ? (trash ? texts.asWritten : texts.writing) : texts.reading;
   template.textContent = open?.template ? texts.noTemplate : texts.makeTemplate;
   template.hidden = trash;
   copy.textContent = texts.copy;

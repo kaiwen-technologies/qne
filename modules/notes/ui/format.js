@@ -29,11 +29,12 @@ export function blocksOf(text) {
     if (code) blocks.push({ kind: "code", text: code.join("\n") });
     code = undefined;
   };
-  for (const line of text.split("\n")) {
+  // All that end a line for `boxesIn`, or the boxes would be counted differently.
+  for (const line of text.split(/[\n\r\u2028\u2029]/)) {
     const [box] = boxesIn(line);
     const index = boxes;
     if (box) boxes += 1; // Also in code, because the list below the text counts it.
-    if (/^\s*```/.test(line)) {
+    if (code ? /^\s*```\s*$/.test(line) : /^\s*```[^`]*$/.test(line)) {
       end();
       if (code) endCode();
       else code = [];
@@ -79,7 +80,7 @@ export function blocksOf(text) {
 
 // Not in the middle of a word, so that 5*3*2 stays.
 const MARKS =
-  /`([^`\n]+)`|\[\[([^[\]\n]{1,200})\]\]|(?<![\p{L}\p{N}*])(?:\*\*(?=\S)([^*\n]+)(?<=\S)\*\*|\*(?=\S)([^*\n]+)(?<=\S)\*)(?![\p{L}\p{N}*])|~~(?=\S)([^~\n]+)(?<=\S)~~/gu;
+  /(?<!`)(`{1,3})([^`\n]+)\1(?!`)|\[\[(?=[^[\]\n]*[^\s[\]])([^[\]\n]{1,200})\]\]|(?<![\p{L}\p{N}*])(?:\*\*(?=\S)([^*\n]+)(?<=\S)\*\*|\*(?=\S)([^*\n]+)(?<=\S)\*)(?![\p{L}\p{N}*])|~~(?=\S)([^~\n]+)(?<=\S)~~/gu;
 
 /** @param {string} text
  * @returns {Part[]} */
@@ -90,7 +91,7 @@ export function partsOf(text) {
   for (const { 0: whole, index, ...found } of text.matchAll(MARKS)) {
     if (index > from) parts.push({ kind: "plain", text: text.slice(from, index) });
     from = index + whole.length;
-    const [code, link, strong, em, s] = [1, 2, 3, 4, 5].map((at) => found[at]);
+    const [code, link, strong, em, s] = [2, 3, 4, 5, 6].map((at) => found[at]);
     if (code !== undefined) parts.push({ kind: "code", text: code });
     else if (link !== undefined) parts.push({ kind: "link", text: link });
     else if (strong !== undefined) parts.push({ kind: "strong", parts: partsOf(strong) });
@@ -100,3 +101,9 @@ export function partsOf(text) {
   if (from < text.length) parts.push({ kind: "plain", text: text.slice(from) });
   return parts;
 }
+
+/** What is read out of them, without the signs.
+ * @param {Part[]} parts
+ * @returns {string} */
+export const wordsOf = (parts) =>
+  parts.map((part) => ("parts" in part ? wordsOf(part.parts) : part.text)).join("");

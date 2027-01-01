@@ -101,7 +101,7 @@ main {
   margin: 0 0 0.75rem;
 }
 
-.page > :where(.item + :not(.item)) {
+.page > :where(ul + :not(ul)) {
   margin-top: 0.75rem;
 }
 
@@ -157,15 +157,31 @@ main {
   border-top: 1px solid var(--border);
 }
 
+.page ul {
+  margin-inline: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.page ul ul {
+  padding-inline-start: 1.5rem;
+}
+
 .page .item {
   display: flex;
-  align-items: flex-start;
   gap: 0.5rem;
   margin-bottom: 0.25rem;
 }
 
 .page .item > div {
   min-width: 0;
+}
+
+.page .box {
+  cursor: pointer;
+  align-items: center;
+  min-height: 2.75rem;
+  margin: 0;
 }
 
 .page .mark {
@@ -236,6 +252,13 @@ main {
 
 .compared .plain del {
   display: none;
+}
+
+.page .box > label {
+  display: grid;
+  place-items: center start;
+  min-width: 1.75rem;
+  min-height: 2.75rem;
 }
 
 @media (width < 44rem) {

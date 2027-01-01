@@ -21,6 +21,7 @@ export const TEXTS = {
     copy: "New note from this",
     reading: "Show formatted",
     writing: "Edit the text",
+    asWritten: "Show as written",
     more: "Show more",
     /** @param {number} count */
     versions: (count) => `Older versions (${count})`,
@@ -107,6 +108,7 @@ export const TEXTS = {
     copy: "Bundan yeni not",
     reading: "Biçimli göster",
     writing: "Metni düzenle",
+    asWritten: "Yazıldığı gibi göster",
     more: "Daha fazla göster",
     /** @param {number} count */
     versions: (count) => `Önceki sürümler (${count})`,

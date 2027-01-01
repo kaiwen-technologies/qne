@@ -858,7 +858,7 @@ test("a note can go back to an older version, and takes its versions with it", a
 });
 
 test("a note is shown as its signs mean it, and can be ticked and followed there", async () => {
-  const text = "# Plan\n\n- [ ] **Milk** <b>\n- [x] Bread\n\nSee [[Idea]] and [[New]]";
+  const text = "# Plan\n\n- [ ] **Milk** <b>\n  - [x] Bread\n\nSee [[Idea]] and [[New]]";
   stored.set("note:a", { ...old, id: "a", title: "A", text });
   stored.set("note:b", { ...old, id: "b", title: "Idea", text: "*soon*", changed: 0 });
   await import("../notes/ui/main.js");
@@ -869,7 +869,9 @@ test("a note is shown as its signs mean it, and can be ticked and followed there
   expect(page.querySelector("h2").textContent).toBe("Plan");
   expect(page.querySelector("strong").textContent).toBe("Milk");
   expect(page.querySelector("b")).toBeNull();
+  expect(page.querySelector("ul ul").textContent).toBe("Bread");
   const box = page.querySelector("input");
+  expect(box.ariaLabel).toBe("Milk <b>");
   box.focus();
   box.click();
   await vi.waitFor(() => expect(stored.get("note:a").text).toBe(text.replace("[ ]", "[x]")));
@@ -880,10 +882,24 @@ test("a note is shown as its signs mean it, and can be ticked and followed there
   expect(page.querySelector("em").textContent).toBe("soon");
   expect(document.activeElement).toBe(page);
   document.querySelector("[data-id=a]").click();
+  expect(document.activeElement).toBe(page);
+  expect(page.querySelector("h2")).not.toBeNull();
+  press("Move to trash");
+  press("Trash");
+  document.querySelector("[data-id=a]").click();
+  expect(page.querySelector("input").disabled).toBe(true);
+  expect(page.querySelector(".inline")).toBeNull();
+  press("Restore");
+  press("Back to the notes");
+  document.querySelector("[data-id=a]").click();
   page.querySelectorAll(".inline")[1].click();
   // A new one is written first.
   expect(document.querySelector("#title").value).toBe("New");
   expect(document.querySelector("#text").hidden).toBe(false);
+  // Nothing may still wait to be written when the next test begins.
+  const states = () =>
+    [...document.querySelectorAll("[role=status]")].map((one) => one.textContent);
+  await vi.waitFor(() => expect(states()).toContain("Saved"), 3000);
 });
 
 test("an older version says what would change in the title and the tags as well", async () => {
