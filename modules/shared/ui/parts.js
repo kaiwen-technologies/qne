@@ -22,7 +22,8 @@ export function el(tag, properties = {}, ...children) {
 }
 
 /** Asks with anything in the dialog.
- * @param {{ title: string, cancel: string, confirm: string }} texts
+ * @param {{ title: string, cancel?: string, confirm: string }} texts Without `cancel` there is only
+ *   one button.
  * @param {HTMLElement} content Described by it, if it has an id.
  * @param {() => Promise<boolean>} [attempt] Done when the user confirms. The dialog stays open until
  *   it succeeds.
@@ -54,7 +55,7 @@ export function confirmed({ title, cancel, confirm }, content, attempt) {
       el(
         "div",
         { className: "row end" },
-        el("button", { type: "button", onclick: () => end(false) }, cancel),
+        cancel !== undefined && el("button", { type: "button", onclick: () => end(false) }, cancel),
         el("button", { type: "button", onclick: agree }, confirm),
       ),
     );

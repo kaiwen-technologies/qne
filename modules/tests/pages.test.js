@@ -2454,3 +2454,96 @@ test("a program that is written while it is stored is not doubled or lost", asyn
   await new Promise((done) => setTimeout(done, 20));
   expect(document.querySelector(".title").value).toBe("Four");
 });
+
+test("expenses are added, changed, budgeted and deleted", async () => {
+  await import("../finance/ui/main.js");
+  const agree = () => [...document.querySelectorAll("dialog button")].at(-1).click();
+  press("Add");
+  expect(alert()).toBe("");
+  expect(document.querySelector(".fields [role=alert]").textContent).toContain("above zero");
+  const [, category] = document.querySelectorAll(".fields input");
+  type(".fields .amount", "1,200.50");
+  category.value = "Home";
+  press("Add");
+  await vi.waitFor(() => expect(first("entry:")).toMatchObject({ cents: 120050, out: true }));
+  expect(stored.get("currency")).toBe("USD");
+  // The category stays for the next one, the amount does not.
+  await vi.waitFor(() => expect(document.querySelector(".amount").value).toBe(""));
+  expect(category.value).toBe("Home");
+  const text = () => document.querySelector("main").textContent;
+  expect(text()).toContain("$1,200.50");
+
+  press("Budget: Home");
+  type("dialog input", "1000");
+  agree();
+  await vi.waitFor(() => expect(stored.get("budget:home")?.cents).toBe(100000));
+  expect(text()).toContain("$1,200.50 of $1,000.00, 120%");
+  expect(text()).toContain("$200.50 over the budget");
+  expect(document.activeElement.ariaLabel).toBe("Budget: Home");
+
+  // With another month it is no longer shown in this one.
+  const edit = () => buttons().find((b) => b.ariaLabel?.startsWith("Edit: Home"));
+  edit().click();
+  type("dialog .amount", "");
+  agree();
+  expect(document.querySelector("dialog [role=alert]").textContent).toContain("above zero");
+  await new Promise((done) => setTimeout(done)); // The first attempt ends.
+  type("dialog .amount", "5");
+  type("dialog [type=date]", "2020-02-29");
+  agree();
+  await vi.waitFor(() => expect(edit()).toBeUndefined());
+  const keys = [...stored.keys()].filter((key) => key.startsWith("entry:"));
+  expect(keys).toEqual([expect.stringMatching(/^entry:2020-02-29:/)]);
+  // A budget that is emptied goes away.
+  press("Budget: Home");
+  type("dialog input", "");
+  agree();
+  await vi.waitFor(() => expect(stored.has("budget:home")).toBe(false));
+
+  // The sign stays with the amounts if the language changes.
+  say({ language: "tr", theme: "light" });
+  expect(text()).toContain("$0,00");
+});
+
+test("what is regular is offered on its day, and added once", async () => {
+  await import("../finance/ui/main.js");
+  press("New regular one");
+  type("dialog .amount", "50");
+  const [, , name] = document.querySelectorAll("dialog input");
+  name.value = "Rent";
+  type("dialog [type=date]", "2020-01-31");
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(first("regular:")?.day).toBe(31));
+  const offered = (what) => buttons().find((b) => b.ariaLabel?.startsWith(`${what}: Rent`));
+  await vi.waitFor(() => expect(offered("Add")).toBeDefined());
+  const add = offered("Add");
+  add.click();
+  add.click();
+  await vi.waitFor(() => expect(first("regular:").date).toBe("2020-02-29"));
+  await new Promise((done) => setTimeout(done, 20));
+  const entries = () => [...stored.keys()].filter((key) => key.startsWith("entry:"));
+  expect(entries()).toHaveLength(1);
+  expect(first("entry:")).toMatchObject({ date: "2020-01-31", text: "Rent", cents: 5000 });
+  offered("Skip").click();
+  // The 31st comes back after the short month.
+  await vi.waitFor(() => expect(first("regular:").date).toBe("2020-03-31"));
+  expect(entries()).toHaveLength(1);
+});
+
+test("an entry that cannot be stored stays in the fields, and the table can be copied", async () => {
+  await import("../finance/ui/main.js");
+  refuse = "full";
+  type(".amount", "5");
+  press("Add");
+  const problem = () => document.querySelector(".fields [role=alert]").textContent;
+  await vi.waitFor(() => expect(problem()).toContain("no room"));
+  expect(document.querySelector(".amount").value).toBe("5");
+  refuse = undefined;
+  press("Add");
+  await vi.waitFor(() => expect(first("entry:")).toBeDefined());
+  press("As a table (CSV)");
+  const area = document.querySelector("dialog textarea");
+  expect(area.value).toBe(`"Date","Category","Description","Amount"\n${today()},"","",-5.00\n`);
+  expect(area.selectionEnd).toBe(area.value.length);
+  expect(document.querySelectorAll("dialog button")).toHaveLength(1);
+});

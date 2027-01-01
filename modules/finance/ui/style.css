@@ -1,0 +1,140 @@
+main,
+main > div {
+  display: grid;
+  gap: 1rem;
+}
+
+main {
+  max-width: 56rem;
+  margin-inline: auto;
+  padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem;
+}
+
+h1 {
+  outline: none;
+  font-size: clamp(1.75rem, 1.35rem + 1.7vw, 2.5rem);
+}
+
+h2 {
+  font-size: 1.375rem;
+}
+
+h3 {
+  margin: 0.5rem 0 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+section {
+  display: grid;
+  gap: 1rem;
+  padding-block: 1.5rem;
+  border-top: 1px solid var(--border);
+}
+
+[role="alert"]:empty,
+main > [role="status"]:empty {
+  margin-top: -1rem;
+}
+
+label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.adding {
+  display: grid;
+  gap: 1rem;
+  justify-items: start;
+}
+
+.fields {
+  align-items: end;
+  width: 100%;
+}
+
+.fields label {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+.fields :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.fields [role="alert"] {
+  flex-basis: 100%;
+}
+
+.fields [role="alert"]:empty {
+  margin-top: -0.5rem;
+}
+
+dialog textarea {
+  width: 100%;
+  resize: none;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.875rem;
+}
+
+dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2.5rem;
+  margin: 0;
+}
+
+dd {
+  margin: 0;
+  font-family: "Funnel Display", "Segoe UI", system-ui, sans-serif;
+  font-size: 1.375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+dd,
+.money {
+  font-variant-numeric: tabular-nums;
+}
+
+.length {
+  width: auto;
+}
+
+.bars,
+.entries {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.bars .row {
+  min-height: 2.75rem;
+}
+
+.bar {
+  height: 0.5rem;
+  border-radius: 1px 4px 1px 4px;
+  background: var(--border);
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--foreground);
+}
+
+:is(.bars, .entries) .grow {
+  flex-basis: 9rem;
+}
+
+.grow > .muted {
+  display: block;
+}
+
+@media (width < 30rem) {
+  h2.grow {
+    flex-basis: 100%;
+  }
+}

@@ -15,6 +15,7 @@
     "rootDirs": [
       "shared/ui",
       "board/ui",
+      "finance/ui",
       "fitness/ui",
       "focus/ui",
       "goals/ui",
@@ -28,6 +29,7 @@
   "include": [
     "shared/ui",
     "board/ui",
+    "finance/ui",
     "fitness/ui",
     "focus/ui",
     "goals/ui",

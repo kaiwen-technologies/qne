@@ -18,7 +18,6 @@ import {
   PROGRAM,
   progress,
   readSet,
-  same,
   thisWeek,
   ticked,
   typedSet,
@@ -26,6 +25,7 @@ import {
   workoutKey,
 } from "./fitness.js";
 import { ask, el, lengthen, problem, turns } from "./parts.js";
+import { same } from "./text.js";
 import { TEXTS } from "./texts.js";
 
 /** @typedef {import("./fitness.js").Done} Done */
