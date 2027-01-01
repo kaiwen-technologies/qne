@@ -854,6 +854,23 @@ const scenarios = {
     const FOCUS = "official.focus";
     const GOALS = "official.goals";
     const BOARD = "official.board";
+    /** Gives a field a picture that is hard to make small, as if the user had chosen it. */
+    const choosePhoto = (field, then) => `
+      const canvas = Object.assign(document.createElement("canvas"), { width: 2000, height: 1500 });
+      const context = canvas.getContext("2d");
+      for (let x = 0; x < 2000; x += 10) for (let y = 0; y < 1500; y += 10) {
+        context.fillStyle = "hsl(" + ((x * 7919 + y * 104729) % 360) + " 90% 50%)";
+        context.fillRect(x, y, 10, 10);
+      }
+      return new Promise((resolve) => canvas.toBlob((blob) => {
+        const files = new DataTransfer();
+        files.items.add(new File([blob], "photo.png", { type: "image/png" }));
+        const field = document.querySelector(${JSON.stringify(field)});
+        field.files = files.files;
+        field.dispatchEvent(new Event("change"));
+        ${then}
+        resolve();
+      }));`;
     /** Finds elements in a module as a user does. */
     const use = async (port, id) => {
       const frame = await connect(port, "iframe", `qne-module.${id}.i`);
@@ -948,6 +965,12 @@ const scenarios = {
       await journal.shows("Nothing was written on this day.");
       await journal.run(`button("New entry").click(); type("li textarea", "Bugün güneşli");`);
       await journal.shows("Saved");
+      await journal.run(choosePhoto(".entry [type=file]", ""));
+      await until("the photo is there", () =>
+        journal.run(`return document.querySelector(".photos img")?.naturalWidth >= 320`),
+      );
+      await journal.run(`type(".photos input", "Sahil")`);
+      await journal.shows("Saved");
       await leave();
 
       await press("Focus");
@@ -979,24 +1002,8 @@ const scenarios = {
       await board.shows("This board is empty.");
       await board.run(`button("Goal").click(); type("dialog textarea", "Maraton"); ${confirm}`);
       await board.shows("Maraton");
-      // A picture that is hard to make small, as a file that the user chose.
       await board.run(`button("Photo").click();
-        const canvas = Object.assign(document.createElement("canvas"), { width: 2000, height: 1500 });
-        const context = canvas.getContext("2d");
-        for (let x = 0; x < 2000; x += 10) for (let y = 0; y < 1500; y += 10) {
-          context.fillStyle = "hsl(" + ((x * 7919 + y * 104729) % 360) + " 90% 50%)";
-          context.fillRect(x, y, 10, 10);
-        }
-        return new Promise((resolve) => canvas.toBlob((blob) => {
-          const files = new DataTransfer();
-          files.items.add(new File([blob], "photo.png", { type: "image/png" }));
-          const field = document.querySelector("dialog [type=file]");
-          field.files = files.files;
-          field.dispatchEvent(new Event("change"));
-          type("dialog textarea", "Deniz");
-          ${confirm}
-          resolve();
-        }));`);
+        ${choosePhoto("dialog [type=file]", `type("dialog textarea", "Deniz"); ${confirm}`)}`);
       await board.shows("Deniz");
       await board.run(`button("Move earlier: Deniz").click();`);
       await board.shows("Now at place 1 of 2.");
@@ -1072,6 +1079,10 @@ const scenarios = {
       assert.equal(
         await journal.run(`return document.querySelector("li textarea").value`),
         "Bugün güneşli",
+      );
+      await until("the photo is read again", () =>
+        journal.run(`const photo = document.querySelector(".photos img");
+          return photo?.naturalWidth >= 320 && photo.alt === "Sahil";`),
       );
       await leave();
       await press("Focus");

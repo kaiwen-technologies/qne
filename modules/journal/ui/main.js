@@ -2,15 +2,20 @@ import { today } from "./days.js";
 import { marked } from "./format.js";
 import { drawPage } from "./page.js";
 import { el, lengthen, problem } from "./parts.js";
+import { shrink } from "./photo.js";
 import { Saver } from "./saver.js";
 import {
   ENTRY,
   find,
+  gist,
   keyOf,
   load,
+  MOST_PHOTOS,
   moveMonth,
   newEntry,
   ofDay,
+  PHOTO,
+  photoKey,
   TEMPLATE,
   weeksOf,
   yearsBefore,
@@ -41,8 +46,24 @@ let reading = false;
 /** A new one that nothing was written into. It is not kept.
  * @type {string | undefined} */
 let fresh;
-/** @type {Entry | undefined} */
-let deleted;
+/** Brings back what was deleted last.
+ * @type {(() => void) | undefined} */
+let restore;
+/** What was deleted last. */
+let deleted = "";
+/** The photos that were read or added, by their keys.
+ * @type {Map<string, string>} */
+const pictures = new Map();
+/** Whether the photos of a day could be read, by the day.
+ * @type {Map<string, Promise<boolean>>} */
+const pictureDays = new Map();
+/** Days whose photos were read, or could not be.
+ * @type {Map<string, boolean>} */
+const pictured = new Map();
+/** What became of the photos that were chosen for an entry, by its key. It may be told only when the
+ * user comes back to its day.
+ * @type {Map<string, { busy: boolean, say: () => string }>} */
+const news = new Map();
 
 const t = () => TEXTS[language];
 /** Making one takes longer than using it.
@@ -133,7 +154,9 @@ function showState() {
   const error = typeof now === "object";
   state.textContent = error ? "" : t()[now];
   // It may be of a day that is not open.
-  const other = error && now.key?.startsWith(ENTRY) && entries.get(now.key);
+  const [kind, ...rest] = (error && now.key?.split(":")) || [];
+  const named = [ENTRY, PHOTO].includes(`${kind}:`) && ENTRY + rest.slice(0, 2).join(":");
+  const other = named && entries.get(named);
   const name = other ? `${say(other.date, { dateStyle: "long" })}, ${other.time}: ` : "";
   alert.textContent = error ? name + problem(now.error, language) : "";
   retry.hidden = !error;
@@ -148,6 +171,9 @@ function turn(by) {
 /** @param {string} date */
 function go(date) {
   following = date === today();
+  for (const [key, { busy }] of news) {
+    if (!busy && entries.get(key)?.date === day) news.delete(key); // It was seen.
+  }
   day = date;
   month = date.slice(0, 7);
   search.value = "";
@@ -170,7 +196,8 @@ function followToday() {
 }
 
 function forget() {
-  deleted = undefined;
+  restore = undefined;
+  deleted = "";
   undo.hidden = true;
 }
 
@@ -206,27 +233,182 @@ function change(key, changes) {
   if (entry) keep({ ...entry, ...changes, changed: Date.now() });
 }
 
+/** Reads them once, and again only if that failed.
+ * @param {string} date */
+function readPhotos(date) {
+  const read = async () => {
+    let good = true;
+    try {
+      for await (const [key, value] of qne.storage.entries(`${PHOTO}${date}:`)) {
+        pictures.set(key, String(value));
+      }
+    } catch {
+      good = false;
+    }
+    pictured.set(date, good);
+    if (good && alert.textContent === t().photosFailed) {
+      alert.textContent = "";
+      showState();
+    }
+    return good;
+  };
+  const failed = pictured.get(date) === false;
+  if (failed) pictured.delete(date);
+  const reading = (!failed && pictureDays.get(date)) || read();
+  pictureDays.set(date, reading);
+  return reading;
+}
+
 /** @param {string} key */
-function remove(key) {
+const placeOf = (key) => list.querySelector(`[data-key="${CSS.escape(key)}"] .photos`);
+
+/** Draws the photos of an entry again, and nothing else: the user may be writing beside them.
+ * @param {string} key */
+function showPhotos(key) {
+  const entry = entries.get(key);
+  if (entry) placeOf(key)?.replaceChildren(...(entry.photos ?? []).map(onePhoto(entry)));
+}
+
+/** Shows the photos of a day that were just read. What the user is writing beside them stays. */
+function fillPhotos() {
+  for (const entry of entries.values()) {
+    if (entry.date !== day) continue;
+    for (const photo of entry.photos ?? []) {
+      const item = placeOf(keyOf(entry))?.querySelector(`[data-photo="${CSS.escape(photo.id)}"]`);
+      item?.firstElementChild?.replaceWith(picture(entry, photo));
+    }
+  }
+}
+
+/** @param {string} key
+ * @param {boolean} busy
+ * @param {() => string} say */
+function tell(key, busy, say) {
+  news.set(key, { busy, say });
+  const place = list.querySelector(`[data-key="${CSS.escape(key)}"] .news`);
+  if (place) place.textContent = say();
+}
+
+/** @param {string} key
+ * @param {File[]} files */
+async function addPhotos(key, files) {
+  const entry = entries.get(key);
+  if (!entry || !files.length) return;
+  // From now on it is wanted, also if the user goes to another day meanwhile.
+  if (key === fresh) {
+    keep(entry);
+    showCalendar();
+  }
+  tell(key, true, () => t().preparing);
+  /** @type {string[]} */
+  const wrong = [];
+  const isFull = () => (entries.get(key)?.photos?.length ?? 0) >= MOST_PHOTOS;
+  let full = false;
+  // One after the other, because each takes much memory.
+  for (const file of files) {
+    full = isFull();
+    if (full) break;
+    const small = await shrink(file);
+    const now = entries.get(key);
+    if (!now) return void news.delete(key); // It was deleted meanwhile.
+    if (!small) {
+      wrong.push(file.name);
+      continue;
+    }
+    full = isFull(); // Others may have been added meanwhile.
+    if (full) break;
+    if (restore) {
+      // One that comes back could be one too many.
+      forget();
+      status.textContent = "";
+    }
+    const id = crypto.randomUUID();
+    const name = photoKey(now, id);
+    pictures.set(name, small);
+    saver.copyFirst(key, name, small);
+    const photo = { id, text: "" };
+    change(key, { photos: [...(now.photos ?? []), photo] });
+    // Beside the others, in which the user may be writing.
+    placeOf(key)?.append(onePhoto(now)(photo, now.photos?.length ?? 0));
+  }
+  tell(key, false, () =>
+    [full && t().photosFull(MOST_PHOTOS), wrong.length && t().photoFailed(wrong.join(", "))]
+      .filter(Boolean)
+      .join(" "),
+  );
+}
+
+/** @param {string} key
+ * @param {string} id */
+async function removePhoto(key, id) {
+  if (!(await canBringBack(key))) return;
+  const entry = entries.get(key);
+  const photos = entry?.photos ?? [];
+  const index = photos.findIndex((photo) => photo.id === id);
+  const [photo] = photos.slice(index, index + 1);
+  if (!entry || !photo) return;
+  const name = photoKey(entry, id);
+  const picture = pictures.get(name);
+  saver.remove([name]);
+  change(key, { photos: photos.toSpliced(index, 1) });
+  showPhotos(key);
+  offerBack(t().photoDeleted, () => {
+    const now = entries.get(key);
+    if (!now) return;
+    if (picture) saver.copyFirst(key, name, picture);
+    change(key, { photos: (now.photos ?? []).toSpliced(index, 0, photo) });
+  });
+}
+
+/** Whether the photos of an entry are known, without which a deletion would be final.
+ * @param {string} key */
+async function canBringBack(key) {
+  const date = entries.get(key)?.date;
+  const [before, query] = [day, search.value];
+  const can = date !== undefined && (await readPhotos(date));
+  if (day !== before || search.value !== query) return false; // The user went on meanwhile.
+  if (!can) alert.textContent = t().photosFailed;
+  return can;
+}
+
+/** @param {string} message
+ * @param {() => void} how */
+function offerBack(message, how) {
+  restore = how;
+  deleted = message;
+  status.textContent = message;
+  undo.hidden = false;
+  undo.focus();
+}
+
+/** @param {string} key */
+async function remove(key) {
   if (key === fresh) {
     leaveFresh();
     showDay();
     write.focus();
     return;
   }
-  deleted = entries.get(key);
+  if (entries.get(key)?.photos?.length && !(await canBringBack(key))) return;
+  const entry = entries.get(key);
+  if (!entry) return;
+  const names = (entry.photos ?? []).map(({ id }) => photoKey(entry, id));
   entries.delete(key);
-  saver.remove([key]);
+  saver.remove([...names, key]);
   showDay();
   showCalendar();
-  status.textContent = t().deleted;
-  undo.hidden = false;
-  undo.focus();
+  offerBack(t().deleted, () => {
+    for (const name of names) {
+      const picture = pictures.get(name);
+      if (picture) saver.copyFirst(key, name, picture);
+    }
+    keep(entry);
+  });
 }
 
 function bringBack() {
-  if (!deleted) return;
-  keep(deleted);
+  if (!restore) return;
+  restore();
   forget();
   showDay();
   showCalendar();
@@ -330,6 +512,9 @@ function showDay() {
   const none = day > today() ? texts.ahead : texts.empty;
   status.textContent = loaded && !some.length ? none : "";
   list.replaceChildren(...some.map(one));
+  if (some.some((entry) => entry.photos?.length) && !pictured.get(day)) {
+    readPhotos(day).then(fillPhotos);
+  }
 }
 
 /** @param {Entry} entry */
@@ -347,7 +532,7 @@ function foundOne(entry) {
           dayName.focus();
         },
       },
-      el("span", {}, entry.text.trim().slice(0, 200)),
+      el("span", {}, (gist(entry) || (entry.photos?.length ? t().photo : "")).slice(0, 200)),
       el(
         "span",
         { className: "muted" },
@@ -356,6 +541,69 @@ function foundOne(entry) {
     ),
   );
 }
+
+/** A photo, or why it is not there.
+ * @param {Entry} entry
+ * @param {import("./store.js").Photo} photo */
+function picture(entry, { id, text }) {
+  const texts = t();
+  const src = pictures.get(photoKey(entry, id));
+  if (src) return el("img", { src, alt: text || texts.photo });
+  const good = pictured.get(entry.date);
+  const why =
+    good === undefined ? texts.photosLoading : good ? texts.photoMissing : texts.photosFailed;
+  return el("p", { className: "muted" }, why);
+}
+
+/** @param {Entry} entry */
+const onePhoto =
+  (entry) =>
+  /** @param {import("./store.js").Photo} photo
+   * @param {number} index */
+  ({ id, text }, index) => {
+    const texts = t();
+    const key = keyOf(entry);
+    const shown = picture(entry, { id, text });
+    if (reading)
+      return el(
+        "li",
+        { "data-photo": id },
+        shown,
+        text ? el("p", { className: "muted" }, text) : "",
+      );
+    const field = el("input", {
+      type: "text",
+      maxLength: 200,
+      value: text,
+      placeholder: texts.photoShows,
+      ariaLabel: texts.photoShowsAt(index + 1, entry.time),
+      oninput: () => {
+        const photos = entries.get(key)?.photos ?? [];
+        change(key, {
+          photos: photos.map((one) => (one.id === id ? { id, text: field.value } : one)),
+        });
+        const image = item.querySelector("img");
+        if (image) image.alt = field.value || texts.photo;
+      },
+    });
+    const gone = el(
+      "button",
+      {
+        type: "button",
+        className: "quiet",
+        ariaLabel: texts.deletePhoto(index + 1, entry.time),
+        onclick: () => removePhoto(key, id),
+      },
+      texts.delete,
+    );
+    const item = el(
+      "li",
+      { "data-photo": id },
+      shown,
+      el("div", { className: "row" }, field, gone),
+    );
+    return item;
+  };
 
 /** @param {Entry} entry */
 function one(entry) {
@@ -405,6 +653,8 @@ function one(entry) {
       change(key, { time: now });
       text.ariaLabel = page.ariaLabel = t().textAt(now);
       gone.ariaLabel = t().deleteAt(now);
+      more.ariaLabel = t().addPhotosAt(now);
+      showPhotos(key);
     },
   });
   const gone = el(
@@ -416,6 +666,28 @@ function one(entry) {
       onclick: () => remove(key),
     },
     texts.delete,
+  );
+  const message = el("p", { role: "status", className: "muted news" }, news.get(key)?.say() ?? "");
+  const files = el("input", {
+    type: "file",
+    accept: "image/*",
+    multiple: true,
+    hidden: true,
+    onchange: () => {
+      const chosen = [...(files.files ?? [])];
+      files.value = ""; // So that the same can be chosen again.
+      addPhotos(key, chosen);
+    },
+  });
+  const more = el(
+    "button",
+    {
+      type: "button",
+      className: "quiet",
+      ariaLabel: texts.addPhotosAt(entry.time),
+      onclick: () => files.click(),
+    },
+    texts.addPhotos,
   );
   return el(
     "li",
@@ -429,6 +701,12 @@ function one(entry) {
       gone,
     ),
     reading ? page : text,
+    el(
+      "ul",
+      { className: reading ? "photos read" : "photos" },
+      ...(entry.photos ?? []).map(onePhoto(entry)),
+    ),
+    !reading && el("div", { className: "row" }, more, files, message),
   );
 }
 
@@ -452,7 +730,7 @@ function update() {
   showState();
   showCalendar();
   showDay();
-  if (deleted) status.textContent = texts.deleted;
+  if (restore) status.textContent = deleted;
 }
 
 // Whoever closes the module clicks beside it first.

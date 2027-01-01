@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { cardsOf, LARGEST_PHOTO, moved, newBoard } from "../board/ui/board.js";
-import { fitted, shrink } from "../board/ui/photo.js";
+import { cardsOf, moved, newBoard } from "../board/ui/board.js";
+import { fitted, LARGEST_PHOTO, shrink } from "../shared/ui/photo.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();

@@ -37,8 +37,6 @@ export const TONES = ["plain", "grey", "dark", "blue", "green", "purple", "orang
 /** On one board. Their order must fit into one call to Qne beside a card with its photo. */
 export const MOST_CARDS = 200;
 export const LONGEST_TEXT = 1000;
-/** Of a photo as it is stored, in letters. */
-export const LARGEST_PHOTO = 45_000;
 
 /** @param {string} name
  * @returns {Board} */
