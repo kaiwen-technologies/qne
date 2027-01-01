@@ -156,6 +156,36 @@ test("a task is added, reminds, repeats, and can be brought back", async () => {
   expect(first("task:").title).toBe("Water the plants");
 });
 
+test("a task waits for another one until that is done, also after undo", async () => {
+  const plain = { date: null, time: null, repeat: null, day: null, done: null };
+  stored.set("task:a", { ...plain, id: "a", title: "Buy paint", created: 2 });
+  stored.set("task:b", { ...plain, id: "b", title: "Paint the wall", created: 1 });
+  await import("../tasks/ui/main.js");
+  const names = () => [...document.querySelectorAll("li[data-id]")].map((one) => one.dataset.id);
+  const wall = () => document.querySelector("[data-id=b]").textContent;
+  expect(names()).toEqual(["b", "a"]);
+  press("Edit: Paint the wall");
+  const field = document.querySelector("li .first");
+  expect([...field.options].map((one) => one.textContent)).toEqual([
+    "Waits for no other task",
+    "After “Buy paint”",
+  ]);
+  type("li .first", "a");
+  press("Save");
+  await vi.waitFor(() => expect(names()).toEqual(["a", "b"]));
+  expect(wall()).toContain("After “Buy paint”");
+  press("Edit: Buy paint");
+  expect(document.querySelector("li .first")).toBeNull(); // It would be a circle.
+  press("Cancel");
+
+  document.querySelector("[data-id=a] [type=checkbox]").click();
+  const said = () => document.querySelector(".said [role=status]").textContent;
+  await vi.waitFor(() => expect(said()).toBe("Done: Buy paint. “Paint the wall” no longer waits."));
+  expect(wall()).not.toContain("After");
+  press("Undo");
+  await vi.waitFor(() => expect(wall()).toContain("After “Buy paint”"));
+});
+
 test("a change that cannot be stored is not shown as done", async () => {
   await import("../tasks/ui/main.js");
   type("input.title", "Call");

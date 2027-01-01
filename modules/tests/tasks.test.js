@@ -1,6 +1,14 @@
 import { expect, test } from "vitest";
 import { today } from "../shared/ui/days.js";
-import { complete, group, makeTask, moment, nextDate } from "../tasks/ui/tasks.js";
+import {
+  canComeBefore,
+  complete,
+  group,
+  makeTask,
+  moment,
+  nextDate,
+  waiting,
+} from "../tasks/ui/tasks.js";
 
 const task = (fields) => makeTask({ title: "Something", ...fields });
 
@@ -87,4 +95,49 @@ test("the steps of a repeating task are to be done again, and stay when it is ch
   expect(makeTask({ title: "other", minutes: 0 }, long).minutes).toBeNull();
   expect(complete(long, new Date("2027-01-05T10:00")).task.minutes).toBe(45);
   expect(complete({ ...task({}), steps }).task.steps).toBe(steps);
+});
+
+test("a task waits until the one before it is done, each time anew if both repeat", () => {
+  const at = (day) => new Date(`2027-01-${day}T12:00`);
+  const wash = task({ date: "2027-01-04", repeat: "weekly" });
+  let iron = makeTask({ ...task({ date: "2027-01-05", repeat: "weekly" }), after: wash.id });
+  iron.after.since = at("01").getTime();
+  const tasks = new Map([wash, iron].map((one) => [one.id, one]));
+  const waits = (history) => waiting(tasks, history).get(iron.id);
+  expect(waits([])).toBe(wash);
+  const first = complete(wash, at("04"));
+  tasks.set(wash.id, first.task);
+  expect(waits([first.done])).toBeUndefined();
+  // Another change keeps that it was done.
+  expect(makeTask({ ...iron, after: wash.id }, iron).after).toEqual(iron.after);
+  expect(makeTask({ title: "x" }, iron).after).toEqual(iron.after);
+  expect(makeTask({ ...iron, after: "" }, iron)).not.toHaveProperty("after");
+  iron = complete(iron, at("05")).task;
+  tasks.set(iron.id, iron);
+  expect(waits([first.done])).toBe(first.task);
+  // One that is done or deleted holds up nobody.
+  tasks.set(wash.id, { ...wash, done: 1 });
+  expect(waits([])).toBeUndefined();
+  tasks.delete(wash.id);
+  expect(waits([])).toBeUndefined();
+});
+
+test("tasks cannot wait for each other in a circle", () => {
+  const one = (id, after, done = null) => [
+    id,
+    { ...task({}), id, done, ...(after && { after: { task: after, since: 0 } }) },
+  ];
+  const tasks = new Map([one("a"), one("b", "a"), one("c", "b"), one("d"), one("e", "", 5)]);
+  const ids = (id) => canComeBefore(tasks, id).map((task) => task.id);
+  expect(ids("a")).toEqual(["d"]);
+  expect(ids("b")).toEqual(["a", "d"]);
+  expect(ids("d")).toEqual(["a", "b", "c"]);
+  // A circle that is there all the same does not go on for ever.
+  tasks.set(...one("a", "c"));
+  expect(ids("a")).toEqual(["d"]);
+});
+
+test("those that wait come last in their group", () => {
+  const [early, late] = ["08:00", "09:00"].map((time) => task({ date: "2027-01-04", time }));
+  expect(group([early, late], "2027-01-04", new Set([early.id])).today).toEqual([late, early]);
 });

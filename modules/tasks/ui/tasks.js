@@ -15,6 +15,8 @@ import { count, today, uncount, weekday } from "./days.js";
  * @property {number | null} done
  * @property {Step[]} [steps] Older tasks have none.
  * @property {number | null} [minutes] How long it will take, as the user thinks.
+ * @property {{ task: string, since: number } | null} [after] The task that comes first. One that
+ *   repeats is never done, so it counts when it was done after `since`.
  */
 /**
  * One time that a repeating task was done. It stays when the task goes on.
@@ -81,14 +83,18 @@ export function moment({ date, time, done }) {
 export const MOST_STEPS = 50;
 
 /**
- * @param {{ title: string, date?: string | null, time?: string | null, repeat?: Repeat | null, minutes?: number | null }} fields
+ * @param {{ title: string, date?: string | null, time?: string | null, repeat?: Repeat | null, minutes?: number | null, after?: string | null }} fields `after` is the id of a task.
  * @param {Task} [before]
  * @returns {Task}
  */
-export function makeTask({ title, date, time, repeat, minutes }, before) {
+export function makeTask({ title, date, time, repeat, minutes, after }, before) {
   const kept = date || null;
   const same = kept !== null && before?.date === kept ? before.day : null;
   const day = same ?? (kept ? Number(kept.slice(8)) : null);
+  const first =
+    after === undefined || (after && after === before?.after?.task)
+      ? before?.after
+      : after && { task: after, since: Date.now() };
   return {
     id: before?.id ?? crypto.randomUUID(),
     title: title.trim(),
@@ -100,6 +106,7 @@ export function makeTask({ title, date, time, repeat, minutes }, before) {
     done: before?.done ?? null,
     minutes: (minutes === undefined ? before?.minutes : minutes) || null,
     ...(before?.steps && { steps: before.steps }),
+    ...(first && { after: first }),
   };
 }
 
@@ -115,7 +122,40 @@ export function complete(task, now = new Date()) {
   const done = { task: task.id, title: task.title, date: task.date, done: now.getTime() };
   // The next time all of it is to be done again.
   const steps = task.steps?.map((step) => ({ ...step, done: false }));
-  return { task: { ...task, date, ...(steps && { steps }) }, done };
+  // And it waits again for the other one.
+  const after = task.after && { ...task.after, since: now.getTime() };
+  return { task: { ...task, date, ...(steps && { steps }), ...(after && { after }) }, done };
+}
+
+/** The tasks that wait, by their ids, each with the one that comes first.
+ * @param {Map<string, Task>} tasks
+ * @param {Iterable<Done>} history */
+export function waiting(tasks, history) {
+  /** @type {Map<string, number>} */
+  const last = new Map();
+  for (const { task, done } of history) last.set(task, Math.max(done, last.get(task) ?? 0));
+  /** @type {Map<string, Task>} */
+  const all = new Map();
+  for (const { id, done, after } of tasks.values()) {
+    const first = after && tasks.get(after.task);
+    if (done || !first || first.done || (last.get(first.id) ?? 0) > after.since) continue;
+    all.set(id, first);
+  }
+  return all;
+}
+
+/** Those for which a task can wait: not itself, and none that waits for it, also by way of others.
+ * @param {Map<string, Task>} tasks
+ * @param {string} id */
+export function canComeBefore(tasks, id) {
+  /** @type {Map<string, string[]>} */
+  const followers = new Map();
+  for (const { id, after } of tasks.values()) {
+    if (after) followers.set(after.task, [...(followers.get(after.task) ?? []), id]);
+  }
+  const not = new Set([id]);
+  for (const one of not) for (const next of followers.get(one) ?? []) not.add(next);
+  return [...tasks.values()].filter((task) => !task.done && !not.has(task.id));
 }
 
 /** @param {Done} done */
@@ -125,10 +165,11 @@ export const doneKey = ({ task, date }) => `${DONE}${task}:${date}`;
  * @param {Task[]} tasks */
 export const together = (tasks) => tasks.reduce((sum, { minutes }) => sum + (minutes ?? 0), 0);
 
-/** Those that are still to do, by when.
+/** Those that are still to do, by when. In each group those that wait come last.
  * @param {Iterable<Task>} tasks
- * @param {string} day */
-export function group(tasks, day) {
+ * @param {string} day
+ * @param {{ has: (id: string) => boolean }} [waits] */
+export function group(tasks, day, waits = new Set()) {
   /** @type {Record<"overdue" | "today" | "later" | "someday", Task[]>} */
   const groups = { overdue: [], today: [], later: [], someday: [] };
   for (const task of tasks) {
@@ -138,7 +179,8 @@ export function group(tasks, day) {
       task,
     );
   }
-  const key = (/** @type {Task} */ task) => `${task.date ?? ""} ${task.time ?? "99"}`;
+  const key = (/** @type {Task} */ task) =>
+    `${waits.has(task.id) ? 1 : 0} ${task.date ?? ""} ${task.time ?? "99"}`;
   for (const some of Object.values(groups))
     some.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : a.created - b.created));
   return groups;

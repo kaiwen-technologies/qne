@@ -15,6 +15,14 @@ export const TEXTS = {
     },
     long: "How long it takes",
     noLength: "No estimate",
+    first: "What comes first",
+    noFirst: "Waits for no other task",
+    /** @param {string} title */
+    after: (title) => `After “${title}”`,
+    /** @param {string} title
+     * @param {number} count */
+    free: (title, count) =>
+      count === 1 ? `“${title}” no longer waits.` : `${count} tasks no longer wait.`,
     /** @param {string} time
      * @param {boolean} all Whether it is known of all of them. */
     together: (time, all) => `${all ? "about" : "at least"} ${time}`,
@@ -69,6 +77,14 @@ export const TEXTS = {
     },
     long: "Ne kadar sürer",
     noLength: "Süre yok",
+    first: "Önce bitmesi gereken",
+    noFirst: "Başka bir görevi beklemiyor",
+    /** @param {string} title */
+    after: (title) => `“${title}” bittikten sonra`,
+    /** @param {string} title
+     * @param {number} count */
+    free: (title, count) =>
+      count === 1 ? `“${title}” artık beklemiyor.` : `${count} görev artık beklemiyor.`,
     /** @param {string} time
      * @param {boolean} all Whether it is known of all of them. */
     together: (time, all) => `${all ? "yaklaşık" : "en az"} ${time}`,
