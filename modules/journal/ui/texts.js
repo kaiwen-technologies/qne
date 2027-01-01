@@ -25,6 +25,24 @@ export const TEXTS = {
     /** @param {string} time */
     deleteAt: (time) => `Delete the entry of ${time}`,
     deleted: "The entry was deleted.",
+    photo: "Photo",
+    addPhotos: "Add photos",
+    /** @param {string} time */
+    addPhotosAt: (time) => `Add photos to the entry of ${time}`,
+    photoShows: "What the photo shows",
+    /** @param {number} number
+     * @param {string} time */
+    deletePhoto: (number, time) => `Delete photo ${number} of ${time}`,
+    photoDeleted: "The photo was deleted.",
+    photoMissing: "This photo is not there.",
+    photosLoading: "The photo is being read…",
+    photosFailed: "The photos of this day could not be read. Open the day again.",
+    preparing: "Preparing the photos…",
+    /** @param {string} names */
+    photoFailed: (names) =>
+      `These cannot be used: ${names}. Choose pictures of up to 30 MB and 100 megapixels.`,
+    /** @param {number} most */
+    photosFull: (most) => `An entry has room for ${most} photos.`,
     undo: "Undo",
     saving: "Saving…",
     saved: "Saved",
@@ -60,6 +78,24 @@ export const TEXTS = {
     /** @param {string} time */
     deleteAt: (time) => `${time} kaydını sil`,
     deleted: "Kayıt silindi.",
+    photo: "Fotoğraf",
+    addPhotos: "Fotoğraf ekle",
+    /** @param {string} time */
+    addPhotosAt: (time) => `${time} kaydına fotoğraf ekle`,
+    photoShows: "Fotoğrafta ne var",
+    /** @param {number} number
+     * @param {string} time */
+    deletePhoto: (number, time) => `${time} kaydının ${number}. fotoğrafını sil`,
+    photoDeleted: "Fotoğraf silindi.",
+    photoMissing: "Bu fotoğraf yerinde yok.",
+    photosLoading: "Fotoğraf okunuyor…",
+    photosFailed: "Bu günün fotoğrafları okunamadı. Günü yeniden açın.",
+    preparing: "Fotoğraflar hazırlanıyor…",
+    /** @param {string} names */
+    photoFailed: (names) =>
+      `Şunlar kullanılamıyor: ${names}. En fazla 30 MB ve 100 megapiksel olan resimler seçin.`,
+    /** @param {number} most */
+    photosFull: (most) => `Bir kayıtta en fazla ${most} fotoğrafa yer var.`,
     undo: "Geri al",
     saving: "Kaydediliyor…",
     saved: "Kaydedildi",

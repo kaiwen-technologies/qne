@@ -1,7 +1,8 @@
 // Makes a photo small enough to be stored. Drawing it again leaves out what the camera wrote beside
 // it, such as the place where it was taken.
 
-import { LARGEST_PHOTO } from "./board.js";
+/** As it is stored, in letters. It must fit into one call to Qne beside what names it. */
+export const LARGEST_PHOTO = 45_000;
 
 /** The longer side, and how exactly it is kept. The first that fits is taken. */
 const TRIES = /** @type {const} */ ([

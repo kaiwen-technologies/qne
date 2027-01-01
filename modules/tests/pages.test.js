@@ -1909,7 +1909,7 @@ test("boards that cannot be read are not written over", async () => {
 test("a photo is waited for in the dialog, and only the last chosen file counts", async () => {
   /** What answers for each file, by its name. */
   const ready = {};
-  vi.doMock("../board/ui/photo.js", () => ({
+  vi.doMock("../shared/ui/photo.js", () => ({
     shrink: ({ name }) => new Promise((resolve) => (ready[name] = resolve)),
   }));
   stored.set("board:x", { id: "x", name: "2027", created: 1, cards: ["a"] });
@@ -1953,7 +1953,7 @@ test("a photo is waited for in the dialog, and only the last chosen file counts"
   ready.late("unwanted");
   await settle();
   expect(stored.get("photo:a")).toBe("new");
-  vi.doUnmock("../board/ui/photo.js");
+  vi.doUnmock("../shared/ui/photo.js");
 });
 
 test("a full board takes no more cards", async () => {
@@ -1965,4 +1965,89 @@ test("a full board takes no more cards", async () => {
   press("Text");
   expect(alert()).toContain("no room for more cards");
   expect(document.querySelector("dialog")).toBeNull();
+});
+
+test("photos of the journal are kept beside their entry and come back with it", async () => {
+  vi.doMock("../shared/ui/photo.js", () => ({
+    shrink: async ({ name }) => (name.startsWith("bad") ? undefined : `data:image/webp,${name}`),
+  }));
+  await import("../journal/ui/main.js");
+  const choose = (...names) => {
+    const field = document.querySelector(".entry [type=file]");
+    Object.defineProperty(field, "files", {
+      configurable: true,
+      value: names.map((name) => ({ name })),
+    });
+    field.dispatchEvent(new Event("change"));
+  };
+  const photos = () => [...stored].filter(([key]) => key.startsWith("photo:")).map(([, v]) => v);
+  const shown = () => [...document.querySelectorAll(".photos img")].map(({ alt }) => alt);
+  const saved = () =>
+    vi.waitFor(() => expect(document.body.textContent).toContain("Saved"), { timeout: 3000 });
+  press("New entry");
+  choose("sea", "bad.txt", "sky");
+  await vi.waitFor(() => expect(shown()).toEqual(["Photo", "Photo"]));
+  expect(document.querySelector(".entry [role=status]").textContent).toContain("bad.txt");
+  type(".photos input", "The <b>sea</b>");
+  await vi.waitFor(() => expect(first("entry:")?.photos?.[0].text).toBe("The <b>sea</b>"), {
+    timeout: 3000,
+  });
+  await saved();
+  expect(photos().sort()).toEqual(["data:image/webp,sea", "data:image/webp,sky"]);
+
+  // Found by what it shows.
+  type("[type=search]", "SEA");
+  expect(document.querySelector(".found").textContent).toContain("The <b>sea</b>");
+  type("[type=search]", "");
+
+  const { time } = first("entry:");
+  press(`Delete photo 1 of ${time}`);
+  await vi.waitFor(() => expect(photos()).toEqual(["data:image/webp,sky"]));
+  expect(document.activeElement.textContent).toBe("Undo");
+  press("Undo");
+  expect(shown()).toEqual(["The <b>sea</b>", "Photo"]);
+  await vi.waitFor(() => expect(photos()).toHaveLength(2));
+
+  press(`Delete the entry of ${time}`);
+  await vi.waitFor(() => expect(stored.size).toBe(0), { timeout: 3000 });
+  press("Undo");
+  await vi.waitFor(() => expect(stored.size).toBe(3), { timeout: 3000 });
+  expect(first("entry:").photos.map(({ text }) => text)).toEqual(["The <b>sea</b>", ""]);
+
+  choose(...Array.from({ length: 9 }, (_, index) => `p${index}`));
+  await vi.waitFor(() => expect(shown()).toHaveLength(10));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("has room for 10 photos"));
+  await vi.waitFor(() => expect(photos()).toHaveLength(10), { timeout: 5000 });
+  await saved();
+  vi.doUnmock("../shared/ui/photo.js");
+}, 15_000);
+
+test("photos of the journal are read with their day, and not deleted unread", async () => {
+  const day = today();
+  const entry = { id: "a", date: day, time: "09:00", mood: null, text: "Trip", created: 1 };
+  stored.set(`entry:${day}:a`, { ...entry, photos: [{ id: "p", text: "Sea" }] });
+  stored.set(`photo:${day}:a:p`, "data:image/webp,sea");
+  const { entries } = qne.storage;
+  const asked = [];
+  qne.storage.entries = (prefix) => {
+    asked.push(prefix);
+    if (prefix.startsWith("photo:")) throw new Error("broken");
+    return entries(prefix);
+  };
+  await import("../journal/ui/main.js");
+  await vi.waitFor(() =>
+    expect(document.querySelector(".photos").textContent).toContain("could not be read"),
+  );
+  expect(new Set(asked)).toEqual(new Set(["entry:", `photo:${day}:`]));
+  press("Delete photo 1 of 09:00");
+  press("Delete the entry of 09:00");
+  await vi.waitFor(() => expect(alert()).toContain("could not be read"));
+  expect(stored.size).toBe(2);
+
+  qne.storage.entries = entries;
+  press("Today");
+  await vi.waitFor(() => expect(document.querySelector(".photos img")?.alt).toBe("Sea"));
+  press("Show formatted");
+  expect(document.querySelector(".photos").textContent).toBe("Sea");
+  expect(document.querySelector(".photos button")).toBeNull();
 });

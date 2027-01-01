@@ -8,7 +8,7 @@ Last updated: 2027-01-01.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 70 | 71. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 71 | 72. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -65,6 +65,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-07-journal-photos`, Windows 11, 2027-01-01, no CI at the time of writing: no Rust code changed. @@RESULT
 
 `feat/wp-07-vision-board`, Windows 11, 2027-01-01, no CI at the time of writing: a new module; of the Rust code only a list in a test changed. The 137 tests of the modules, the 10 of `qne-module-cli` and `personal` passed. One AI review found two medium and some small problems; all were fixed, and the fixes were not reviewed again. `personal` makes a board with a goal and a photo in the real window, moves the photo, and finds both after a restart. In a browser it was looked at at 320 and 1211 px, and cards were dragged with the mouse there.
 
