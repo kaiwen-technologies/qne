@@ -8,7 +8,7 @@ Last updated: 2027-01-01.
 
 | Repository | In `main` | Open |
 |---|---|---|
-| qne | 1, 2, 4, 6 to 73 | 74. 3 and 5 were closed without merging, because 6 contains them |
+| qne | 1, 2, 4, 6 to 74 | 75. 3 and 5 were closed without merging, because 6 contains them |
 | qore | 1 to 6 | none |
 | qne-registry | 1 to 4 | none |
 
@@ -44,7 +44,7 @@ The state of `main` is on its [CI page](https://github.com/kaiwen-technologies/q
 | WP-05 | in progress | [WP-05](WP-05.md). The network permission and access history of modules; visible borders of controls; a command palette; every page has the design language of Kaiwen; the licences of others; Qne can go on without its window (ADR-0021) |
 | WP-06 | in progress | [WP-06](WP-06.md). The microphone, the preparation of the sound and one model exist, with plain pages for commands and dictation (ADR-0019, ADR-0020). The user loads the model; without it none of this can be used. Dictation knows spoken signs and the user's own words. A real microphone was never tried |
 | WP-07 | in progress | [WP-07](WP-07.md). First versions of Notes, Tasks, Habits, Journal, Focus, Goals and Vision Board work as isolated modules with test signatures. Nobody can install them before the root key exists |
-| WP-08 | in progress | [WP-08](WP-08.md). The first version of Fitness works as an isolated module with a test signature |
+| WP-08 | in progress | [WP-08](WP-08.md). The first versions of Fitness and Finance work as isolated modules with test signatures |
 | WP-09 | not started | |
 
 ## Gates
@@ -66,6 +66,8 @@ No gate is closed. "Reviewed" means a separate AI agent reviewed the code; no hu
 | G14 | deferred | - | Mobile and Company |
 
 ## Combined check
+
+`feat/wp-08-finance`, Windows 11, 2027-01-01, no CI at the time of writing: a new module, Finance. The only Rust change is its name in the test that checks the modules. The 168 tests of the modules, those of `qne-module-cli` and `personal` passed; `personal` adds expenses and a budget in the real window and finds an expense again after a restart. In a browser with 10,000 entries, adding one, going to another month and showing a year took 27 to 29 ms, once each. The page was looked at at 320 and 1205 px. One AI review found a serious problem: the budget of a category with a space or a Turkish letter could not be stored, because its name was in the key. The pages are now tested with the rule for keys that Qne has, which the other modules pass as well. That, three medium and four small problems were fixed, and the fixes were not reviewed again
 
 `feat/wp-08-fitness`, Windows 11, 2027-01-01, no CI at the time of writing: a new module, Fitness. The only Rust change is its name in the test that checks the modules. The 159 tests of the modules, those of `qne-module-cli` and `personal` passed; `personal` leaves a workout in the real window in the middle, starts Qne again and finishes it. In a browser with 1,500 workouts, typing, adding a set, choosing an exercise and showing 100 more took 1 to 43 ms, once each. The page was looked at at 320 and 1205 px. One AI review found four medium and three small problems. All were fixed, six of them with a test, and the fixes were not reviewed again
 

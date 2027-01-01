@@ -855,6 +855,7 @@ const scenarios = {
     const GOALS = "official.goals";
     const BOARD = "official.board";
     const FITNESS = "official.fitness";
+    const FINANCE = "official.finance";
     /** Gives a field a picture that is hard to make small, as if the user had chosen it. */
     const choosePhoto = (field, then) => `
       const canvas = Object.assign(document.createElement("canvas"), { width: 2000, height: 1500 });
@@ -896,7 +897,7 @@ const scenarios = {
 
     await run(exe, port, env, async (shell) => {
       const { has, press, act, leave } = drive(shell, port);
-      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS, GOALS, BOARD, FITNESS])
+      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS, GOALS, BOARD, FITNESS, FINANCE])
         await act(`Install ${id}`, "status", "was installed");
       await press("Notes");
       const notes = await use(port, NOTES);
@@ -1016,6 +1017,21 @@ const scenarios = {
       await sleep(1000); // It is written at most every 0.22 seconds.
       await leave();
 
+      await press("Finance");
+      const finance = await use(port, FINANCE);
+      await finance.shows("Nothing was written for this time.");
+      await finance.run(`type(".amount", "1250.5"); button("Add").click();`);
+      await finance.shows("$1,250.50");
+      await finance.run(`document.querySelectorAll(".fields input")[1].value = "Dışarıda yemek";
+        type(".amount", "57"); button("Add").click();`);
+      await until("the category is there", () =>
+        finance.run(`return Boolean(button("Budget: Dışarıda yemek"))`),
+      );
+      await finance.run(`button("Budget: Dışarıda yemek").click(); type("dialog input", "100");
+        document.querySelector("dialog button:last-child").click();`);
+      await finance.shows("$57.00 of $100.00, 57%");
+      await leave();
+
       await press("Vision Board");
       const board = await use(port, BOARD);
       await board.shows("A board holds what you want to keep in sight");
@@ -1126,6 +1142,15 @@ const scenarios = {
       await fitness.run(`button("Finish workout").click();
         document.querySelector("dialog button:last-child").click();`);
       await fitness.shows("Best set: 8 × 42.5 kg");
+      await leave();
+      await press("Finance");
+      const finance = await use(port + 20, FINANCE);
+      await finance.shows("−$1,250.50");
+      await finance.run(`button("As a table (CSV)").click()`);
+      await until("the table is there", () =>
+        finance.run(`return document.querySelector("dialog textarea").value.includes(",-1250.50")`),
+      );
+      await finance.run(`button("Close").click()`);
       await leave();
       await press("Vision Board");
       const board = await use(port + 20, BOARD);

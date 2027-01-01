@@ -1,6 +1,6 @@
 // Programs, workouts and what they add up to. Nothing here knows about the page.
 import { count, monday, today, uncount } from "./days.js";
-import { fold, forField, readNumber } from "./text.js";
+import { forField, readNumber, same } from "./text.js";
 
 /**
  * @typedef {{ reps: number, weight: number | null }} Done A set. Without a weight, null.
@@ -121,10 +121,6 @@ export function makeProgram(draft, language, before) {
 /** The last one first.
  * @param {Workout[]} workouts */
 export const inOrder = (workouts) => workouts.sort((a, b) => b.begun - a.begun);
-
-/** The same exercise, however it is written.
- * @param {string} name */
-export const same = (name) => fold(name).trim().replace(/\s+/g, " ");
 
 /** The sets of an exercise the last time that it was done.
  * @param {Workout[]} workouts In order.

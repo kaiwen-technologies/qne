@@ -6,6 +6,10 @@ export function fold(text) {
   return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ı", "i");
 }
 
+/** The same name, however it is written.
+ * @param {string} name */
+export const same = (name) => fold(name).trim().replace(/\s+/g, " ");
+
 /** The folded texts of what was searched before. An item that changes is a new object.
  * @type {WeakMap<object, string>} */
 const known = new WeakMap();
