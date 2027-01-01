@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { differences } from "../notes/ui/differences.js";
+import { differences } from "../shared/ui/differences.js";
 
 /** @param {string} before
  * @param {string} after */

@@ -2714,3 +2714,82 @@ test("the last day that is left goes only after the question about deleting", as
   await vi.waitFor(() => expect(stored.has("event:b")).toBe(false));
   expect(stored.get("event:a")).toMatchObject({ skip: [], last: null });
 });
+
+test("a prompt is written, filled in, changed, brought back and deleted", async () => {
+  await import("../prompts/ui/main.js");
+  const agree = () => [...document.querySelectorAll("dialog button")].at(-1).click();
+  const closed = () => vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
+  const ready = () => document.querySelector(".ready textarea").value;
+  press("New prompt");
+  agree();
+  expect(document.querySelector("dialog [role=alert]").textContent).toBe("Write a title.");
+  await new Promise((done) => setTimeout(done));
+  const fields = () => [...document.querySelectorAll("dialog :is(input[type=text], textarea)")];
+  fields()[0].value = "Mail";
+  fields()[1].value = "Write to {{name}} about {{topic}}.";
+  fields()[2].value = "work, #Şirket";
+
+  // One key does not throw it away.
+  press("Cancel");
+  await vi.waitFor(() => press("Keep writing"));
+  await vi.waitFor(() => expect(fields()[0].value).toBe("Mail"));
+  agree();
+  await closed();
+  expect(first("prompt:")).toMatchObject({ title: "Mail", tags: ["work", "Şirket"] });
+
+  expect(ready()).toBe("Write to {{name}} about {{topic}}.");
+  type(".detail .fields textarea", "Ada");
+  expect(ready()).toBe("Write to Ada about {{topic}}.");
+  expect(document.querySelector(".detail [role=status]").textContent).toContain("1 field is");
+  press("Select all");
+  const area = document.querySelector(".ready textarea");
+  expect([area.selectionStart, area.selectionEnd]).toEqual([0, area.value.length]);
+
+  press("Edit: Mail");
+  fields()[1].value = "Call {{name}}.";
+  agree();
+  await closed();
+  expect(ready()).toBe("Call Ada.");
+  const old = () => document.querySelectorAll(".old");
+  expect(old()).toHaveLength(1);
+  old()[0].click();
+  await vi.waitFor(() => expect(document.querySelector("dialog ins")).not.toBeNull());
+  agree();
+  await vi.waitFor(() => expect(ready()).toBe("Write to Ada about {{topic}}."));
+  expect(stored.size).toBe(3);
+
+  // A copy is a prompt of its own.
+  press("Make a copy: Mail");
+  fields()[0].value = "Letter";
+  agree();
+  await closed();
+  expect([...stored.keys()].filter((key) => key.startsWith("prompt:"))).toHaveLength(2);
+  const shown = () => [...document.querySelectorAll(".prompts li")].map((li) => li.textContent);
+  expect(shown()).toHaveLength(2);
+  type("[type=search]", "lett ŞIRKET");
+  expect(shown()).toHaveLength(1);
+  type("[type=search]", "");
+  document.querySelectorAll(".prompts button")[1].click();
+  press("Delete: Mail");
+  agree();
+  await vi.waitFor(() => expect(stored.size).toBe(1));
+  expect(first("prompt:").title).toBe("Letter");
+});
+
+test("a prompt that could not be stored stays in the dialog", async () => {
+  await import("../prompts/ui/main.js");
+  press("New prompt");
+  const [title, text] = document.querySelectorAll("dialog :is(input, textarea)");
+  [title.value, text.value] = ["A", "B"];
+  refuse = "full";
+  const agree = () => [...document.querySelectorAll("dialog button")].at(-1).click();
+  agree();
+  await vi.waitFor(() =>
+    expect(document.querySelector("dialog [role=alert]").textContent).toContain("no room"),
+  );
+  expect(document.querySelectorAll(".prompts li")).toHaveLength(0);
+  refuse = undefined;
+  await new Promise((done) => setTimeout(done));
+  agree();
+  await vi.waitFor(() => expect(first("prompt:")).toMatchObject({ title: "A", text: "B" }));
+});

@@ -1,0 +1,125 @@
+main,
+section {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
+}
+
+main {
+  max-width: 77.5rem;
+  margin-inline: auto;
+  padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem;
+}
+
+h1,
+h2 {
+  outline: none;
+}
+
+h1 {
+  font-size: clamp(1.75rem, 1.35rem + 1.7vw, 2.5rem);
+}
+
+h2 {
+  font-size: 1.375rem;
+}
+
+[role="alert"]:empty {
+  margin-top: -1rem;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 2.5rem;
+}
+
+.find {
+  flex-wrap: nowrap;
+}
+
+.find :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.by-tag {
+  flex: 0 0 10rem;
+  min-width: 0;
+}
+
+.prompts button {
+  display: grid;
+  width: 100%;
+  padding-inline: 0.75rem;
+  border-color: transparent;
+  text-align: start;
+}
+
+.prompts li + li {
+  border-top: 1px solid var(--border);
+}
+
+.prompts [aria-current] {
+  background: var(--surface);
+}
+
+.tags {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 0.875rem;
+}
+
+.back {
+  display: none;
+  justify-self: start;
+}
+
+.fields {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.fields label,
+.ready {
+  display: grid;
+  gap: 0.25rem;
+}
+
+textarea {
+  resize: vertical;
+}
+
+.fields :is(input, textarea),
+.ready textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.acts,
+.back,
+.old {
+  margin-left: -0.75rem;
+}
+
+summary {
+  min-height: 2.75rem;
+  align-content: center;
+  cursor: pointer;
+}
+
+@media (width < 48rem) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* One of them at a time. */
+  .open .library,
+  .columns:not(.open) .detail {
+    display: none;
+  }
+
+  .back {
+    display: block;
+  }
+}

@@ -857,6 +857,7 @@ const scenarios = {
     const FITNESS = "official.fitness";
     const FINANCE = "official.finance";
     const CALENDAR = "official.calendar";
+    const PROMPTS = "official.prompts";
     /** Gives a field a picture that is hard to make small, as if the user had chosen it. */
     const choosePhoto = (field, then) => `
       const canvas = Object.assign(document.createElement("canvas"), { width: 2000, height: 1500 });
@@ -893,7 +894,7 @@ const scenarios = {
           run(`return document.body?.checkVisibility() &&
             document.body.innerText.includes(${JSON.stringify(text)})`),
         );
-      return { run, shows };
+      return { run, shows, frame };
     };
 
     await run(exe, port, env, async (shell) => {
@@ -909,6 +910,7 @@ const scenarios = {
         FITNESS,
         FINANCE,
         CALENDAR,
+        PROMPTS,
       ])
         await act(`Install ${id}`, "status", "was installed");
       await press("Notes");
@@ -1063,6 +1065,25 @@ const scenarios = {
       await calendar.shows("1 event was stored.");
       await leave();
 
+      await press("Prompt Library");
+      const prompts = await use(port, PROMPTS);
+      await prompts.shows("Keep here what you often ask an AI");
+      await prompts.run(`button("New prompt").click(); type("dialog input", "E-posta");
+        type("dialog textarea", "{{kişi}} için yaz.");
+        document.querySelector("dialog button:last-child").click();`);
+      await prompts.shows("1 field is still empty.");
+      await prompts.run(`type(".detail .fields textarea", "Ayşe");`);
+      // A page in a frame only gets the focus when the user does something.
+      await prompts.frame.send("Runtime.evaluate", {
+        expression: `document.querySelector(".detail .primary").click()`,
+        userGesture: true,
+      });
+      await until("the filled text is selected", () =>
+        prompts.run(`const { value, selectionEnd } = document.activeElement;
+          return value === "Ayşe için yaz." && selectionEnd === value.length;`),
+      );
+      await leave();
+
       await press("Vision Board");
       const board = await use(port, BOARD);
       await board.shows("A board holds what you want to keep in sight");
@@ -1192,6 +1213,10 @@ const scenarios = {
           return value.includes("SUMMARY:Toplantı") && value.includes("SUMMARY:Yılbaşı");`),
       );
       await calendar.run(`button("Close").click()`);
+      await leave();
+      await press("Prompt Library");
+      const prompts = await use(port + 20, PROMPTS);
+      await prompts.shows("E-posta");
       await leave();
       await press("Vision Board");
       const board = await use(port + 20, BOARD);

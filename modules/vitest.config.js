@@ -7,7 +7,7 @@ export default defineConfig({
   resolve: {
     alias: [
       {
-        find: /^\.\/(days|format|page|parts|photo|photos|reminders|saver|text)\.js$/,
+        find: /^\.\/(compared|days|differences|format|page|parts|photo|photos|reminders|saver|text)\.js$/,
         replacement: `${shared}$1.js`,
       },
     ],

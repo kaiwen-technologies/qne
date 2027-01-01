@@ -59,3 +59,10 @@ export function readNumber(text, language) {
  * @param {"en" | "tr"} language */
 export const forField = (number, language) =>
   new Intl.NumberFormat(language, { maximumFractionDigits: 2, useGrouping: false }).format(number);
+
+/** Each once, without the `#` that people write.
+ * @param {string} text */
+export function readTags(text) {
+  const tags = text.split(",").map((tag) => tag.trim().replace(/^#+\s*/, ""));
+  return [...new Set(tags.filter(Boolean))];
+}

@@ -14,13 +14,13 @@ import {
   newNote,
   nextBox,
   putAway,
-  readTags,
   relink,
   VERSIONS,
   withoutFolder,
 } from "../notes/ui/store.js";
 import { boxesIn } from "../shared/ui/format.js";
 import { Saver } from "../shared/ui/saver.js";
+import { readTags } from "../shared/ui/text.js";
 
 const note = (fields) => ({ ...newNote(), ...fields });
 

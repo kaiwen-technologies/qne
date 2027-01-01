@@ -132,7 +132,7 @@ fn what_is_only_strange_is_a_note() {
 fn the_modules_of_qne_pass() {
     for name in [
         "board", "calendar", "finance", "fitness", "focus", "goals", "habits", "journal", "notes",
-        "tasks",
+        "prompts", "tasks",
     ] {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../modules")
