@@ -1779,3 +1779,122 @@ test("what was found can be done, brought back and changed", async () => {
   type("[type=search]", "call");
   expect(names()).toEqual(["b"]);
 });
+
+const ofBoard = (id, kind, text, more) => {
+  const plain = { by: "", done: false, size: "small", tone: "plain", created: 1, board: "x" };
+  stored.set(`card:${id}`, { ...plain, id, kind, text, ...more });
+};
+const onBoard = () => [...document.querySelectorAll(".card")].map((one) => one.dataset.id);
+
+test("a board is made, gets a card, and both are kept", async () => {
+  await import("../board/ui/main.js");
+  press("New board");
+  expect(document.querySelector("dialog input").value).toBe(String(new Date().getFullYear()));
+  press("Save");
+  await vi.waitFor(() => expect(first("board:")).toBeDefined());
+  press("Quote");
+  press("Save");
+  // Nothing was written, so it is asked again.
+  await vi.waitFor(() =>
+    expect(document.querySelector("dialog [role=alert]").textContent).toBe(
+      "Write something first.",
+    ),
+  );
+  type("dialog textarea", "Keep <b>going</b>");
+  type("dialog input", "Ada");
+  refuse = "full";
+  press("Save");
+  await vi.waitFor(() =>
+    expect(document.querySelector("dialog [role=alert]").textContent).toContain("no room"),
+  );
+  refuse = undefined;
+  expect(document.querySelector("dialog textarea").value).toBe("Keep <b>going</b>");
+  press("Save");
+  await vi.waitFor(() => expect(first("card:")).toMatchObject({ kind: "quote", by: "Ada" }));
+  expect(document.querySelector(".words").textContent).toBe("Keep <b>going</b>");
+  await vi.waitFor(() => expect(document.activeElement.dataset.control).toBe("edit"));
+  // Without the tools there are only the cards.
+  press("Done");
+  expect(buttons().map((button) => button.textContent)).toEqual(["Edit the board"]);
+});
+
+test("cards are moved, deleted and brought back with their photo", async () => {
+  stored.set("board:x", { id: "x", name: "2027", created: 1, cards: ["a", "b", "c"] });
+  ofBoard("a", "text", "One");
+  ofBoard("b", "photo", "", { size: "large" });
+  stored.set("photo:b", "data:image/webp;base64,AAAA");
+  ofBoard("c", "goal", "Run");
+  await import("../board/ui/main.js");
+  document.querySelector(".goal input").click();
+  await vi.waitFor(() => expect(stored.get("card:c").done).toBe(true));
+  expect(document.querySelector(".photo img").alt).toBe("Photo without a description");
+
+  press("Edit the board");
+  press("Move forward: One");
+  press("Move back: One");
+  await vi.waitFor(() => expect(onBoard()).toEqual(["b", "a", "c"]));
+  expect(document.querySelector(".row [role=status]").textContent).toBe("Now at place 2 of 3.");
+
+  press("Delete: Photo without a description");
+  await vi.waitFor(() => expect(onBoard()).toEqual(["a", "c"]));
+  expect(stored.has("photo:b")).toBe(false);
+  expect(document.activeElement.textContent).toBe("Undo");
+  press("Undo");
+  await vi.waitFor(() => expect(onBoard()).toEqual(["b", "a", "c"]));
+  expect(stored.get("photo:b")).toBe("data:image/webp;base64,AAAA");
+  expect(stored.get("board:x").cards).toEqual(["b", "a", "c"]);
+});
+
+test("the mouse drags a card to the place of another", async () => {
+  stored.set("board:x", { id: "x", name: "2027", created: 1, cards: ["a", "b", "c"] });
+  for (const id of ["a", "b", "c"]) ofBoard(id, "text", id);
+  await import("../board/ui/main.js");
+  press("Edit the board");
+  const card = (id) => document.querySelector(`.card[data-id=${id}]`);
+  const drag = (type, x, pointerType = "mouse") => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: 0 });
+    card("a").dispatchEvent(Object.assign(event, { pointerType, pointerId: 1 }));
+  };
+  card("a").setPointerCapture = () => {};
+  document.elementsFromPoint = () => [card("a"), card("c")];
+  drag("pointerdown", 0, "touch");
+  drag("pointermove", 50);
+  expect(card("a").className).not.toContain("held");
+  drag("pointerdown", 0);
+  drag("pointermove", 3);
+  expect(card("a").className).not.toContain("held");
+  drag("pointermove", 50);
+  expect(card("c").className).toContain("over");
+  drag("pointerup", 50);
+  await vi.waitFor(() => expect(onBoard()).toEqual(["b", "c", "a"]));
+});
+
+test("a board is deleted with its cards after a question, and no other one", async () => {
+  stored.set("board:x", { id: "x", name: "2027", created: 1, cards: ["a"] });
+  stored.set("board:y", { id: "y", name: "2028", created: 2, cards: ["z"] });
+  stored.set("last", "x");
+  ofBoard("a", "photo", "Sea");
+  stored.set("photo:a", "data:image/webp;base64,AAAA");
+  ofBoard("z", "text", "Other", { board: "y" });
+  await import("../board/ui/main.js");
+  expect(onBoard()).toEqual(["a"]);
+  press("Edit the board");
+  press("Delete the board");
+  expect(document.querySelector("dialog").textContent).toContain("Delete “2027”?");
+  press("Cancel");
+  await undefined;
+  expect(stored.has("board:x")).toBe(true);
+  press("Delete the board");
+  press("Delete");
+  await vi.waitFor(() => expect(onBoard()).toEqual(["z"]));
+  expect([...stored.keys()].toSorted()).toEqual(["board:y", "card:z", "last"]);
+});
+
+test("boards that cannot be read are not written over", async () => {
+  qne.storage.entries = () => {
+    throw new Error();
+  };
+  await import("../board/ui/main.js");
+  expect(alert()).toContain("could not be read");
+  expect(buttons()).toEqual([]);
+});

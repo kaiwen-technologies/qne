@@ -853,6 +853,7 @@ const scenarios = {
     const JOURNAL = "official.journal";
     const FOCUS = "official.focus";
     const GOALS = "official.goals";
+    const BOARD = "official.board";
     /** Finds elements in a module as a user does. */
     const use = async (port, id) => {
       const frame = await connect(port, "iframe", `qne-module.${id}.i`);
@@ -877,7 +878,7 @@ const scenarios = {
 
     await run(exe, port, env, async (shell) => {
       const { has, press, act, leave } = drive(shell, port);
-      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS, GOALS])
+      for (const id of [NOTES, TASKS, HABITS, JOURNAL, FOCUS, GOALS, BOARD])
         await act(`Install ${id}`, "status", "was installed");
       await press("Notes");
       const notes = await use(port, NOTES);
@@ -970,6 +971,37 @@ const scenarios = {
       await goals.shows("3 of 12, 25%");
       await leave();
 
+      await press("Vision Board");
+      const board = await use(port, BOARD);
+      await board.shows("A board holds what you want to keep in sight");
+      const confirm = `document.querySelector("dialog button:last-child").click();`;
+      await board.run(`button("New board").click(); ${confirm}`);
+      await board.shows("This board is empty.");
+      await board.run(`button("Goal").click(); type("dialog textarea", "Maraton"); ${confirm}`);
+      await board.shows("Maraton");
+      // A picture that is hard to make small, as a file that the user chose.
+      await board.run(`button("Photo").click();
+        const canvas = Object.assign(document.createElement("canvas"), { width: 2000, height: 1500 });
+        const context = canvas.getContext("2d");
+        for (let x = 0; x < 2000; x += 10) for (let y = 0; y < 1500; y += 10) {
+          context.fillStyle = "hsl(" + ((x * 7919 + y * 104729) % 360) + " 90% 50%)";
+          context.fillRect(x, y, 10, 10);
+        }
+        return new Promise((resolve) => canvas.toBlob((blob) => {
+          const files = new DataTransfer();
+          files.items.add(new File([blob], "photo.png", { type: "image/png" }));
+          const field = document.querySelector("dialog [type=file]");
+          field.files = files.files;
+          field.dispatchEvent(new Event("change"));
+          type("dialog textarea", "Deniz");
+          ${confirm}
+          resolve();
+        }));`);
+      await board.shows("Deniz");
+      await board.run(`button("Move forward: Deniz").click();`);
+      await board.shows("Now at place 1 of 2.");
+      await leave();
+
       await press("Tasks");
       const tasks = await use(port, TASKS);
       await tasks.shows("Nothing to do.");
@@ -1050,6 +1082,14 @@ const scenarios = {
       await leave();
       await press("Goals");
       await (await use(port + 20, GOALS)).shows("3 of 12, 25%");
+      await leave();
+      await press("Vision Board");
+      const board = await use(port + 20, BOARD);
+      await board.shows("Maraton");
+      await until("the photo is there, before the goal", () =>
+        board.run(`const photo = document.querySelector(".card:first-child img");
+          return photo?.naturalWidth >= 320 && photo.src.startsWith("data:image/webp");`),
+      );
     });
   },
 
