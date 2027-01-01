@@ -36,6 +36,10 @@ export const LONGEST = { title: 200, place: 200, text: 2000 };
 export const AHEAD = 30;
 /** Qne keeps 1,000 for each module. */
 const MOST_REMINDERS = 300;
+/** So many of them are first for what is only once: nobody reminds of it on another day. */
+const MOST_ONCE = 150;
+/** Days from the first to the last one of what repeats, so that it is not there many times at once. */
+const SPANS = { daily: 1, weekdays: 1, weekly: 7, monthly: 31, yearly: 366 };
 const MORNING = "09:00";
 
 /** All days on which it begins, from its first one. Those before `from` may be left out.
@@ -63,6 +67,21 @@ export function* begins({ date, repeat }, from) {
     if (next < date) return; // After the year 9999, which begins with a sign.
     if (repeat !== "weekdays" || weekday(first + n) < 5) yield next;
   }
+}
+
+/** @param {string} date
+ * @param {string} end
+ * @param {Repeat} repeat */
+export const isTooLong = (date, end, repeat) => count(end) - count(date) > SPANS[repeat];
+
+/** Whether all its days are left out, so that nobody could find it.
+ * @param {Pick<Happening, "date" | "repeat" | "last" | "skip">} event */
+export function isNever(event) {
+  for (const start of begins(event, event.date)) {
+    if (event.last && start > event.last) return true;
+    if (!event.skip.includes(start)) return false;
+  }
+  return true;
 }
 
 /** The times that touch these days.
@@ -113,16 +132,19 @@ export function byDay(events, first, last) {
 
 /** What is wrong with an event, by the field.
  * @param {Pick<Happening, "title" | "date" | "end" | "time" | "until" | "repeat" | "last">} event
- * @returns {"title" | "date" | "end" | "time" | "until" | "last" | undefined} */
+ * @returns {"title" | "date" | "end" | "time" | "until" | "last" | "long" | undefined} */
 export function wrong({ title, date, end, time, until, repeat, last }) {
   if (!title) return "title";
-  if (!date) return "date";
-  if (!end || end < date) return "end";
+  /** @param {string} one Years can be written with six digits. */
+  const isDay = (one) => one.length === 10 && one >= "1000";
+  if (!isDay(date)) return "date";
+  if (!isDay(end) || end < date) return "end";
+  if (repeat && isTooLong(date, end, repeat)) return "long";
   if (until && !time) return "time";
   if (time && until && end === date && until < time) return "until";
   // With an end on another day it is not clear how long it is without a time.
   if (time && !until && end !== date) return "until";
-  if (repeat && last && last < date) return "last";
+  if (repeat && last && (!isDay(last) || last < date)) return "last";
 }
 
 /** The reminders of the next days, by their keys.
@@ -131,7 +153,9 @@ export function wrong({ title, date, end, time, until, repeat, last }) {
 export function plan(events, titleOf, now = new Date()) {
   const first = today(now);
   /** @type {[string, { at: number, title: string }][]} */
-  const all = [];
+  const once = [];
+  /** @type {typeof once} */
+  const repeated = [];
   for (const event of events) {
     const { id, remind, repeat, time } = event;
     if (remind === null) continue;
@@ -140,8 +164,15 @@ export function plan(events, titleOf, now = new Date()) {
     for (const one of timesOf(event, first, last)) {
       const at = new Date(`${one.start}T${time ?? MORNING}`).getTime() - remind * 60_000;
       if (at > now.getTime())
-        all.push([`${REMIND}${id}:${one.start}`, { at, title: titleOf(one) }]);
+        (repeat ? repeated : once).push([
+          `${REMIND}${id}:${one.start}`,
+          { at, title: titleOf(one) },
+        ]);
     }
   }
-  return new Map(all.sort(([, a], [, b]) => a.at - b.at).slice(0, MOST_REMINDERS));
+  /** @param {typeof once} all */
+  const sorted = (all) => all.sort(([, a], [, b]) => a.at - b.at);
+  const sooner = sorted(once).splice(0, MOST_ONCE);
+  const rest = sorted([...once, ...repeated]).slice(0, MOST_REMINDERS - sooner.length);
+  return new Map([...sooner, ...rest]);
 }

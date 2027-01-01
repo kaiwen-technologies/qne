@@ -1,7 +1,7 @@
 // Events as other calendars write them (RFC 5545). What is read was made by others: everything is
 // taken as text, and what is not understood is left out and counted.
 import { count, today, two, uncount, weekday } from "./days.js";
-import { begins, LONGEST } from "./events.js";
+import { begins, isNever, isTooLong, LONGEST } from "./events.js";
 
 /** @typedef {import("./events.js").Happening} Happening */
 /** @typedef {Omit<Happening, "id" | "created" | "remind"> & { uid: string }} Read */
@@ -9,14 +9,15 @@ import { begins, LONGEST } from "./events.js";
 
 /** More are not read from one file. */
 export const MOST = 5000;
+/** Days that one event leaves out, so that it fits into one call to Qne. */
+const MOST_SKIPPED = 1000;
 const DAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
 /** @param {string} line
  * @returns {Line | undefined} */
 function readLine(line) {
-  const match = /^([\w-]+)((?:;[\w-]+=(?:"[^"]*"|[^";:]*)(?:,(?:"[^"]*"|[^";:,]*))*)*):(.*)$/s.exec(
-    line,
-  );
+  const match =
+    /^([\w-]+)((?:;[\w-]+=(?:"[^"]*"|[^";:,]*)(?:,(?:"[^"]*"|[^";:,]*))*)*):(.*)$/s.exec(line);
   if (!match) return;
   const [, name = "", params = "", value = ""] = match;
   /** @type {Record<string, string>} */
@@ -30,20 +31,29 @@ function readLine(line) {
 const plain = (value) =>
   value.replace(/\\([\\;,nN])/g, (_, sign) => (/n/i.test(sign) ? "\n" : sign)).trim();
 
+/** One for each time zone, because they are slow to make.
+ * @type {Map<string, Intl.DateTimeFormat>} */
+const clocks = new Map();
+
 /** How far the clocks of a time zone are ahead at a moment.
  * @param {string} zone
  * @param {number} at */
 function ahead(zone, at) {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: zone,
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    second: "numeric",
-    hourCycle: "h23",
-  }).formatToParts(at);
+  let clock = clocks.get(zone);
+  if (!clock) {
+    clock = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone,
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+      hourCycle: "h23",
+    });
+    clocks.set(zone, clock);
+  }
+  const parts = clock.formatToParts(at);
   /** @param {string} type */
   const part = (type) => Number(parts.find((one) => one.type === type)?.value);
   return (
@@ -56,6 +66,25 @@ function ahead(zone, at) {
       part("second"),
     ) - at
   );
+}
+
+/** @type {Map<string, boolean>} */
+const others = new Map();
+
+/** Whether the clocks there are changed on other days than here, so that what repeats does not stay at
+ * the same time here.
+ * @param {string} zone */
+function isOther(zone) {
+  const known = others.get(zone);
+  if (known !== undefined) return known;
+  const year = new Date().getFullYear();
+  const all = Array.from({ length: 53 }, (_, week) => {
+    const at = Date.UTC(year, 0, 1 + week * 7, 12);
+    return ahead(zone, at) + new Date(at).getTimezoneOffset() * 60_000;
+  });
+  const is = all.some((one) => one !== all[0]);
+  others.set(zone, is);
+  return is;
 }
 
 /** A day, or a time where the user is.
@@ -83,6 +112,8 @@ function readTime({ value, params }) {
     // The clocks may have been changed between the first guess and the moment itself.
     const at = there - ahead(zone, there - ahead(zone, there));
     const here = new Date(at);
+    // `99991231T235959Z`, which stands for always, is in the year 10000 further east.
+    if (here.getFullYear() > 9999) return { date, time: `${hour}:${minute}` };
     return { date: today(here), time: `${two(here.getHours())}:${two(here.getMinutes())}` };
   } catch {
     // Some programs have names of their own for time zones.
@@ -113,9 +144,10 @@ function later(date, time, minutes) {
 /** How it repeats, as far as it can be kept. Nothing if it cannot.
  * @param {string} rule
  * @param {string} date
+ * @param {string | null} time
  * @param {string} written The day in the file, which can be another one in its time zone.
  * @returns {Pick<Happening, "repeat" | "last"> | undefined} */
-function readRule(rule, date, written) {
+function readRule(rule, date, time, written) {
   const parts = Object.fromEntries(
     rule.split(";").map((part) => part.trim().toUpperCase().split("=", 2)),
   );
@@ -142,22 +174,30 @@ function readRule(rule, date, written) {
     repeat = "weekdays";
   else if (isPlain && FREQ === "DAILY" && BYDAY === undefined) repeat = "daily";
   else if (isPlain && FREQ === "WEEKLY" && isSameDay) repeat = "weekly";
+  // Another day here can be in another month, and then it is not the same day each time.
+  else if (date !== written) return;
   else if (FREQ === "MONTHLY" && BYDAY === undefined && BYMONTH === undefined) {
-    const own = Number(written.slice(8));
     const isOwn =
-      BYSETPOS === undefined && (BYMONTHDAY === undefined || Number(BYMONTHDAY) === own);
+      BYSETPOS === undefined && (BYMONTHDAY === undefined || Number(BYMONTHDAY) === day);
     // Without the month that is too short, which is not how it is here.
-    if (!(isOwn && own <= 28) && !(BYSETPOS === "-1" && BYMONTHDAY === lastOf(day))) return;
+    if (!(isOwn && day <= 28) && !(BYSETPOS === "-1" && BYMONTHDAY === lastOf(day))) return;
     repeat = "monthly";
-  } else if (FREQ === "YEARLY" && BYDAY === undefined && BYSETPOS === undefined) {
-    if (BYMONTH !== undefined && Number(BYMONTH) !== Number(written.slice(5, 7))) return;
-    if (BYMONTHDAY !== undefined && Number(BYMONTHDAY) !== Number(written.slice(8))) return;
+  } else if (FREQ === "YEARLY" && BYDAY === undefined) {
+    if (BYMONTH !== undefined && Number(BYMONTH) !== Number(date.slice(5, 7))) return;
+    const isLeap = date.endsWith("02-29") && BYSETPOS === "-1" && BYMONTHDAY === lastOf(day);
+    const isOwn =
+      BYSETPOS === undefined && (BYMONTHDAY === undefined || Number(BYMONTHDAY) === day);
+    if (!isLeap && !isOwn) return;
     repeat = "yearly";
   } else return;
   let last = null;
   if (UNTIL) {
-    last = readTime({ name: "", params: {}, value: UNTIL })?.date ?? null;
-    if (!last) return;
+    const until = readTime({ name: "", params: {}, value: UNTIL });
+    if (!until) return;
+    // It may end on a day before it would begin.
+    const isBefore = time && until.time && until.time < time;
+    last = isBefore ? uncount(count(until.date) - 1) : until.date;
+    if (last < date) last = date;
   } else if (COUNT) {
     if (!/^\d{1,4}$/.test(COUNT) || Number(COUNT) < 1) return;
     let left = Number(COUNT);
@@ -175,7 +215,8 @@ const lastOf = (day) =>
   Array.from({ length: Math.max(1, day - 27) }, (_, n) => String(Math.min(28, day) + n)).join();
 
 /** The events of a file. `once` are those that repeat in a way that is not known here, `guessed` those
- * of a time zone that is not known, and `left` what could not be read.
+ * of a time zone that is not known, `drifting` those that repeat at the time of another place, and
+ * `left` what could not be read.
  * @param {string} text */
 export function readEvents(text) {
   /** @type {Map<string, Read>} */
@@ -183,7 +224,7 @@ export function readEvents(text) {
   /** Days on which one of a series was moved or called off, by the name of the series.
    * @type {[string, string][]} */
   const moved = [];
-  const problems = { once: 0, guessed: 0, left: 0 };
+  const problems = { once: 0, guessed: 0, drifting: 0, left: 0 };
   /** @type {string[]} */
   const inside = [];
   /** @type {Line[]} */
@@ -205,9 +246,10 @@ export function readEvents(text) {
   }
   for (const [uid, date] of moved) {
     const series = events.get(uid);
-    if (series?.repeat && !series.skip.includes(date)) series.skip.push(date);
+    if (series?.repeat && series.skip.length < MOST_SKIPPED && !series.skip.includes(date))
+      series.skip.push(date);
   }
-  return { events: [...events.values()], ...problems };
+  return { events: [...events.values()].filter((event) => !isNever(event)), ...problems };
 
   /** @param {Line[]} lines */
   function readEvent(lines) {
@@ -218,7 +260,7 @@ export function readEvents(text) {
     const words = (what, name) => plain(get(name)?.value ?? "").slice(0, LONGEST[what]);
     const from = get("DTSTART");
     const start = from && readTime(from);
-    const uid = (get("UID")?.value.trim() || crypto.randomUUID()).slice(0, 300);
+    const uid = (plain(get("UID")?.value ?? "") || crypto.randomUUID()).slice(0, 300);
     const instead = get("RECURRENCE-ID");
     const original = instead && readTime(instead)?.date;
     if (original) moved.push([uid, original]);
@@ -246,8 +288,13 @@ export function readEvents(text) {
       end = { date, time: null };
     const rule = get("RRULE");
     const written = from?.value.trim().replace(/^(\d{4})(\d\d)(\d\d).*$/, "$1-$2-$3") ?? date;
-    const repeats = rule && !instead ? readRule(rule.value, date, written) : undefined;
-    if ((rule && !instead && !repeats) || get("RDATE")) problems.once++;
+    const others = get("RDATE");
+    let repeats =
+      rule && !instead && !others ? readRule(rule.value, date, time, written) : undefined;
+    if (repeats?.repeat && isTooLong(date, end.date, repeats.repeat)) repeats = undefined;
+    if (!instead && !repeats && (rule || others)) problems.once++;
+    const zone = from?.value.trim().endsWith("Z") ? "UTC" : from?.params.TZID;
+    if (repeats && time && zone && !start.isGuess && isOther(zone)) problems.drifting++;
     if (start.isGuess) problems.guessed++;
     const skip = lines
       .filter(({ name }) => name === "EXDATE")
@@ -265,7 +312,7 @@ export function readEvents(text) {
       text: words("text", "DESCRIPTION"),
       repeat: repeats?.repeat ?? null,
       last: repeats?.last ?? null,
-      skip: repeats ? [...new Set(skip)].slice(0, 1000) : [],
+      skip: repeats ? [...new Set(skip)].slice(0, MOST_SKIPPED) : [],
     });
   }
 }
@@ -314,7 +361,9 @@ export function writeEvents(events, now = new Date()) {
         weekly: "FREQ=WEEKLY",
         monthly:
           number > 28 ? `FREQ=MONTHLY;BYMONTHDAY=${lastOf(number)};BYSETPOS=-1` : "FREQ=MONTHLY",
-        yearly: "FREQ=YEARLY",
+        yearly: date.endsWith("02-29")
+          ? "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1"
+          : "FREQ=YEARLY",
       }[repeat];
       const to = last && `;UNTIL=${time ? moment(last, "23:59") : day(last)}`;
       lines.push(`RRULE:${often}${to ?? ""}`);

@@ -1,5 +1,5 @@
 import { count, monday, moveMonth, today, uncount, weeksOf } from "./days.js";
-import { BEFORE, byDay, EVENT, LONGEST, plan, REPEATS, timesOf, wrong } from "./events.js";
+import { BEFORE, byDay, EVENT, isNever, LONGEST, plan, REPEATS, timesOf, wrong } from "./events.js";
 import { readEvents, writeEvents } from "./ics.js";
 import { ask, confirmed, el, problem, turns } from "./parts.js";
 import { Reminders } from "./reminders.js";
@@ -273,7 +273,7 @@ async function edit(one) {
       /** @type {const} */ (["time", "until", "last"]).find((name) => form[name].validity.badInput);
     if (bad) {
       wrongText.textContent = t().wrong[bad];
-      form[bad].focus();
+      form[bad === "long" ? "end" : bad].focus();
       return false;
     }
     const isMoved = one?.date !== made.date || one?.repeat !== repeat;
@@ -287,7 +287,7 @@ async function edit(one) {
                 ...made,
                 id,
                 ...(one?.uid && { uid: one.uid }),
-                skip: one && !isMoved ? one.skip : [],
+                skip: one && !isMoved && !isNever({ ...made, skip: one.skip }) ? one.skip : [],
                 created: one?.created ?? Date.now(),
               },
             },
@@ -319,17 +319,18 @@ async function remove({ id, title, repeat }) {
 
 /** Leaves out one time of an event that repeats.
  * @param {Time} time */
-async function skip({ event: { id, title }, start }) {
+async function skip({ event, start }) {
+  const { id, title } = event;
+  // Without any day left nobody could find it again.
+  if (isNever({ ...event, skip: [...event.skip, start] }))
+    return remove({ ...event, repeat: null });
   const { skipTitle, skipMeaning, cancel, skip: confirm } = t();
   const meaning = skipMeaning(title, dated(start));
   if (!(await ask({ title: skipTitle, meaning, cancel, confirm }))) return;
   const done = await change(() => {
     const event = /** @type {Happening | undefined} */ (stored.get(EVENT + id));
     if (!event) return;
-    const next = { ...event, skip: [...event.skip, start] };
-    // Without any time left nobody could find it again.
-    const isOver = next.last && !timesOf(next, next.date, next.last).length;
-    return { [EVENT + id]: isOver ? undefined : next };
+    return { [EVENT + id]: { ...event, skip: [...event.skip, start] } };
   });
   if (done) dayName.focus();
 }
@@ -342,17 +343,30 @@ async function read(file) {
   said.textContent = "";
   alert.textContent = file.size > LARGEST_FILE ? texts.tooLarge : "";
   if (alert.textContent) return;
-  const { events: found, once, guessed, left } = readEvents(await file.text().catch(() => ""));
+  const {
+    events: found,
+    once,
+    guessed,
+    drifting,
+    left,
+  } = readEvents(await file.text().catch(() => ""));
   if (!found.length) {
     alert.textContent = texts.noEvents;
     return;
   }
   const known = new Map(events().map((event) => [event.uid ?? event.id, event]));
   const replaced = found.filter(({ uid }) => known.has(uid)).length;
+  // Days of a series that were moved in an earlier version of the file, but are not in this one.
+  const names = new Set(found.map(({ uid }) => uid));
+  const gone = [...known].filter(
+    ([uid]) => !names.has(uid) && names.has(uid.replace(/\/\d{4}-\d\d-\d\d$/, "")),
+  );
   const meaning = [
     texts.found(found.length - replaced, replaced),
     once && texts.once(once),
     guessed && texts.guessed(guessed),
+    drifting && texts.drifting(drifting),
+    gone.length > 0 && texts.gone(gone.length),
     left && texts.left(left),
     texts.noReminders,
   ];
@@ -380,6 +394,11 @@ async function read(file) {
     if (!(await change(() => some))) break;
     number += at - first;
   }
+  if (number === found.length)
+    for (let at = 0; at < gone.length; at += 500) {
+      const some = gone.slice(at, at + 500).map(([, { id }]) => [EVENT + id, undefined]);
+      if (!(await change(() => Object.fromEntries(some)))) break;
+    }
   if (number) said.textContent = t().imported(number);
   reading.focus();
 }

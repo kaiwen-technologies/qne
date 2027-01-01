@@ -63,6 +63,7 @@ export const TEXTS = {
       title: "Write what it is.",
       date: "Write a complete date.",
       end: "The last day cannot be before the first one.",
+      long: "This is too long for something that repeats so often.",
       time: "Write from when, or leave both times empty.",
       until: "Write an end that is after the beginning.",
       last: "This cannot be before the first day.",
@@ -99,6 +100,12 @@ export const TEXTS = {
     /** @param {number} number */
     guessed: (number) =>
       `The time zone of ${some(number, "event")} is not known, so the time may be wrong.`,
+    /** @param {number} number */
+    drifting: (number) =>
+      `${some(number, "event")} repeat${number === 1 ? "s" : ""} at the time of another place, where the clocks change on other days. For a part of the year the time may be wrong by an hour.`,
+    /** @param {number} number */
+    gone: (number) =>
+      `${some(number, "changed day")} from before ${number === 1 ? "is" : "are"} not in the file any more and will go away.`,
     /** @param {number} number */
     left: (number) => `${some(number, "event")} cannot be read and will be left out.`,
     noReminders: "Reminders are not taken over.",
@@ -166,6 +173,7 @@ export const TEXTS = {
       title: "Ne olduğunu yazın.",
       date: "Tam bir tarih yazın.",
       end: "Son gün, ilk günden önce olamaz.",
+      long: "Bu kadar sık tekrarlanan bir şey için bu süre çok uzun.",
       time: "Başlangıç saatini yazın ya da iki saati de boş bırakın.",
       until: "Başlangıçtan sonra olan bir bitiş saati yazın.",
       last: "Bu, ilk günden önce olamaz.",
@@ -200,6 +208,11 @@ export const TEXTS = {
       `${number} etkinlik burada bilinmeyen bir biçimde tekrarlanıyor ve yalnızca bir kez görünecek.`,
     /** @param {number} number */
     guessed: (number) => `${number} etkinliğin saat dilimi bilinmiyor, saati yanlış olabilir.`,
+    /** @param {number} number */
+    drifting: (number) =>
+      `${number} etkinlik, saatlerin başka günlerde değiştirildiği bir yerin saatine göre tekrarlanıyor. Yılın bir bölümünde saati bir saat yanlış olabilir.`,
+    /** @param {number} number */
+    gone: (number) => `Önceden değiştirilmiş ${number} gün artık dosyada yok ve silinecek.`,
     /** @param {number} number */
     left: (number) => `${number} etkinlik okunamıyor ve alınmayacak.`,
     noReminders: "Hatırlatmalar alınmaz.",

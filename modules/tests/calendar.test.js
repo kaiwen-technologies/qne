@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { byDay, plan, timesOf, wrong } from "../calendar/ui/events.js";
+import { byDay, isNever, plan, timesOf, wrong } from "../calendar/ui/events.js";
 import { readEvents, writeEvents } from "../calendar/ui/ics.js";
 
 const event = (date, more = {}) => ({
@@ -78,6 +78,8 @@ test("what is wrong with an event is named", () => {
     undefined,
   );
   expect(wrong(event("2027-01-02", { repeat: "daily", last: "2027-01-01" }))).toBe("last");
+  expect(wrong(event("2027-01-02", { end: "2027-01-05", repeat: "daily" }))).toBe("long");
+  expect(wrong(event("12027-01-02"))).toBe("date");
 });
 
 test("reminders are planned for all that is once, and for the next days of what repeats", () => {
@@ -132,7 +134,7 @@ test("events of other calendars are read", () => {
       ...vevent("UID:3", "DTSTART:20270105T100000", "SUMMARY:Floating", "DTEND:20270105T110000"),
     ),
   );
-  expect(problems).toEqual({ once: 0, guessed: 0, left: 0 });
+  expect(problems).toEqual({ once: 0, guessed: 0, drifting: 0, left: 0 });
   expect(events[0]).toMatchObject({
     uid: "1",
     title: "Tatil, deniz",
@@ -218,8 +220,71 @@ test("what is written is read as the same", () => {
   for (const line of text.split("\r\n"))
     expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
   const read = readEvents(text);
-  expect(read).toMatchObject({ once: 0, guessed: 0, left: 0 });
+  expect(read).toMatchObject({ once: 0, guessed: 0, drifting: 0, left: 0 });
   expect(read.events).toEqual(
     events.map(({ id, created: _, remind: __, ...one }) => ({ ...one, uid: id })),
   );
+});
+
+test("a file cannot stop the calendar", () => {
+  const started = performance.now();
+  readEvents(`X${";a=,".repeat(5000)}`);
+  expect(performance.now() - started).toBeLessThan(1000);
+  const { events } = readEvents(
+    file(
+      ...vevent("UID:1", "DTSTART:99991231T235959Z", "DTEND:99991231T235959Z"),
+      ...vevent("UID:2", "DTSTART:20270101T100000", "RRULE:FREQ=DAILY;UNTIL=99991231T235959Z"),
+      // Every day something that takes a hundred years.
+      ...vevent("UID:3", "DTSTART:19000101T100000", "DTEND:20270101T100000", "RRULE:FREQ=DAILY"),
+    ),
+  );
+  expect(events[0].date).toBe("9999-12-31");
+  expect(starts(events[1], "2027-01-05", "2027-01-06")).toHaveLength(2);
+  expect(events[2].repeat).toBeNull();
+  expect(byDay(events, "9999-12-27", "9999-12-31").size).toBe(5);
+});
+
+test("nothing that repeats ends too late or moves without a word", () => {
+  const read = (...lines) => readEvents(file(...vevent("UID:a\\,b", ...lines)));
+  const until = read("DTSTART:20270104T100000", "RRULE:FREQ=DAILY;UNTIL=20270107T000000");
+  expect(until.events[0]).toMatchObject({ uid: "a,b", last: "2027-01-06" });
+  // One of these has other rules for its clocks, wherever the test runs.
+  const drifting = ["Europe/Berlin", "America/New_York", "Asia/Tokyo"].map(
+    (zone) => read(`DTSTART;TZID=${zone}:20270104T120000`, "RRULE:FREQ=WEEKLY").drifting,
+  );
+  expect(drifting).toContain(1);
+  expect(read("DTSTART;TZID=America/New_York:20270104T120000").drifting).toBe(0);
+  // At one of these times it is another day here.
+  const shifted = ["Pacific/Kiritimati", "Pacific/Pago_Pago"].map((zone) =>
+    read(
+      `DTSTART;TZID=${zone}:20270301T${zone.endsWith("i") ? "0000" : "2359"}00`,
+      "RRULE:FREQ=MONTHLY",
+    ),
+  );
+  for (const { events, once } of shifted)
+    expect(events[0].repeat).toBe(events[0].date === "2027-03-01" ? "monthly" : null, once);
+  expect(shifted.some(({ once }) => once === 1)).toBe(true);
+  const more = read("DTSTART:20270104T100000", "RRULE:FREQ=DAILY", "RDATE:20270105T150000");
+  expect([more.once, more.events[0].repeat]).toEqual([1, null]);
+  const leap = event("2028-02-29", { repeat: "yearly" });
+  expect(readEvents(writeEvents([leap])).events[0].repeat).toBe("yearly");
+});
+
+test("an event of which every day is left out is known, also if it would go on for long", () => {
+  const two = event("2027-01-01", { repeat: "daily", last: "2027-01-02", skip: ["2027-01-01"] });
+  expect(isNever(two)).toBe(false);
+  expect(isNever({ ...two, skip: ["2027-01-01", "2027-01-02"] })).toBe(true);
+  const started = performance.now();
+  expect(isNever({ ...two, last: "9999-12-31" })).toBe(false);
+  expect(performance.now() - started).toBeLessThan(100);
+});
+
+test("what repeats does not take the place of a reminder that is only once", () => {
+  const daily = Array.from({ length: 12 }, (_, n) =>
+    event("2026-01-01", { id: `d${n}`, repeat: "daily", remind: 0 }),
+  );
+  const once = event("2027-06-01", { id: "dentist", remind: 60 });
+  const wanted = plan([...daily, once], () => "x", new Date("2027-01-01T12:00"));
+  expect(wanted.size).toBe(300);
+  expect(wanted.has("remind:dentist:2027-06-01")).toBe(true);
 });

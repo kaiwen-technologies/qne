@@ -2681,3 +2681,36 @@ test("a file of another calendar is read after a question, and again without dou
   await vi.waitFor(() => expect(first("event:").title).toMatch(/^F/));
   expect(count()).toBe(300);
 });
+
+test("the last day that is left goes only after the question about deleting", async () => {
+  const base = { time: null, until: null, place: "", text: "", remind: null, created: 1 };
+  const series = { repeat: "daily", last: "2030-01-02", skip: ["2030-01-01"], uid: "s" };
+  const [date, end] = ["2030-01-01", "2030-01-01"];
+  stored.set("event:a", { ...base, ...series, id: "a", title: "Course", date, end });
+  const moved = { repeat: null, last: null, skip: [], uid: "s/2030-01-01", date, end };
+  stored.set("event:b", { ...base, ...moved, id: "b", title: "Course" });
+  await import("../calendar/ui/main.js");
+  const now = new Date();
+  const months = (2030 - now.getFullYear()) * 12 - now.getMonth();
+  for (let n = 0; n < months; n++) press("Later month");
+  document.querySelector('[data-date="2030-01-02"]').click();
+  press("Leave out this day: Course, Jan 2, 2030");
+  expect(document.querySelector("dialog").textContent).toContain("Delete for good?");
+  press("Cancel");
+  await vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
+  expect(stored.size).toBe(2);
+
+  // In a new version of the file, the day that was moved is as all others again.
+  const files = document.querySelector("[type=file]");
+  const lines = ["BEGIN:VEVENT", "UID:s", "DTSTART;VALUE=DATE:20300101", "RRULE:FREQ=DAILY"];
+  const text = [...lines, "END:VEVENT"].join("\n");
+  Object.defineProperty(files, "files", { value: [{ size: 1, text: async () => text }] });
+  Object.defineProperty(files, "value", { value: "", writable: true });
+  files.dispatchEvent(new Event("change"));
+  await vi.waitFor(() =>
+    expect(document.querySelector("dialog")?.textContent).toContain("1 changed day from before is"),
+  );
+  [...document.querySelectorAll("dialog button")].at(-1).click();
+  await vi.waitFor(() => expect(stored.has("event:b")).toBe(false));
+  expect(stored.get("event:a")).toMatchObject({ skip: [], last: null });
+});
