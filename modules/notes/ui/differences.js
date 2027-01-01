@@ -36,15 +36,33 @@ export function differences(before, after) {
  * @param {string} after
  * @returns {Piece[]} */
 function betweenWords(before, after) {
-  const words = /\S+\s*|\s+/g;
+  const words = /\S+|\s+/g;
   const pieces = between(before.match(words) ?? [], after.match(words) ?? []);
-  const same = pieces.reduce((sum, [side, { length }]) => sum + (side === "both" ? length : 0), 0);
+  const letters = (/** @type {string} */ text) => text.replace(/\s/g, "").length;
+  const same = pieces.reduce((sum, [side, text]) => sum + (side === "both" ? letters(text) : 0), 0);
+  /** @type {Piece[]} */
+  const all = [];
+  let [gone, come] = ["", ""];
+  const changed = () => {
+    add(all, ["before", gone]);
+    add(all, ["after", come]);
+    [gone, come] = ["", ""];
+  };
   // A few common words in something else would only make it hard to read.
-  if (same * 3 >= Math.max(before.length, after.length)) return pieces;
-  return [
-    ["before", before],
-    ["after", after],
-  ];
+  const other = same * 3 < Math.min(letters(before), letters(after));
+  for (const [index, [side, text]] of pieces.entries()) {
+    // Several changed words stay together, with the spaces between them.
+    const between = (gone || come) && !text.trim() && pieces[index + 1]?.[0] !== "both";
+    if (side === "both" && !other && !(between && index + 1 < pieces.length)) {
+      changed();
+      add(all, [side, text]);
+    } else {
+      if (side !== "after") gone += text;
+      if (side !== "before") come += text;
+    }
+  }
+  changed();
+  return all;
 }
 
 /** @param {string[]} before

@@ -622,14 +622,25 @@ async function compare(id, written) {
  * @param {Version} now */
 function compared(version, now) {
   const texts = t();
-  const tagsOf = (/** @type {Version} */ { tags }) => tags.map((tag) => `#${tag}`).join(" ");
-  const tagged = tagsOf(version) !== tagsOf(now);
-  const whole = (/** @type {Version} */ one) =>
-    [one.title, one.text, tagged && tagsOf(one)].filter(Boolean).join("\n\n");
-  const pieces = differences(whole(now), whole(version));
+  const fields = (/** @type {Version} */ one) => [
+    one.title,
+    one.text,
+    one.tags.map((tag) => `#${tag}`).join(" "),
+  ];
+  const before = fields(now);
+  const after = fields(version);
+  const same = after.every((field, index) => field === before[index]);
+  /** @type {import("./differences.js").Piece[]} */
+  const pieces = [];
+  for (const [index, field] of after.entries()) {
+    const present = before[index] ?? "";
+    // Tags are only worth a line if they would change.
+    if (!(field || present) || (index === 2 && field === present)) continue;
+    if (pieces.length) pieces.push(["both", "\n\n"]);
+    pieces.push(...differences(present, field));
+  }
   const names = /** @type {const} */ ({ both: "span", before: "del", after: "ins" });
   const shown = el("p", {}, ...pieces.map(([side, piece]) => el(names[side], {}, piece)));
-  const same = pieces.every(([side]) => side === "both");
   const marks = el("input", {
     type: "checkbox",
     checked: true,
@@ -637,7 +648,7 @@ function compared(version, now) {
   });
   return el(
     "div",
-    { id: "ask-meaning", className: "compared" },
+    { className: "compared" },
     same
       ? el("p", { className: "muted" }, texts.noDifference)
       : el("label", { className: "row" }, marks, texts.showDifferences),
