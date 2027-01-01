@@ -176,9 +176,15 @@ const saver = new Saver(
   dropped,
 );
 
+/** New notes for which photos are made small. Nothing of them is kept before the first is ready, also
+ * if the user goes to another note meanwhile.
+ * @type {Map<string, Note>} */
+const expecting = new Map();
+
 /** The note that is stored under a key, also a new one that is not kept yet.
  * @param {string} key */
-const noteAt = (key) => (open && key === NOTE + open.id ? open : notes.get(key.slice(NOTE.length)));
+const noteAt = (key) =>
+  open && key === NOTE + open.id ? open : (notes.get(key.slice(NOTE.length)) ?? expecting.get(key));
 
 const photos = new Photos({
   saver,
@@ -207,10 +213,9 @@ const photos = new Photos({
     if (!agreed || !photos.take(key, id)) return;
     attach.querySelector("button")?.focus();
   },
-  // From now on the note is wanted, also if the user goes to another one meanwhile.
   onChosen: (key) => {
     const note = noteAt(key);
-    if (note && !notes.has(note.id)) keep(note);
+    if (note && !notes.has(note.id)) expecting.set(key, note);
   },
 });
 
@@ -489,10 +494,20 @@ async function renew() {
       // What waits to be written goes the usual way, or it would be written over this.
       const [waiting, still] = [true, false].map((waits) =>
         part.filter(
-          ({ note }) => waits === (note.id === id || Boolean(saver.waiting(NOTE + note.id))),
+          // Also one that was changed since the links were looked for.
+          ({ note }) =>
+            waits ===
+            (note.id === id ||
+              notes.get(note.id) !== note ||
+              Boolean(saver.waiting(NOTE + note.id))),
         ),
       );
-      for (const { note, changed } of waiting ?? []) {
+      for (const { note } of waiting ?? []) {
+        /** @type {Note | undefined} */
+        const now = open?.id === note.id ? open : notes.get(note.id);
+        /** @type {Note | undefined} */
+        const changed = now && { ...now, text: relink(now.text, before, name) };
+        if (!changed || !fits(changed)) continue;
         notes.set(note.id, changed);
         saver.save(NOTE + note.id, changed);
         if (open?.id !== note.id) continue;
@@ -668,6 +683,7 @@ function edit() {
 
 /** @param {Note} note */
 function keep(note) {
+  expecting.delete(NOTE + note.id);
   notes.set(note.id, note);
   saver.save(NOTE + note.id, note);
   update();
@@ -780,6 +796,7 @@ function toggleTrash() {
   const said = t()[trash ? "restored" : "removed"];
   // A new one that nothing was written into was never kept.
   if (notes.has(open.id)) keep({ ...open, deleted: trash ? null : Date.now() });
+  else expecting.delete(NOTE + open.id);
   leave(said);
 }
 
@@ -791,9 +808,10 @@ function leave(said) {
   heading.focus();
 }
 
-/** Forgets a version that could not be stored.
+/** Forgets a version or a photo that could not be stored.
  * @param {string} copy */
 function dropped(copy) {
+  if (copy.startsWith(PHOTO)) return photos.dropped(copy);
   const [, id = "", written] = copy.split(":");
   const note = notes.get(id);
   if (!note) return;

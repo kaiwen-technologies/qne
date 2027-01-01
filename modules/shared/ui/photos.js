@@ -16,7 +16,8 @@ import { shrink } from "./photo.js";
  * @property {(key: string, photos: Photo[]) => void} set Keeps them with the owner, and stores it.
  * @property {(key: string, id: string) => void} remove What the button for that does.
  * @property {(key: string) => string} [nameOf] Tells several owners on one page apart.
- * @property {(key: string) => void} [onChosen] Before files are made into photos.
+ * @property {(key: string) => void} [onChosen] Before files are made into photos. The owner is asked
+ *   for again when they are, also if it is not shown any more.
  * @property {() => void} [onAdd] Before each is added.
  * @property {() => void} [onRead]
  */
@@ -46,6 +47,7 @@ const TEXTS = {
     /** @param {string} names */
     wrong: (names) =>
       `These cannot be used: ${names}. Choose pictures of up to 30 MB and 100 megapixels.`,
+    noRoom: "There was no room to store a photo, so it was not added.",
     full: `There is only room for ${MOST_PHOTOS} photos here.`,
   },
   tr: {
@@ -70,6 +72,7 @@ const TEXTS = {
     /** @param {string} names */
     wrong: (names) =>
       `Şunlar kullanılamıyor: ${names}. En fazla 30 MB ve 100 megapiksel olan resimler seçin.`,
+    noRoom: "Bir fotoğrafı saklayacak yer kalmadığı için eklenmedi.",
     full: `Burada en fazla ${MOST_PHOTOS} fotoğrafa yer var.`,
   },
 };
@@ -97,6 +100,11 @@ export class Photos {
    * back to it.
    * @type {Map<string, { busy: boolean, say: () => string }>} */
   #news = new Map();
+  /** Owners for a photo of which there was no room. */
+  #noRoom = new Set();
+  /** The owners of photos that are to be stored, by the keys of the photos.
+   * @type {Map<string, string>} */
+  #owners = new Map();
   #host;
 
   /** @param {Host} host */
@@ -147,7 +155,7 @@ export class Photos {
     const news = el(
       "p",
       { role: "status", className: "muted news", "data-news": key },
-      this.#news.get(key)?.say() ?? "",
+      this.#said(key),
     );
     const files = el("input", {
       type: "file",
@@ -186,7 +194,30 @@ export class Photos {
   /** Forgets what was told about the files, unless it is still to come.
    * @param {string} key */
   seen(key) {
-    if (!this.#news.get(key)?.busy) this.#news.delete(key);
+    if (this.#news.get(key)?.busy) return;
+    this.#news.delete(key);
+    this.#noRoom.delete(key);
+  }
+
+  /** For what the saver gave up. The photo is taken away again, and the user is told.
+   * @param {string} name The key of the photo. */
+  dropped(name) {
+    const key = this.#owners.get(name) ?? "";
+    this.#pictures.delete(name);
+    this.#owners.delete(name);
+    const photos = this.#host.get(key);
+    if (!photos) return;
+    const id = name.slice(name.lastIndexOf(":") + 1);
+    this.#listOf(key)
+      ?.querySelector(`[data-photo="${CSS.escape(id)}"]`)
+      ?.remove();
+    this.#host.set(
+      key,
+      photos.filter((photo) => photo.id !== id),
+    );
+    this.#noRoom.add(key);
+    const { busy = false, say = () => "" } = this.#news.get(key) ?? {};
+    this.#tell(key, busy, say);
   }
 
   /** @param {string} key
@@ -195,6 +226,7 @@ export class Photos {
     const host = this.#host;
     if (!host.get(key) || !files.length) return;
     host.onChosen?.(key);
+    this.#noRoom.delete(key);
     this.#tell(key, true, () => this.#texts.preparing);
     /** @type {string[]} */
     const wrong = [];
@@ -268,7 +300,9 @@ export class Photos {
    * @param {string} picture */
   #store(key, id, picture) {
     this.#pictures.set(photoKey(key, id), picture);
-    this.#host.saver.copyFirst(key, photoKey(key, id), picture);
+    this.#owners.set(photoKey(key, id), key);
+    // What is written beside it is worth more.
+    this.#host.saver.copyFirst(key, photoKey(key, id), picture, [], true);
   }
 
   /** @param {string} key */
@@ -289,13 +323,19 @@ export class Photos {
     }
   }
 
+  /** @param {string} key */
+  #said(key) {
+    const say = this.#news.get(key)?.say() ?? "";
+    return [say, this.#noRoom.has(key) && this.#texts.noRoom].filter(Boolean).join(" ");
+  }
+
   /** @param {string} key
    * @param {boolean} busy
    * @param {() => string} say */
   #tell(key, busy, say) {
     this.#news.set(key, { busy, say });
     const place = this.#host.within.querySelector(`[data-news="${CSS.escape(key)}"]`);
-    if (place) place.textContent = say();
+    if (place) place.textContent = this.#said(key);
   }
 
   /** A photo, or why it is not there.

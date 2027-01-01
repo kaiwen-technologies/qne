@@ -2141,31 +2141,78 @@ test("what is written beside a photo stays while the photo is read", async () =>
   await vi.waitFor(() => expect(stored.get(`entry:${day}:a`).photos[0].text).toBe("Sea and sky"));
 });
 
-test("a photo that finds no room names its entry, and the text is kept once it is gone", async () => {
+/** Lets no photo be stored. */
+const refusePhotos = (code) => {
+  const { write } = qne.storage;
+  qne.storage.write = async (changes) => {
+    const has = Object.entries(changes).some(([key, value]) => key.startsWith("photo:") && value);
+    if (has) throw Object.assign(new Error(), { code });
+    return write(changes);
+  };
+};
+const chooseFile = (name) => {
+  const files = document.querySelector("[type=file]");
+  Object.defineProperty(files, "files", { configurable: true, value: [{ name }] });
+  files.dispatchEvent(new Event("change"));
+};
+const SLOWLY = { timeout: 3000 };
+
+test.each([
+  ["journal", "New entry", "li textarea", "entry:"],
+  ["notes", "New note", "#text", "note:"],
+])("in %s, a photo without room is given up and the text is kept", async (name, add, text, key) => {
+  vi.doMock("../shared/ui/photo.js", () => ({ shrink: async () => "data:image/webp,big" }));
+  await import(`../${name}/ui/main.js`);
+  refusePhotos("full");
+  press(add);
+  type(text, "Trip");
+  chooseFile("big");
+  const news = () => document.querySelector(".news").textContent;
+  await vi.waitFor(() => expect(news()).toContain("no room"), SLOWLY);
+  expect(document.querySelector(".photos li")).toBeNull();
+  type(text, "Trip home");
+  const kept = { text: "Trip home", photos: [] };
+  await vi.waitFor(() => expect(first(key)).toMatchObject(kept), SLOWLY);
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Saved"), SLOWLY);
+  expect(alert()).toBe("");
+  vi.doUnmock("../shared/ui/photo.js");
+});
+
+test("another failure of a photo names its entry and is tried again", async () => {
   vi.doMock("../shared/ui/photo.js", () => ({ shrink: async () => "data:image/webp,big" }));
   await import("../journal/ui/main.js");
   const { write } = qne.storage;
-  qne.storage.write = async (changes) => {
-    if (Object.values(changes).includes("data:image/webp,big"))
-      throw Object.assign(new Error(), { code: "full" });
-    return write(changes);
-  };
+  refusePhotos("failed");
   press("New entry");
-  type("li textarea", "Trip");
-  const files = document.querySelector(".entry [type=file]");
-  Object.defineProperty(files, "files", { configurable: true, value: [{ name: "big" }] });
-  files.dispatchEvent(new Event("change"));
-  await vi.waitFor(() => expect(alert()).toMatch(/2\d{3}, \d\d:\d\d: There is no room/), {
-    timeout: 3000,
-  });
-  type("li textarea", "Trip home");
-  buttons()
-    .find(({ ariaLabel }) => ariaLabel?.startsWith("Delete photo 1"))
-    .click();
-  await vi.waitFor(() => expect(first("entry:")).toMatchObject({ text: "Trip home", photos: [] }), {
-    timeout: 3000,
-  });
-  await vi.waitFor(() => expect(alert()).toBe(""), { timeout: 3000 });
+  chooseFile("big");
+  await vi.waitFor(() => expect(alert()).toMatch(/2\d{3}, \d\d:\d\d: ./), SLOWLY);
+  qne.storage.write = write;
+  press("Try again");
+  await vi.waitFor(() => expect(first("entry:")?.photos).toHaveLength(1), SLOWLY);
+  expect(first("photo:")).toBe("data:image/webp,big");
+  vi.doUnmock("../shared/ui/photo.js");
+});
+
+test.each([
+  ["journal", "New entry", "Today", "entry"],
+  ["notes", "New note", "New note", "note"],
+])("in %s, something new is only kept once it has a photo", async (name, add, leave, kind) => {
+  const ready = {};
+  vi.doMock("../shared/ui/photo.js", () => ({
+    shrink: ({ name }) => new Promise((resolve) => (ready[name] = resolve)),
+  }));
+  await import(`../${name}/ui/main.js`);
+  press(add);
+  chooseFile("bad");
+  ready.bad(undefined);
+  await vi.waitFor(() => expect(document.querySelector(".news").textContent).toContain("bad"));
+  expect(stored.size).toBe(0);
+  // Also if it is not shown any more when its photo is ready.
+  chooseFile("good");
+  press(leave);
+  ready.good("data:image/webp,good");
+  const kinds = () => [...stored.keys()].map((key) => key.split(":")[0]).sort();
+  await vi.waitFor(() => expect(kinds()).toEqual([kind, "photo"].sort()), SLOWLY);
   vi.doUnmock("../shared/ui/photo.js");
 });
 

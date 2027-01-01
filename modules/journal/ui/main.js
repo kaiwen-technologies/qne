@@ -127,10 +127,14 @@ document.body.append(
   ),
 );
 
-const saver = new Saver(qne.storage, (now) => {
-  saving = now;
-  showState();
-});
+const saver = new Saver(
+  qne.storage,
+  (now) => {
+    saving = now;
+    showState();
+  },
+  (copy) => photos.dropped(copy),
+);
 
 function showState() {
   const now = saving;
@@ -204,6 +208,7 @@ function add() {
 /** @param {Entry} entry */
 function keep(entry) {
   if (fresh === keyOf(entry)) fresh = undefined;
+  expecting.delete(keyOf(entry));
   entries.set(keyOf(entry), entry);
   saver.save(keyOf(entry), entry);
 }
@@ -215,6 +220,13 @@ function change(key, changes) {
   if (entry) keep({ ...entry, ...changes, changed: Date.now() });
 }
 
+/** New entries for which photos are made small. Nothing of them is kept before the first is ready,
+ * also if the user goes to another day meanwhile.
+ * @type {Map<string, Entry>} */
+const expecting = new Map();
+/** @param {string} key */
+const entryAt = (key) => entries.get(key) ?? expecting.get(key);
+
 const photos = new Photos({
   saver,
   within: list,
@@ -222,17 +234,20 @@ const photos = new Photos({
   isLocked: () => reading,
   nameOf: (key) => entries.get(key)?.time ?? "",
   get: (key) => {
-    const entry = entries.get(key);
+    const entry = entryAt(key);
     return entry && (entry.photos ?? []);
   },
-  set: (key, photos) => change(key, { photos }),
+  set: (key, photos) => {
+    const entry = entryAt(key);
+    if (!entry) return;
+    const isNew = key === fresh || !entries.has(key);
+    keep({ ...entry, photos, changed: Date.now() });
+    if (isNew) showCalendar();
+  },
   remove: removePhoto,
-  // From now on the entry is wanted, also if the user goes to another day meanwhile.
   onChosen: (key) => {
     const entry = entries.get(key);
-    if (key !== fresh || !entry) return;
-    keep(entry);
-    showCalendar();
+    if (key === fresh && entry) expecting.set(key, entry);
   },
   onAdd: () => {
     if (!restore) return;
@@ -278,6 +293,7 @@ function offerBack(message, how) {
 /** @param {string} key */
 async function remove(key) {
   if (key === fresh) {
+    expecting.delete(key);
     leaveFresh();
     showDay();
     write.focus();

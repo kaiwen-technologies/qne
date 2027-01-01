@@ -125,12 +125,9 @@ main {
 
 .attached {
   max-height: 32vh;
+  margin: -0.25rem;
+  padding: 0.25rem;
   overflow: auto;
-}
-
-/* Nothing of it is there without photos. */
-.attached .news:empty {
-  display: none;
 }
 
 .linked {
